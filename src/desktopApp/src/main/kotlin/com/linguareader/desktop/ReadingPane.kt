@@ -124,6 +124,7 @@ fun ReadingPane(
                 )
             }
 
+        }
             Text(
                 annotated,
                 Modifier
@@ -131,6 +132,7 @@ fun ReadingPane(
                     .verticalScroll(scroll)
                     .pointerInput(chapterText) {
                         detectTapGestures { position ->
+                            val activeDictionary = dictionary ?: return@detectTapGestures
                             val l = layout ?: return@detectTapGestures
                             val offset = l.getOffsetForPosition(position)
                             val word = wordAt(chapterText, offset) ?: return@detectTapGestures
@@ -146,7 +148,7 @@ fun ReadingPane(
                             )
                             scope.launch {
                                 runCatching {
-                                    DictionaryRepository(dictionary).lookup(request)
+                                    DictionaryRepository(activeDictionary).lookup(request)
                                 }.onSuccess {
                                     lookupResult = it
                                     lookupRequest = request
@@ -157,7 +159,6 @@ fun ReadingPane(
                 onTextLayout = { layout = it },
                 style = MaterialTheme.typography.bodyLarge
             )
-        }
     }
 }
 

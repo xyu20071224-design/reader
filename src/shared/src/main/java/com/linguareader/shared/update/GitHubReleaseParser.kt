@@ -16,7 +16,10 @@ data class AppUpdateInfo(
     val releaseNotes: String,
     /** ISO 8601 发布时间，仅展示用。 */
     val publishedAt: String,
-    val nativePatch: NativePatchInfo? = null
+    val nativePatch: NativePatchInfo? = null,
+    /** GitHub HTTPS API 声明的资产长度与 digest；镜像不得提供其信任根。 */
+    val bytes: Long = 0,
+    val sha256: String? = null
 )
 
 /**
@@ -26,12 +29,16 @@ data class AppUpdateInfo(
  */
 object GitHubReleaseParser {
 
+    enum class PackSource { GITHUB_RELEASE, APPROVED_UBUNTU_CATALOG }
+
     /** Release 里的一个资源包资产（`.lrpack`）。 */
     data class PackAsset(
         val name: String,
         val downloadUrl: String,
         /** 资产字节数；GitHub 未给时为 0。 */
-        val bytes: Long
+        val bytes: Long,
+        val sha256: String? = null,
+        val source: PackSource = PackSource.GITHUB_RELEASE
     )
 
     /**
@@ -53,7 +60,8 @@ object GitHubReleaseParser {
                 if (name.isBlank() || url.isBlank()) {
                     null
                 } else {
-                    PackAsset(name = name, downloadUrl = url, bytes = asset.optLong("size", 0L))
+                    PackAsset(name = name, downloadUrl = url, bytes = asset.optLong("size", 0L),
+                        sha256 = parseSha256(asset.optString("digest")))
                 }
             }
     }.getOrDefault(emptyList())
@@ -75,9 +83,15 @@ object GitHubReleaseParser {
             apkName = asset.optString("name"),
             downloadUrl = downloadUrl,
             releaseNotes = json.optString("body"),
-            publishedAt = json.optString("published_at")
+            publishedAt = json.optString("published_at"),
+            bytes = asset.optLong("size", 0L),
+            sha256 = parseSha256(asset.optString("digest"))
         )
     }.getOrNull()
+
+    private fun parseSha256(digest: String): String? = digest
+        .takeIf { it.matches(Regex("sha256:[0-9a-fA-F]{64}")) }
+        ?.substringAfter(':')?.lowercase()
 }
 
 /** 资源包资产扩展名（Q2-c03）。 */

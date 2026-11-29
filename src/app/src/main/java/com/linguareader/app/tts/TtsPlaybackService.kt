@@ -13,13 +13,16 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.linguareader.app.MainActivity
+import com.linguareader.app.R
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.LibraryRepository
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +38,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.util.Collections
 
 /**
@@ -92,6 +96,8 @@ class TtsPlaybackService : Service() {
 
     /** Serializes the version-check + disk write into one critical section. */
     private val progressWriteMutex = Mutex()
+    /** Guarded by progressWriteMutex; one visible warning per consecutive failure streak. */
+    private var progressSaveFailed = false
 
     /** BUG-009: bumped on every handlePlay/stopPlayback; stale async chapter
      *  queries compare against it before starting playback. */
@@ -407,7 +413,19 @@ class TtsPlaybackService : Service() {
         saveScope.launch {
             progressWriteMutex.withLock {
                 if (version != progressWriteVersion) return@withLock
-                runCatching { repository.saveListeningProgress(book, chapter, sentence) }
+                try {
+                    repository.saveListeningProgress(book, chapter, sentence)
+                    progressSaveFailed = false
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: IOException) {
+                    if (!progressSaveFailed) {
+                        progressSaveFailed = true
+                        withContext(Dispatchers.Main.immediate) {
+                            Toast.makeText(applicationContext, R.string.notice_progress_save_failed, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             }
         }
     }

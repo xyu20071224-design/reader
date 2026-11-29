@@ -74,7 +74,7 @@ class SyncMergerTest {
         assertEquals(9, merged.payload.getInt("chapterIndex"))
         assertEquals(40, merged.payload.getInt("locusBlockIndex"))
         assertEquals(0.8, merged.payload.getDouble("progress"), 1e-6)
-        assertTrue(merged.updatedAt > 200, "合并后的版本戳必须超过双方，才能在下一次推送胜出")
+        assertEquals(200L, merged.updatedAt, "LWW位置同步不能伪造一次更新并越过删除屏障")
     }
 
     @Test
@@ -123,7 +123,7 @@ class SyncMergerTest {
 
         val merged = SyncMerger.merge(local, remote, now = 1000)
         assertEquals(200L, merged.deletedAt)
-        assertTrue(merged.updatedAt > 200)
+        assertEquals(200L, merged.updatedAt)
     }
 
     @Test

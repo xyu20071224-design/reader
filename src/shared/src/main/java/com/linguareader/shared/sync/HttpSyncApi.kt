@@ -36,6 +36,16 @@ class HttpSyncApi(
 ) : SyncApi, SyncBlobApi {
 
     private val base = baseUrl.trim().trimEnd('/')
+    override fun endpointIdentity(): String = base
+    private var scopedDeletionVerified = false
+
+    override suspend fun supportsScopedDeletions(): Boolean {
+        if (scopedDeletionVerified) return true
+        val health = request("GET", "/api/v1/health", null)
+        val capabilities = health.optJSONArray("capabilities") ?: return false
+        scopedDeletionVerified = (0 until capabilities.length()).any { capabilities.optString(it) == DeletionFacts.CAPABILITY }
+        return scopedDeletionVerified
+    }
 
     fun currentToken(): String = token
 
@@ -57,6 +67,12 @@ class HttpSyncApi(
     }
 
     override suspend fun push(records: List<SyncRecord>): PushResult {
+        if (records.any { it.collection == SyncCollections.VOCABULARY && it.deletedAt > 0 }) {
+            throw SyncException("拒绝上传不含书籍作用域的全局生词墓碑", 0, SyncErrorKind.SERVER)
+        }
+        if (records.any { DeletionFacts.isFact(it) } && !supportsScopedDeletions()) {
+            throw SyncException("scoped-deletion-v1 required; durable deletions were not uploaded", 426, SyncErrorKind.SERVER)
+        }
         val body = JSONObject()
             .put("baseSeq", 0)
             .put("records", SyncRecord.listToJson(records))

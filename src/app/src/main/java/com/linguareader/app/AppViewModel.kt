@@ -25,6 +25,7 @@ import com.linguareader.app.translation.TranslationMemoryRepository
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.BookDataOrphan
 import com.linguareader.app.data.BookScopedStore
+import com.linguareader.shared.data.BookDeletionCoordinator
 import com.linguareader.app.data.StorageReport
 import com.linguareader.app.data.formatStorageBytes
 import com.linguareader.app.data.StoreUsage
@@ -76,6 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 sealed interface LaunchPromptUi {
     data class GreetingPrompt(val greeting: Greeting) : LaunchPromptUi
@@ -302,6 +304,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         ttsAudioCache,
         voiceMaps
     )
+    private val bookDeletionSync by lazy { com.linguareader.app.sync.AndroidSyncController(application).deletions }
 
     /** 自动更新：检查 + 下载的编排层（网络细节在 update/ 包内）。 */
     private val updateRepository = AppUpdateRepository(application)
@@ -340,6 +343,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             aiSettings = aiSettingsStore.load(),
             update = AppUpdateUiState(
                 autoCheckEnabled = updateRepository.loadSettings().autoCheckEnabled,
+                ubuntuMirrorEnabled = updateRepository.loadSettings().ubuntuMirrorEnabled,
                 nativePatchRevision = nativeUpdate.loadedRevision,
                 patchRolledBack = nativeUpdate.rolledBack,
                 error = if (nativeUpdate.failed) string(R.string.update_hotfix_failed) else null,
@@ -458,10 +462,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         locusCharOffset: Int = 0,
         locusAnchor: String = Book.ANCHOR_EXACT
     ) {
-        library.saveProgress(
-            book, chapterIndex, pageIndex, progress,
-            locusBlockIndex, locusCharOffset, locusAnchor
-        )
+        try {
+            library.saveProgress(
+                book, chapterIndex, pageIndex, progress,
+                locusBlockIndex, locusCharOffset, locusAnchor
+            )
+        } catch (_: IOException) {
+            mutableState.value = mutableState.value.copy(
+                notice = string(R.string.notice_progress_save_failed),
+                noticeTone = StatusTone.DANGER
+            )
+            return
+        }
         val hasNewLocus = locusBlockIndex >= 0 || locusAnchor != Book.ANCHOR_EXACT
         val chapterChanged = mutableState.value.currentBook?.chapterIndex != chapterIndex
         mutableState.value = mutableState.value.copy(
@@ -781,20 +793,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             translationCoordinator.cancelForBookDeletion(book.id)
             // 单处清理失败（文件被占用、目录权限异常）不该中断其余清理 ——
             // 半清理的残留比一次报错更难查。失败的项留给孤儿对账兜底（方案 D1.7）。
-            val failed = bookDataStores.mapNotNull { store ->
-                runCatching { store.deleteBookData(book) }.exceptionOrNull()?.let { store.storeId }
+            val result = try {
+                bookDeletionSync.delete(book, bookDataStores)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(
+                    notice = string(R.string.deletion_sync_capture_failed, error.message.orEmpty()),
+                    noticeTone = StatusTone.DANGER
+                )
+                return@launch
             }
-            if (failed.isNotEmpty()) {
-                android.util.Log.w("AppViewModel", "删书残留：${failed.joinToString()}（书 ${book.id}）")
+            if (!result.isComplete) {
+                android.util.Log.w("AppViewModel", "删书残留：${result.failedStoreIds.joinToString()}（书 ${book.id}）")
             }
             mutableState.value = mutableState.value.copy(
-                notice = string(R.string.notice_book_deleted, book.title),
+                notice = if (result.isComplete) string(R.string.deletion_sync_saved, book.title)
+                else string(
+                    R.string.notice_book_delete_partial,
+                    book.title,
+                    result.failures.joinToString("、") { deletionStoreName(it.storeId) }
+                ),
                 noticeTone = StatusTone.DANGER
             )
             refresh()
-            // 删书连带删了该书的生词 → 防抖同步（同步的墓碑记录来自本地快照）。
+            // Deletion facts are already durable; transport still requires explicit sync opt-in.
+            // Other devices clear progress/words only, never their book bodies or cloud blobs.
             scheduleAutoSync()
         }
+    }
+
+    private fun deletionStoreName(id: String): String = when (id) {
+        "books" -> string(R.string.deletion_store_books)
+        "vocabulary" -> string(R.string.deletion_store_vocabulary)
+        "ai/book-context" -> string(R.string.deletion_store_context)
+        "ai/glossary" -> string(R.string.deletion_store_glossary)
+        "ai/speaker-tags" -> string(R.string.deletion_store_speakers)
+        "translations" -> string(R.string.deletion_store_translations)
+        "ai/ai-translations" -> string(R.string.deletion_store_ai_translations)
+        "tts_cache" -> string(R.string.deletion_store_audio)
+        "voice_maps" -> string(R.string.deletion_store_voices)
+        else -> id
     }
 
     fun setAiSettings(settings: AiSettings) {
@@ -979,6 +1018,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoCheck(enabled: Boolean) {
         updateRepository.setAutoCheck(enabled)
         setUpdate { it.copy(autoCheckEnabled = enabled) }
+    }
+
+    fun setUbuntuMirror(enabled: Boolean) {
+        updateRepository.setUbuntuMirror(enabled)
+        setUpdate { it.copy(ubuntuMirrorEnabled = enabled) }
     }
 
     /**

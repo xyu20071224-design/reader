@@ -13,13 +13,8 @@ object SyncMerger {
     fun merge(local: SyncRecord, remote: SyncRecord, now: Long): SyncRecord {
         require(local.key == remote.key) { "merge requires matching keys: " + local.key + " vs " + remote.key }
 
-        // 墓碑不可逆：谁更晚谁说了算，且不参与字段合并。
-        if (remote.deletedAt > 0 && remote.updatedAt >= local.updatedAt) {
-            return remote.copy(updatedAt = stamp(local, remote, now))
-        }
-        if (local.deletedAt > 0 && local.updatedAt >= remote.updatedAt) {
-            return local.copy(updatedAt = stamp(local, remote, now))
-        }
+        // A delete/live conflict must not mint a new event time and resurrect stale payloads.
+        if (local.deletedAt > 0 || remote.deletedAt > 0 || DeletionFacts.isFact(local)) return DeletionFacts.newer(local, remote)
 
         return when (local.collection) {
             SyncCollections.PROGRESS -> mergeProgress(local, remote, now)
@@ -39,28 +34,24 @@ object SyncMerger {
     }
 
     private fun mergeProgress(local: SyncRecord, remote: SyncRecord, now: Long): SyncRecord {
-        val localBook = runCatching { SyncPayloadCodec.bookFromProgress(local) }.getOrNull()
-        val remoteBook = runCatching { SyncPayloadCodec.bookFromProgress(remote) }.getOrNull()
-        if (localBook == null || remoteBook == null) return lastWriteWins(local, remote, now)
-        val merged = ConflictResolver.mergeProgress(localBook, remoteBook)
-        return SyncRecord(
-            collection = SyncCollections.PROGRESS,
-            id = local.id,
-            updatedAt = stamp(local, remote, now),
-            payload = SyncPayloadCodec.progressPayload(merged)
-        )
+        // Position is an indivisible LWW vector. A read/sync is not a new position edit.
+        return DeletionFacts.newer(local, remote)
     }
 
     private fun mergeVocabulary(local: SyncRecord, remote: SyncRecord, now: Long): SyncRecord {
         val localWord = runCatching { SyncPayloadCodec.savedWordFrom(local) }.getOrNull()
         val remoteWord = runCatching { SyncPayloadCodec.savedWordFrom(remote) }.getOrNull()
         if (localWord == null || remoteWord == null) return lastWriteWins(local, remote, now)
-        val merged = ConflictResolver.mergeSavedWord(localWord, remoteWord)
+        val merged = ConflictResolver.mergeSavedWord(localWord, remoteWord,
+            if (local.updatedAt == remote.updatedAt) TieBreak.KEEP_REMOTE else TieBreak.KEEP_LOCAL)
+        val payload = merged.toJson()
+        if (payload.toString() == remote.payload.toString()) return remote
+        if (payload.toString() == local.payload.toString() && local.updatedAt > remote.updatedAt) return local
         return SyncRecord(
             collection = SyncCollections.VOCABULARY,
             id = local.id,
             updatedAt = stamp(local, remote, now),
-            payload = merged.toJson()
+            payload = payload
         )
     }
 

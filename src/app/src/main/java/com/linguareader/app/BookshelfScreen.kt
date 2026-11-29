@@ -155,6 +155,7 @@ internal fun BookshelfScreen(
     update: AppUpdateUiState,
     onCheckForUpdate: () -> Unit,
     onAutoCheckChange: (Boolean) -> Unit,
+    onUbuntuMirrorChange: (Boolean) -> Unit = {},
     onDownloadUpdate: () -> Unit,
     onCancelUpdateDownload: () -> Unit,
     onDismissMessage: () -> Unit,
@@ -648,6 +649,7 @@ internal fun BookshelfScreen(
             onDismiss = { showUpdateSheet = false },
             onCheckNow = onCheckForUpdate,
             onAutoCheckChange = onAutoCheckChange,
+            onUbuntuMirrorChange = onUbuntuMirrorChange,
             onDownload = onDownloadUpdate,
             onCancelDownload = onCancelUpdateDownload,
             onRollbackPatch = onRollbackNativeUpdate

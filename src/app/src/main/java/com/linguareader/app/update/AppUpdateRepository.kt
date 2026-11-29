@@ -6,6 +6,7 @@ import com.linguareader.shared.update.AppUpdateInfo
 import com.linguareader.shared.update.GitHubReleaseParser
 import com.linguareader.shared.update.GitHubUpdateChecker
 import com.linguareader.shared.update.UpdatePolicy
+import com.linguareader.shared.update.UbuntuPackCatalog
 import com.linguareader.shared.update.NativePatchCatalog
 import com.linguareader.shared.update.NativePatchInfo
 import com.linguareader.app.hotfix.NativeHotfixRuntime
@@ -16,6 +17,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.io.IOException
 
 /** 更新检查结论：无更新 / 有新版 / 失败。 */
 sealed class UpdateCheckOutcome {
@@ -36,7 +38,7 @@ class AppUpdateRepository(
 ) {
 
     private val appContext = context.applicationContext
-    private val checker = GitHubUpdateChecker()
+    private val checker = GitHubUpdateChecker(connectionFactory = connectionFactory)
     private val hotfix = NativeHotfixRuntime(appContext)
     fun nativeStatus() = hotfix.snapshot()
     fun rollbackNativePatch() = hotfix.rollback()
@@ -45,7 +47,11 @@ class AppUpdateRepository(
     fun loadSettings(): AppUpdateSettings = AppUpdateSettings.load(appContext)
 
     fun setAutoCheck(enabled: Boolean) {
-        AppUpdateSettings.save(appContext, AppUpdateSettings(autoCheckEnabled = enabled))
+        AppUpdateSettings.save(appContext, loadSettings().copy(autoCheckEnabled = enabled))
+    }
+
+    fun setUbuntuMirror(enabled: Boolean) {
+        AppUpdateSettings.save(appContext, loadSettings().copy(ubuntuMirrorEnabled = enabled))
     }
 
     /** 检查远端最新 Release，与当前安装版本比较。 */
@@ -133,8 +139,8 @@ class AppUpdateRepository(
         }
 
     /**
-     * 下载 [info] 的 APK 到应用专属外部目录（免存储权限）。已存在的旧文件先删，
-     * 避免半截文件被误安装。进度按百分比回调；协程取消时立刻停止并删掉半截文件。
+     * 下载 APK 到应用专属独占文件；失败只清理本次半文件，保留既有下载。
+     * 可信元数据存在时验证外层摘要；用户允许后才可在主源网络失败时降级。
      */
     suspend fun download(
         info: AppUpdateInfo,
@@ -145,65 +151,59 @@ class AppUpdateRepository(
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { Result.failure(e) }
         }
-        // runCatching/use 的 lambda 不是 suspend，取不到 coroutineContext，
-        // 在 withContext 的 suspend 作用域先捕获再往里传。
-        val activeContext = coroutineContext
-        runCatching {
-            val dir = appContext.getExternalFilesDir("updates")
-                ?: error("外部存储不可用")
-            val target = File(dir, info.apkName)
-            if (target.exists()) target.delete()
-
-            val connection = connectionFactory(info.downloadUrl)
-            try {
-                connection.requestMethod = "GET"
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 30_000
-                connection.instanceFollowRedirects = true
-                if (connection.responseCode !in 200..299) {
-                    error("下载失败（HTTP ${connection.responseCode}）")
-                }
-                val total = connection.contentLengthLong
-                val buffer = ByteArray(BUFFER_SIZE)
-                var written = 0L
-                var lastReported = -1
-                connection.inputStream.use { input ->
-                    target.outputStream().use { output ->
-                        while (true) {
-                            activeContext.ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            written += read
-                            if (total > 0) {
-                                val percent = (written * 100 / total).toInt()
-                                if (percent != lastReported) {
-                                    lastReported = percent
-                                    onProgress(written, total)
-                                }
-                            }
-                        }
-                    }
-                }
-                activeContext.ensureActive()
-                check(written > 0) { "下载内容为空" }
-                target
-            } catch (t: Throwable) {
-                // 半截 APK 留着只会误导下一次安装，无论失败还是取消都清掉。
-                if (target.exists()) target.delete()
-                throw t
-            } finally {
-                connection.disconnect()
-            }
-        }.also { result ->
-            // runCatching 会把取消吞成 failure；取消不是失败，原样抛回结构化并发。
-            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-        }
+        try {
+            val directory = appContext.getExternalFilesDir("updates") ?: error("外部存储不可用")
+            Result.success(ReleaseAssetDownloader(connectionFactory).download(
+                directory, info.apkName, info.downloadUrl, info.bytes, info.sha256,
+                loadSettings().ubuntuMirrorEnabled, onProgress))
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { Result.failure(failure) }
     }
 
     /** Q2-c03：列出远端 Release 里的资源包资产。只在用户显式点击「从 GitHub 获取」时调用。 */
-    suspend fun fetchPackAssets(): Result<List<GitHubReleaseParser.PackAsset>> =
-        checker.checkLatestPacks()
+    suspend fun fetchPackAssets(): Result<List<GitHubReleaseParser.PackAsset>> = withContext(Dispatchers.IO) {
+        val primary = checker.checkLatestPacks()
+        val primaryFailure = primary.exceptionOrNull()
+        if (primaryFailure is CancellationException) throw primaryFailure
+        coroutineContext.ensureActive()
+        if (!loadSettings().ubuntuMirrorEnabled || primary.getOrNull()?.isNotEmpty() == true ||
+            (primaryFailure != null && primaryFailure !is IOException)) return@withContext primary
+        try {
+            Result.success(UbuntuPackCatalog.parse(readApprovedPackCatalog(), BuildConfig.VERSION_CODE))
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            Result.failure(IOException("GitHub 无可用资源包；Ubuntu HTTPS 资源目录获取失败：${failure.message}", failure))
+        }
+    }
+
+    private suspend fun readApprovedPackCatalog(): String {
+        val connection = connectionFactory(UbuntuPackCatalog.ENDPOINT)
+        try {
+            connection.requestMethod = "GET"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 15_000
+            connection.setRequestProperty("User-Agent", "LinguaReader")
+            check(connection.responseCode == 200 && connection.url.toString() == UbuntuPackCatalog.ENDPOINT) {
+                "Ubuntu 资源目录必须来自已批准的 HTTPS 地址"
+            }
+            val declared = connection.compatibleContentLength()
+            check(declared <= UbuntuPackCatalog.MAX_CATALOG_BYTES) { "资源目录过大" }
+            return connection.inputStream.use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    kotlin.coroutines.coroutineContext.ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    check(output.size() + count <= UbuntuPackCatalog.MAX_CATALOG_BYTES) { "资源目录过大" }
+                    output.write(buffer, 0, count)
+                }
+                check(declared < 0 || output.size().toLong() == declared) { "资源目录传输不完整" }
+                output.toString("UTF-8")
+            }
+        } finally { connection.disconnect() }
+    }
 
     /**
      * Q2-c03：把资源包资产下载到应用专属目录，随后交给
@@ -214,61 +214,19 @@ class AppUpdateRepository(
         asset: GitHubReleaseParser.PackAsset,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        val activeContext = coroutineContext
-        runCatching {
-            val dir = appContext.getExternalFilesDir("packs-download")
-                ?: error("外部存储不可用")
-            dir.mkdirs()
-            val target = File(dir, asset.name)
-            if (target.exists()) target.delete()
-
-            val connection = URL(asset.downloadUrl).openConnection() as HttpURLConnection
-            try {
-                connection.requestMethod = "GET"
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 30_000
-                connection.instanceFollowRedirects = true
-                connection.setRequestProperty("User-Agent", "LinguaReader")
-                if (connection.responseCode !in 200..299) {
-                    error("下载失败（HTTP ${connection.responseCode}）")
-                }
-                val total = connection.contentLengthLong
-                val buffer = ByteArray(BUFFER_SIZE)
-                var written = 0L
-                var lastReported = -1
-                connection.inputStream.use { input ->
-                    target.outputStream().use { output ->
-                        while (true) {
-                            activeContext.ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            written += read
-                            if (total > 0) {
-                                val percent = (written * 100 / total).toInt()
-                                if (percent != lastReported) {
-                                    lastReported = percent
-                                    onProgress(written, total)
-                                }
-                            }
-                        }
-                    }
-                }
-                activeContext.ensureActive()
-                check(written > 0) { "下载内容为空" }
-                target
-            } catch (t: Throwable) {
-                if (target.exists()) target.delete()
-                throw t
-            } finally {
-                connection.disconnect()
+        try {
+            val directory = appContext.getExternalFilesDir("packs-download") ?: error("外部存储不可用")
+            if (asset.source == GitHubReleaseParser.PackSource.APPROVED_UBUNTU_CATALOG) {
+                check(loadSettings().ubuntuMirrorEnabled) { "Ubuntu 资源源已关闭，请重新选择下载来源" }
+                return@withContext Result.success(ReleaseAssetDownloader(connectionFactory).downloadCatalogAsset(
+                    directory, asset.name, asset.downloadUrl, asset.bytes,
+                    asset.sha256 ?: error("资源缺少可信 SHA-256"), onProgress))
             }
-        }.also { result ->
-            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-        }
+            Result.success(ReleaseAssetDownloader(connectionFactory).download(
+                directory, asset.name, asset.downloadUrl, asset.bytes, asset.sha256,
+                loadSettings().ubuntuMirrorEnabled, onProgress))
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { Result.failure(failure) }
     }
 
-    private companion object {
-        const val BUFFER_SIZE = 64 * 1024
-    }
 }

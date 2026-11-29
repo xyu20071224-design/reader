@@ -34,7 +34,9 @@ import com.linguareader.shared.tts.TtsPlaybackEngine
 import com.linguareader.shared.tts.TtsPlaybackState
 import com.linguareader.shared.tts.SentenceSplitter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 /**
  * 听书屏（M3 桌面）：云 TTS（自建 OpenAI 兼容服务端）+ :shared 播放状态机。
@@ -47,7 +49,8 @@ fun ListeningPane(
     context: AppContext,
     library: LibraryRepository,
     engine: TtsPlaybackEngine,
-    ttsState: androidx.compose.runtime.MutableState<TtsPlaybackState>
+    ttsState: androidx.compose.runtime.MutableState<TtsPlaybackState>,
+    progressSaveFailureBookId: String? = null
 ) {
     val scope = rememberCoroutineScope()
     val ttsPrefs = remember { context.prefs("cloud_tts") }
@@ -141,7 +144,11 @@ fun ListeningPane(
                 }
             }
         }
-        if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.labelMedium)
+        val visibleStatus = if (progressSaveFailureBookId != null &&
+            progressSaveFailureBookId == ttsState.value.bookId &&
+            (selected == null || selected?.id == progressSaveFailureBookId)
+        ) "听书进度未保存，请稍后重试。" else status
+        if (visibleStatus.isNotBlank()) Text(visibleStatus, style = MaterialTheme.typography.labelMedium)
         Text(
             "说明：桌面听书走自建云 TTS（本机/局域网/ frp 均可），每句合成 MP3 后本地播放；" +
                 "语速控制与整书缓存暂未实现。播放用的引擎回调在后台线程执行。",
@@ -154,6 +161,13 @@ fun ListeningPane(
 fun createDesktopTtsEngine(
     context: AppContext,
     library: LibraryRepository,
+    onState: (TtsPlaybackState) -> Unit
+): TtsPlaybackEngine = createDesktopTtsEngine(context, library, { _, _ -> }, onState)
+
+fun createDesktopTtsEngine(
+    context: AppContext,
+    library: LibraryRepository,
+    onProgressSaveResult: (bookId: String, failed: Boolean) -> Unit,
     onState: (TtsPlaybackState) -> Unit
 ): TtsPlaybackEngine {
     val ttsPrefs = context.prefs("cloud_tts")
@@ -177,11 +191,19 @@ fun createDesktopTtsEngine(
         onChapterRequest = { /* 桌面无 WebView 阅读器需要同步章节 */ },
         onBookSwitched = { },
         onProgressSave = { book, chapterIndex, sentenceIndex ->
-            kotlinx.coroutines.runBlocking {
-                kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    library.saveListeningProgress(book, chapterIndex, sentenceIndex)
+            val failed = try {
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        library.saveListeningProgress(book, chapterIndex, sentenceIndex)
+                    }
                 }
+                false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: IOException) {
+                true
             }
+            onProgressSaveResult(book.id, failed)
         },
         onState = onState,
         dispatcher = Dispatchers.Default

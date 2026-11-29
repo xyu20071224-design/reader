@@ -8,18 +8,52 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 /**
  * 书库仓库核心（桌面迁移 M2 刀7 入 :shared；构造器收 [AppContext]）。
  * Android 的 `:app` facade 保留 SAF 导入（`importBook(uri)` 走 BookImporter facade
  * 后调 [registerImportedBook]）；桌面直接用本类 + File 级导入器。
  */
-class LibraryRepository(private val appContext: AppContext) : BookScopedStore {
+class LibraryRepository(
+    private val appContext: AppContext,
+    private val replaceMetadataFile: (File, File) -> Unit = BookDeletionPaths::replaceFileAtomically
+) : BookScopedStore {
     // v1 stored every book inside a single library.json; v2 keeps one
     // metadata.json per book so progress writes touch one small file only.
     private val legacyMetadataFile = File(appContext.filesDir, "library.json")
     val booksDir: File = File(appContext.filesDir, "books").apply { mkdirs() }
-    private val mutex = Mutex()
+    private val mutex = RepositoryFileLocks.forFile(booksDir)
+
+    suspend fun assertSameGeneration(book: Book): Book? = withContext(Dispatchers.IO) {
+        mutex.withLock { currentForDeletion(book) }
+    }
+
+    private fun currentForDeletion(book: Book): Book? {
+        require(book.id.isNotBlank() && book.id != "." && book.id != ".." && !book.id.contains('/') && !book.id.contains('\\'))
+        val file = File(File(booksDir, book.id), "metadata.json")
+        val current = if (file.exists()) Book.fromJson(JSONObject(file.readText())) else null
+        if (current != null && current.addedAt != book.addedAt) throw IOException("Book was reimported; old deletion refused")
+        return current
+    }
+
+    /** Callers must not reenter library methods. Holds import registration off during word cleanup. */
+    internal suspend fun <T> withSameGeneration(book: Book, action: suspend () -> T): T = withContext(Dispatchers.IO) {
+        mutex.withLock { currentForDeletion(book); action() }
+    }
+
+    /** Remote deletion resets the position only; keeps this device's book body and resources. */
+    internal suspend fun clearProgressFromRemote(book: Book, at: Long): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val latest = readMetadata(book.id) ?: return@withLock false
+            if (latest.addedAt != book.addedAt) return@withLock false
+            if (latest.progressUpdatedAt > at) return@withLock false
+            writeMetadata(latest.copy(chapterIndex = 0, pageIndex = 0, progress = 0f,
+                locusBlockIndex = Book.NO_LOCUS, locusCharOffset = 0, locusAnchor = Book.ANCHOR_EXACT,
+                ttsChapterIndex = 0, ttsSentenceIndex = 0, progressUpdatedAt = at))
+            true
+        }
+    }
 
     suspend fun loadBooks(): List<Book> = withContext(Dispatchers.IO) {
         mutex.withLock { readBooks() }
@@ -78,7 +112,8 @@ class LibraryRepository(private val appContext: AppContext) : BookScopedStore {
         locusAnchor: String = Book.ANCHOR_EXACT
     ) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val latest = readMetadata(book.id) ?: book
+            val latest = readMetadata(book.id) ?: throw IOException("Book no longer exists; progress was not saved")
+            if (latest.addedAt != book.addedAt) throw IOException("Book was reimported; old progress was not saved")
             val hasNewLocus = locusBlockIndex >= 0 || locusAnchor != Book.ANCHOR_EXACT
             // 换章时锚点会先变成 chapter-start/end 再落到具体块：章号变了就必须
             // 接受新锚点，否则会拿上一章的块下标去定位新章。
@@ -92,7 +127,7 @@ class LibraryRepository(private val appContext: AppContext) : BookScopedStore {
                     locusCharOffset = if (hasNewLocus || chapterChanged) locusCharOffset.coerceAtLeast(0) else latest.locusCharOffset,
                     locusAnchor = if (hasNewLocus || chapterChanged) locusAnchor else latest.locusAnchor,
                     // 同步冲突裁决的版本戳：本次位置变更的时间。
-                    progressUpdatedAt = System.currentTimeMillis()
+                    progressUpdatedAt = maxOf(System.currentTimeMillis(), latest.progressUpdatedAt + 1)
                 )
             )
         }
@@ -100,7 +135,7 @@ class LibraryRepository(private val appContext: AppContext) : BookScopedStore {
 
     /**
      * 同步落地：把远端位置向量写入本机，并**保留远端的版本戳**（不能取本机 now）。
-     * 仅当远端严格更新时生效（LWW），返回是否真的写入。书籍正文不同步，本机没有这本书时
+     * 默认仅当远端严格更新时生效；同步适配器可明确接受等戳服务端裁决。返回是否真的写入。书籍正文不同步，本机没有这本书时
      * 由调用方跳过。
      */
     suspend fun saveProgressFromRemote(
@@ -113,11 +148,14 @@ class LibraryRepository(private val appContext: AppContext) : BookScopedStore {
         locusAnchor: String,
         ttsChapterIndex: Int,
         ttsSentenceIndex: Int,
-        updatedAt: Long
+        updatedAt: Long,
+        acceptIf: () -> Boolean = { true },
+        acceptEqual: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val latest = readMetadata(book.id) ?: book
-            if (updatedAt <= latest.progressUpdatedAt) {
+            val latest = readMetadata(book.id) ?: return@withLock false
+            if (latest.addedAt != book.addedAt || !acceptIf() || updatedAt < latest.progressUpdatedAt ||
+                (updatedAt == latest.progressUpdatedAt && !acceptEqual)) {
                 false
             } else {
                 writeMetadata(
@@ -141,13 +179,14 @@ class LibraryRepository(private val appContext: AppContext) : BookScopedStore {
     suspend fun saveListeningProgress(book: Book, chapterIndex: Int, sentenceIndex: Int) =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val latest = readMetadata(book.id) ?: book
+                val latest = readMetadata(book.id) ?: throw IOException("Book no longer exists; listening position was not saved")
+                if (latest.addedAt != book.addedAt) throw IOException("Book was reimported; old listening position was not saved")
                 writeMetadata(
                     latest.copy(
                         ttsChapterIndex = chapterIndex.coerceAtLeast(0),
                         ttsSentenceIndex = sentenceIndex.coerceAtLeast(0),
                         // 听书进度也算位置变更，与阅读进度共用一个版本戳。
-                        progressUpdatedAt = System.currentTimeMillis()
+                        progressUpdatedAt = maxOf(System.currentTimeMillis(), latest.progressUpdatedAt + 1)
                     )
                 )
             }
@@ -182,28 +221,29 @@ class LibraryRepository(private val appContext: AppContext) : BookScopedStore {
 
     suspend fun deleteBook(book: Book) = withContext(Dispatchers.IO) {
         mutex.withLock {
+            val latest = readMetadata(book.id)
+            if (latest != null && latest.addedAt != book.addedAt) throw IOException("Book was reimported; deletion refused")
             // The per-book directory holds both the extracted content and its
             // metadata.json, so removing it atomically drops metadata too.
-            val root = File(book.extractedDir)
-            if (root.canonicalPath.startsWith(booksDir.canonicalPath + File.separator)) {
-                root.deleteRecursively()
-            }
+            BookDeletionPaths.deleteBookDirectory(booksDir, book)
         }
     }
 
     private fun writeMetadata(book: Book) {
         val metadata = File(File(booksDir, book.id), "metadata.json")
-        metadata.parentFile?.mkdirs()
-        val temp = File(metadata.parentFile, "${metadata.name}.tmp")
-        temp.writeText(book.toJson().toString())
-        if (temp.renameTo(metadata)) return
-        // rename 失败时不能再去直写目标文件：那是非原子的，中途崩溃/掉电会留下
-        // 截断的 metadata.json，而 readBooks() 解析失败会把这本书静默从书架抹掉。
-        // 先删目标再 rename（rename 本身是原子的）；仍不行就保留 .tmp 原地不动，
-        // 宁可这次进度没存上，也不能把已有记录写坏。
-        // 这里刻意不抛异常：本函数在阅读页 800ms 一次的回写路径上，
-        // 抛出去会让调用方的 launch 直接崩掉。
-        if (metadata.delete()) temp.renameTo(metadata)
+        val parent = metadata.parentFile ?: throw IOException("Metadata directory is missing")
+        if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+            throw IOException("Could not create metadata directory")
+        }
+        val temp = File.createTempFile("metadata-", ".tmp", parent)
+        try {
+            temp.writeText(book.toJson().toString())
+            // Never delete the committed metadata before replacement, and never report a
+            // successful flush when persistence failed. Callers own visible failure handling.
+            replaceMetadataFile(temp, metadata)
+        } finally {
+            temp.delete()
+        }
     }
 
     /**

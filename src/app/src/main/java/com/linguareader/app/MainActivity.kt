@@ -262,6 +262,7 @@ private fun LinguaReaderApp(
                     update = state.update,
                     onCheckForUpdate = { viewModel.checkForUpdate(silent = false) },
                     onAutoCheckChange = viewModel::setAutoCheck,
+                    onUbuntuMirrorChange = viewModel::setUbuntuMirror,
                     onDownloadUpdate = viewModel::downloadUpdate,
                     onCancelUpdateDownload = viewModel::cancelUpdateDownload,
                     onRollbackNativeUpdate = viewModel::rollbackNativeUpdate,

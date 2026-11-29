@@ -7,16 +7,20 @@ import android.content.Context
  */
 data class AppUpdateSettings(
     /** 启动时自动检查更新；默认 false（离线优先承诺）。 */
-    val autoCheckEnabled: Boolean = false
+    val autoCheckEnabled: Boolean = false,
+    /** 仅用户主动下载且主源失败时使用；镜像不能提供可信摘要。 */
+    val ubuntuMirrorEnabled: Boolean = false
 ) {
     companion object {
         private const val PREFS = "update_settings"
         private const val KEY_AUTO_CHECK = "auto_check_enabled"
+        private const val KEY_UBUNTU_MIRROR = "ubuntu_mirror_enabled"
 
         fun load(context: Context): AppUpdateSettings {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             return AppUpdateSettings(
-                autoCheckEnabled = prefs.getBoolean(KEY_AUTO_CHECK, false)
+                autoCheckEnabled = prefs.getBoolean(KEY_AUTO_CHECK, false),
+                ubuntuMirrorEnabled = prefs.getBoolean(KEY_UBUNTU_MIRROR, false)
             )
         }
 
@@ -24,6 +28,7 @@ data class AppUpdateSettings(
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_AUTO_CHECK, settings.autoCheckEnabled)
+                .putBoolean(KEY_UBUNTU_MIRROR, settings.ubuntuMirrorEnabled)
                 .apply()
         }
     }

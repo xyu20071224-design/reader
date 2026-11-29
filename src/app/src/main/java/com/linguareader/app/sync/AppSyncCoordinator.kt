@@ -190,6 +190,7 @@ class AppSyncCoordinator(
         SyncErrorKind.AUTH -> string(R.string.sync_error_auth)
         SyncErrorKind.NETWORK -> string(R.string.sync_error_network)
         SyncErrorKind.SERVER -> when ((error as? SyncException)?.status) {
+            426 -> string(R.string.deletion_sync_server_upgrade)
             // 上传 blob 超服务端配额是 413，给专门文案而不是笼统「服务端错误」。
             413 -> string(R.string.sync_error_quota)
             else -> string(R.string.sync_error_server, error.message ?: error.javaClass.simpleName)
@@ -282,19 +283,25 @@ class AppSyncCoordinator(
     fun refreshSyncDetail() {
         host.updateState { it.copy(syncDetailLoading = true) }
         host.scope.launch {
-            val built = withContext(Dispatchers.IO) {
-                val snapshot = host.snapshot()
-                SyncDetailBuilder.build(
-                    books = snapshot.books,
-                    words = snapshot.savedWords,
-                    syncedMarks = sync.syncedMarks(),
-                    pendingKeys = sync.pendingKeys(),
-                    remoteBlobSizes = snapshot.cloudBlobSizes,
-                    remoteOnlyBooks = snapshot.cloudBooks
-                ) to sync.lastSyncAt()
-            }
-            host.updateState {
-                it.copy(syncDetail = built.first, syncDetailLoading = false, lastSyncAt = built.second)
+            try {
+                val built = withContext(Dispatchers.IO) {
+                    val snapshot = host.snapshot()
+                    SyncDetailBuilder.build(
+                        books = snapshot.books,
+                        words = snapshot.savedWords,
+                        syncedMarks = sync.syncedMarks(),
+                        pendingKeys = sync.pendingKeys(),
+                        remoteBlobSizes = snapshot.cloudBlobSizes,
+                        remoteOnlyBooks = snapshot.cloudBooks
+                    ) to sync.lastSyncAt()
+                }
+                host.updateState { it.copy(syncDetail = built.first, lastSyncAt = built.second) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                host.updateState { it.copy(syncStatus = string(R.string.deletion_sync_state_unreadable, error.message.orEmpty())) }
+            } finally {
+                host.updateState { it.copy(syncDetailLoading = false) }
             }
         }
     }

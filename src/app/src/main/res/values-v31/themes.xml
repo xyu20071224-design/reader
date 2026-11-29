@@ -1,0 +1,9 @@
+<resources>
+    <!-- 保留 PKB110/ColorOS 需要的显式系统开屏背景；其余窗口属性继承同一基础主题。 -->
+    <style name="Theme.LinguaReader" parent="Theme.LinguaReader.Base">
+        <item name="android:windowSplashScreenBackground">#F7F3EA</item>
+    </style>
+    <style name="Theme.LinguaReader.Dark" parent="Theme.LinguaReader.Dark.Base">
+        <item name="android:windowSplashScreenBackground">#171717</item>
+    </style>
+</resources>

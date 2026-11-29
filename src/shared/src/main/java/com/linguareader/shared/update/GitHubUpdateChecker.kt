@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
+import java.io.IOException
+import org.json.JSONObject
 
 /**
  * 更新检查网络层：GET GitHub `/releases/latest`。
@@ -12,7 +14,8 @@ import java.net.URL
  * 不引入任何新依赖。仅返回解析结果，是否算「有更新」由 [UpdatePolicy] 判断。
  */
 class GitHubUpdateChecker(
-    private val repo: String = "xyu20071224-design/reader"
+    private val repo: String = "xyu20071224-design/reader",
+    private val connectionFactory: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection }
 ) {
 
     suspend fun checkLatest(): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
@@ -27,23 +30,34 @@ class GitHubUpdateChecker(
      */
     suspend fun checkLatestPacks(): Result<List<GitHubReleaseParser.PackAsset>> =
         withContext(Dispatchers.IO) {
-            runCatching { GitHubReleaseParser.parsePackAssets(latestBody()) }
+            runCatching {
+                val body = latestBody()
+                val release = JSONObject(body)
+                check(release.optString("tag_name").isNotBlank() && release.optJSONArray("assets") != null) {
+                    "GitHub 资源目录结构无效"
+                }
+                GitHubReleaseParser.parsePackAssets(body)
+            }
         }
 
     suspend fun releaseBody(): Result<String> = withContext(Dispatchers.IO) { runCatching { latestBody() } }
 
     private fun latestBody(): String {
         val endpoint = "https://api.github.com/repos/$repo/releases/latest"
-        val connection = URL(endpoint).openConnection() as HttpURLConnection
+        val connection = connectionFactory(endpoint)
         try {
             connection.requestMethod = "GET"
+            connection.instanceFollowRedirects = false
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
             connection.setRequestProperty("Accept", "application/vnd.github+json")
             // GitHub API 要求带 UA，缺省 UA 会被 403。
             connection.setRequestProperty("User-Agent", "LinguaReader")
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                error("更新检查失败（HTTP ${connection.responseCode}）")
+                throw IOException("更新检查失败（HTTP ${connection.responseCode}）")
+            }
+            check(connection.url.protocol == "https" && connection.url.host == "api.github.com") {
+                "更新元数据必须来自 GitHub HTTPS API"
             }
             return connection.inputStream.bufferedReader().use { it.readText() }
         } finally {

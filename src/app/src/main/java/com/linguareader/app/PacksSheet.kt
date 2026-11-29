@@ -272,6 +272,12 @@ internal fun PacksContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(text = asset.name, style = t.typography.body, color = t.colors.ink)
+                    Text(
+                        text = stringResource(if (asset.source == GitHubReleaseParser.PackSource.APPROVED_UBUNTU_CATALOG)
+                            R.string.update_mirror_source_ubuntu else R.string.update_mirror_source_github),
+                        style = t.typography.label,
+                        color = t.colors.inkFaint
+                    )
                     if (asset.bytes > 0) {
                         Text(
                             text = formatStorageBytes(asset.bytes),

@@ -27,6 +27,8 @@ dependencies {
     // 刀5 起 DesktopAppContext 自己也编译期用 org.json（叶子模块，无撞类风险），升为 implementation。
     implementation("org.json:json:20240303")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
+    // :shared 的 EPUB/FB2 导入器仅 compileOnly；桌面必须显式提供解析器运行时。
+    implementation("org.jsoup:jsoup:1.18.3")
 
     // 桌面听书：JVM 无内置 MP3 解码，mp3spi（JavaZoom）提供 SPI，javax.sound 直接吃 MP3。
     implementation("com.googlecode.soundlibs:mp3spi:1.9.5.4")

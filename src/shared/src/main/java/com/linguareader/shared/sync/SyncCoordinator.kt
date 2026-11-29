@@ -1,11 +1,8 @@
 package com.linguareader.shared.sync
 
-/**
- * 应用侧同步编排：令牌存取 + 本地快照变更入队 + 引擎驱动 + 已同步水位维护。
- *
- * 纯逻辑；平台只负责提供 [SyncSource] / [SecretStore] 实现以及触发时机（前台、手动、定时）。
- * **同步默认关闭**，是否调用由设置页决定。
- */
+import java.security.MessageDigest
+
+/** Network remains opt-in at the platform caller. Only confirmed/applied versions advance watermarks. */
 class SyncCoordinator(
     private val api: SyncApi,
     private val source: SyncSource,
@@ -13,54 +10,63 @@ class SyncCoordinator(
     private val secrets: SecretStore,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
-    private val engine = SyncEngine(api, state, SyncMerger::merge, clock)
-
+    private val engine = SyncEngine(api, state, SyncMerger::merge, clock, refreshLocal = { source.snapshot() })
     fun hasSession(): Boolean = !secrets.get(TOKEN_KEY).isNullOrBlank()
-
-    /** 进程重启后把已保存的令牌装回 [api]；返回是否已有会话。 */
     fun restoreSession(): Boolean {
         val token = secrets.get(TOKEN_KEY)?.takeIf { it.isNotBlank() } ?: return false
         api.setToken(token)
         return true
     }
-
     suspend fun login(username: String, password: String) {
-        val token = api.login(username, password)
-        secrets.put(TOKEN_KEY, token)
+        val token = api.login(username, password); secrets.put(TOKEN_KEY, token); api.setToken(token)
+        invalidateBootstrapCache()
     }
-
-    fun logout() {
-        secrets.remove(TOKEN_KEY)
+    fun logout() { secrets.remove(TOKEN_KEY); api.setToken(""); invalidateBootstrapCache() }
+    private fun invalidateBootstrapCache() {
+        // This cache is also token-bound. If damaged state cannot be rewritten, it stays intact
+        // and cannot match a subsequent session; logging out must still revoke the local token.
+        try { state.writeScopedDeletionBootstrap(null) }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { }
     }
+    private fun bootstrapContext(): String = MessageDigest.getInstance("SHA-256")
+        .digest((api.endpointIdentity() + "\u0000" + secrets.get(TOKEN_KEY).orEmpty()).toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
-    /**
-     * 一次完整同步：
-     * 1. 把本地快照里「比已同步水位更新」的记录并入 outbox；
-     * 2. 交给引擎（推送 → 冲突合并重推 → 游标拉取并 apply 回本地）；
-     * 3. 用同步后的本地快照推进水位；仍 pending 的键水位回退，保证下次还会重推。
-     */
-    suspend fun sync(): SyncReport {
-        val synced = state.readSynced().toMutableMap()
-        val outbox = state.readOutbox().associateByTo(LinkedHashMap()) { it.key }
-        for (record in source.snapshot()) {
-            if (record.updatedAt > (synced[record.key] ?: 0L)) outbox[record.key] = record
-        }
-        state.writeOutbox(outbox.values.toList())
-
-        val report = engine.sync { remote -> source.apply(remote) }
-
-        val stillPending = state.readOutbox().mapTo(HashSet()) { it.key }
-        for (record in source.snapshot()) {
-            if (record.key !in stillPending) {
-                synced[record.key] = maxOf(synced[record.key] ?: 0L, record.updatedAt)
+    private suspend fun bootstrapDeletionFacts(): Int {
+        val context = bootstrapContext()
+        val completed = state.readScopedDeletionBootstrap()
+        if (completed == context) return 0
+        if (completed != null) state.writeScopedDeletionBootstrap(null)
+        // Old/missing health capability must not disable ordinary live synchronization.
+        val capable = try { api.supportsScopedDeletions() } catch (_: SyncException) { false }
+        if (!capable) return 0
+        var cursor = 0L; var downloaded = 0; var pages = 0
+        do {
+            val page = api.pull(cursor)
+            if (++pages > 10000 || page.nextSeq < cursor || page.hasMore && page.nextSeq <= cursor ||
+                page.records.any { it.serverSeq <= cursor || it.serverSeq > page.nextSeq }) {
+                throw SyncException("Invalid deletion bootstrap pagination", 0, SyncErrorKind.SERVER)
             }
-        }
-        for (key in stillPending) synced.remove(key)
-        state.writeSynced(synced)
-        return report
+            val facts = page.records.filter { DeletionFacts.isFact(it) }
+            state.retainDeletionFacts(facts)
+            if (facts.isNotEmpty()) source.apply(facts)
+            state.markSynced(facts)
+            downloaded += facts.size
+            cursor = page.nextSeq
+        } while (page.hasMore)
+        // All pages AND domain writes succeeded. Failure/crash before this atomically saved
+        // marker replays from zero next time; normal cursor/outbox/synced are never reset.
+        state.writeScopedDeletionBootstrap(context)
+        return downloaded
     }
-
-    companion object {
-        const val TOKEN_KEY = "sync.token"
+    suspend fun sync(): SyncReport {
+        val bootstrapped = bootstrapDeletionFacts()
+        val synced = state.readSynced()
+        // Do not mark a second/latest snapshot as synced: edits can occur while push is suspended.
+        state.enqueue(source.snapshot().filter { it.updatedAt > (synced[it.key] ?: 0L) })
+        val result = engine.sync { source.apply(it) }
+        return result.copy(downloaded = result.downloaded + bootstrapped)
     }
+    companion object { const val TOKEN_KEY = "sync.token" }
 }

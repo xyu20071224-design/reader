@@ -5,6 +5,10 @@ package com.linguareader.shared.sync
  * 引擎只依赖这个面。
  */
 interface SyncApi {
+    /** Stable endpoint identity only; coordinator hashes it with the saved session token. */
+    fun endpointIdentity(): String = javaClass.name
+    /** Unknown/legacy servers are never assumed to understand scoped deletion facts. */
+    suspend fun supportsScopedDeletions(): Boolean = false
     /** 账号密码换令牌；失败抛 [SyncException]。 */
     suspend fun login(username: String, password: String): String
 
