@@ -1,3 +1,9 @@
+## 2026-12-01 Android v2.3.4 发布验证
+
+- 从干净的 `cc39466` 源码构建，版本为 `2.3.4 / 29`。使用 Windows JDK 17、Android SDK 35 和仓库离线 Gradle 缓存执行 `.\gradlew.bat --no-daemon --offline :app:assembleRelease '-Pkotlin.compiler.execution.strategy=in-process'`，R8 和资源裁剪通过。
+- 正式包 `LinguaReader-v2.3.4.apk` 的包名是 `com.linguareader.app`，minSdk 23，targetSdk 35。通过 `zipalign -c -P 16 4` 与 `apksigner verify --verbose --print-certs`。v1、v2、v3 签名验证通过，签名证书与旧版正式 APK 一致。正式包 SHA-256 为 `ac7489a9e98c1946c29e7907b420a2c64a491c9c82ae5168292114e193f3e883`。
+- 候选的听书代码已在前一轮合并验证中通过 80 项定向测试。本轮未在真机安装或做线上 MiMo 试听。
+
 ## 2026-12-01 本地分支合并验证
 
 - 在独立工作树中，从 `main` 的 `643aa72` 合并 `fix/mimo-spoken-quotes` 和 `fix/tts-cross-chapter-concurrency-repro`。合并提交 `4abef6e` 包含了开始合并时的所有本地分支头。
