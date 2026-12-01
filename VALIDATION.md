@@ -1,3 +1,9 @@
+## 2026-12-01 本地分支合并验证
+
+- 在独立工作树中，从 `main` 的 `643aa72` 合并 `fix/mimo-spoken-quotes` 和 `fix/tts-cross-chapter-concurrency-repro`。合并提交 `4abef6e` 包含了开始合并时的所有本地分支头。
+- 在 `src/` 使用仓库的 Windows JDK 17、Android SDK 35 和 Gradle 缓存运行 `.\gradlew.bat --no-daemon --offline :app:testDebugUnitTest --tests '*MiMoTtsBackendTest' --tests '*CloudProsody*Test' --tests '*CloudTtsSynthesizerTest' --tests '*CloudSynthesisIdentityTest' :shared:test --tests '*QuoteSpansTest' --tests '*SentenceSplitterTest' --tests '*TtsChapterUtteranceTest' :app:lintDebug :app:assembleDebug -PverifyBuild '-Pkotlin.compiler.execution.strategy=in-process'`。Android 听书测试 37 项、共享层测试 43 项通过，无跳过。Android Lint 为 0 个错误、107 条警告，独立验证 APK 构建通过。
+- 本轮只做离线构建与定向验证，未在真机安装或调用线上 MiMo。
+
 ## 2026-12-01 MiMo 符号真机试听
 
 - PKB110 使用已有独立验证包保存的 MiMo 配置，英文音色为 Mia。独立测试 APK 包含提交 `f636fb263` 的 MiMo 后端源码，仅重命名类以区分设备里已有的版本。用 `adb shell am instrument -w -r -e class com.linguareader.app.tts.DeviceSymbolsAuditionTest#configuredEnglishVoiceReadsDialogueAndHeight com.linguareader.app.verify.mimosymbols.test/androidx.test.runner.AndroidJUnitRunner` 运行，1 项通过。此次没有读取正式版的音色配置。
