@@ -1,3 +1,10 @@
+## 2026-12-01 MiMo 听书单引号
+
+- 用 v2.3.3 的请求代码和模拟正文验证了两个问题：对白前后的单引号进入 assistant 消息，只有引号的片段也进入了云合成路径。用户没有保留当时的原句，本轮没有调用真实 MiMo，未验证具体音色是否发出类似 “think” 的声音。
+- 修复后在 MiMo 的朗读文本中移除对白单引号，保留词内撇号和常见词首省略。只有引号或引号加句号等标点的片段使用本地 40 毫秒 PCM 静音。阅读器里的原文、朗读位置、角色划分和发送给音色模型的风格指令均使用原有数据。
+- 运行 `:app:testDebugUnitTest`，定向选择 `MiMoTtsBackendTest`、`CloudProsody*Test`、`CloudTtsSynthesizerTest` 和 `CloudSynthesisIdentityTest`；运行 `:shared:test`，定向选择 `QuoteSpansTest` 和 `SentenceSplitterTest`。32 项 Android JVM 和 35 项共享测试通过。回归覆盖英中对白、缩写与姓名、仅含引号的 WAV、播放独立引号后自动推进，以及句子和短语两种旧缓存的选择性更新。
+- `:app:lintDebug` 报告 0 个错误、107 条警告。另运行 `PackVoiceConsumptionTest`，9 项中 8 项通过。该套件的资源包卸载用例在本机 Windows 写入登记文件时失败，已在未修改的 v2.3.3 上单独复现同一异常。
+
 ## 2026-12-01 Android 阅读页空白点击回归（v2.3.3）
 
 - 在 v2.3.2 上复现左右页边单击翻页，以及短行旁空白被当作单词或朗读起点。新版本仅在命中实际字符时处理文字，Android 空白单击切换操作栏。桌面继续支持页边单击翻页。

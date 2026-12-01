@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.linguareader.app.packs.PackRepository
 import com.linguareader.shared.data.Book
+import com.linguareader.shared.data.Chapter
 import com.linguareader.shared.packs.PackHasher
 import com.linguareader.shared.packs.PackManifest
 import com.linguareader.shared.tts.PlannedSpeechRequest
@@ -15,6 +16,7 @@ import com.linguareader.shared.tts.ProsodyPlanner
 import com.linguareader.shared.tts.ProsodyPlanningContext
 import com.linguareader.shared.tts.TtsCacheKey
 import com.linguareader.shared.tts.TtsChapter
+import com.linguareader.shared.tts.TtsPlaybackEngine
 import com.linguareader.shared.tts.TtsPipelineContract
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -32,6 +34,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
@@ -41,6 +44,8 @@ class CloudProsodyPlaybackTest {
     private class Backend : CloudTtsBackend {
         val requests = Collections.synchronizedList(mutableListOf<Pair<String, File>>())
         var synthesisVersion = "voice-content-a"
+        var renderText: (String) -> String = { it }
+        override fun spokenText(text: String) = renderText(text)
         override fun isConfigured() = true
         override fun voiceFor(text: String) = "default"
         override suspend fun synthesisConfiguration(voice: String) = synthesisVersion
@@ -80,6 +85,102 @@ class CloudProsodyPlaybackTest {
         assertEquals(expected, listener.dones.size, "Parent request did not finish")
     }
     private fun media() { ShadowMediaPlayer.setMediaInfoProvider { _ -> ShadowMediaPlayer.MediaInfo(10, 0) } }
+
+    @Test fun isolatedMiMoQuoteCompletesAndAdvancesToCachedSentence() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val voice = "Mia"
+        val settings = CloudTtsSettings(mode = TtsEngineMode.MIMO, mimoApiKey = "test-key", mimoEnVoice = voice)
+        val mimo = MiMoTtsBackend(settings, context)
+        val backend = object : CloudTtsBackend by mimo {
+            // Unexpected synthesis must fail on a missing local sample before opening a connection.
+            override suspend fun synthesize(text: String, voice: String, outputFile: File) =
+                mimo.synthesize(text, "mimo-clone:offline-test", outputFile)
+        }
+        val listener = Listener()
+        val book = book("silent-quote").copy(chapters = listOf(Chapter("Chapter", "chapter.html")))
+        val chapter = TtsChapter(0, "Chapter", listOf("'", "Carry on."))
+        val tag = VoiceLibraryLoader.engineKey(CloudTtsSettings.load(context))
+        TtsAudioCache(context).fileFor(book.id, 0, 1, 0, voice, tag).apply {
+            parentFile!!.mkdirs()
+            writeText("cached second sentence")
+        }
+        media()
+        val engine = TtsPlaybackEngine(
+            synthesizerFactory = { queue ->
+                CloudTtsSynthesizer(context, backend, object : TtsSynthesizerListener by queue {
+                    override fun onDone(utteranceId: String) {
+                        listener.onDone(utteranceId)
+                        queue.onDone(utteranceId)
+                    }
+                    override fun onError(utteranceId: String) {
+                        listener.onError(utteranceId)
+                        queue.onError(utteranceId)
+                    }
+                })
+            },
+            chapterLoader = { _, _ -> chapter }, isSystemEngine = { false }, readerLoadedChapterFor = { 0 },
+            onChapterRequest = {}, onBookSwitched = {}, onProgressSave = { _, _, _ -> }, onState = {}
+        )
+        try {
+            engine.startPlayback(book, 0, 0)
+            awaitDone(listener, 2)
+            assertEquals(listOf("silent-quote:0:0:0", "silent-quote:0:1:0"), listener.dones.map { it.substringBeforeLast(':') })
+        } finally { engine.shutdown() }
+    }
+
+    @Test fun originalPlaybackReplacesOnlySentencesWithChangedSpokenText() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val backend = Backend()
+        val listener = Listener()
+        val synth = CloudTtsSynthesizer(context, backend, listener)
+        val book = book("quoted-sentences")
+        val chapter = TtsChapter(0, "Test", listOf("'Hello there.'", "Goodbye."))
+        try {
+            media()
+            for (utterance in chapter.utterances) assertTrue(synth.generateOne(book, chapter, utterance))
+            val oldFiles = backend.requests.toMap()
+            assertEquals(2, oldFiles.size)
+            backend.renderText = { it.replace("'", "") }
+            backend.requests.clear()
+            for (utterance in chapter.utterances) assertTrue(synth.generateOne(book, chapter, utterance))
+            val (text, newFile) = backend.requests.single()
+            assertEquals("'Hello there.'", text)
+            assertNotEquals(oldFiles.getValue(text), newFile)
+            // A successful playback now requires the newly generated waveform.
+            assertTrue(oldFiles.getValue(text).delete())
+            synth.speak(text, 1f, "quoted-sentences:0:0:0:1")
+            awaitDone(listener, 1)
+            assertEquals(1, backend.requests.size)
+        } finally { synth.shutdown() }
+    }
+
+    @Test fun phrasePlaybackReplacesOnlyUnitsWithChangedSpokenText() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val backend = Backend()
+        val listener = Listener()
+        val synth = CloudTtsSynthesizer(context, backend, listener)
+        val chapter = TtsChapter(0, "Test", listOf("This is the first clause, and this is 'the second clause'."))
+        val source = chapter.utterances.single()
+        val units = ProsodyPlanner.plan(source, 1f, configuration.policy, ProsodyPlanningContext(chapter.blocks).protectedRanges(source))
+        try {
+            media()
+            synth.configureProsody(configuration)
+            val book = book("quoted-phrases")
+            assertTrue(synth.generateOne(book, chapter, source))
+            val oldFiles = backend.requests.toMap()
+            assertTrue(oldFiles.size >= 2)
+            backend.renderText = { it.replace("'", "") }
+            backend.requests.clear()
+            assertTrue(synth.generateOne(book, chapter, source))
+            val (text, newFile) = backend.requests.single()
+            assertTrue("'" in text)
+            assertNotEquals(oldFiles.getValue(text), newFile)
+            assertTrue(oldFiles.getValue(text).delete())
+            synth.speakPlanned(PlannedSpeechRequest(source, units, configuration), "quoted-phrases:0:0:0:1")
+            awaitDone(listener, 1)
+            assertEquals(1, backend.requests.size)
+        } finally { synth.shutdown() }
+    }
 
     @Test fun preparationAndPlaybackUseOnlyPhraseFilesAndRateChangeDoesNotResynthesize() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()

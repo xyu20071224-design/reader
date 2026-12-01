@@ -15,6 +15,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * MiMo-V2.5-TTS backend contract (docs 2026-07): OpenAI-compatible
@@ -74,6 +77,53 @@ class MiMoTtsBackendTest {
             messages.getJSONObject(0).getString("content")
         )
         assertEquals("Good news!", messages.getJSONObject(1).getString("content"))
+    }
+
+    @Test
+    fun `spoken dialogue omits single quote delimiters and preserves word apostrophes`() = runBlocking {
+        val style = "Say 'dialogue' softly."
+        val backend = MiMoTtsBackend(settings().copy(mimoStyleInstruction = style), context)
+        val lines = listOf(
+            "'I'm sure O’Brien won't go,' said Alice's sister." to
+                "I'm sure O’Brien won't go, said Alice's sister.",
+            "‘I don’t know,’ he said." to "I don’t know, he said.",
+            "她说‘走吧’，我说'好'。" to "她说走吧，我说好。",
+            "'tis a song from the ’90s." to "'tis a song from the ’90s."
+        )
+        for ((original, spoken) in lines) {
+            val messages = JSONObject(backend.requestBodyFor(original, "Mia")).getJSONArray("messages")
+            assertEquals(style, messages.getJSONObject(0).getString("content"))
+            assertEquals("assistant", messages.getJSONObject(1).getString("role"))
+            assertEquals(original, spoken, messages.getJSONObject(1).getString("content"))
+        }
+    }
+
+    @Test
+    fun `quote only segments produce playable silence without contacting MiMo`() = runBlocking {
+        val backend = MiMoTtsBackend(settings(), context)
+        for ((index, text) in listOf("'", "‘", "’", "’.").withIndex()) {
+            val output = File(context.cacheDir, "quote-silence-$index.wav")
+            // A request for this unregistered clone would fail locally before opening a connection.
+            backend.synthesize(text, "mimo-clone:absent-test-sample", output).getOrThrow()
+            val bytes = output.readBytes()
+            assertTrue(text, bytes.size > 44)
+            val wav = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals("RIFF", String(bytes, 0, 4, Charsets.US_ASCII))
+            assertEquals(bytes.size - 8, wav.getInt(4))
+            assertEquals("WAVE", String(bytes, 8, 4, Charsets.US_ASCII))
+            assertEquals("fmt ", String(bytes, 12, 4, Charsets.US_ASCII))
+            assertEquals(16, wav.getInt(16))
+            assertEquals(1, wav.getShort(20).toInt()) // PCM
+            val channels = wav.getShort(22).toInt()
+            val frameSize = wav.getShort(32).toInt()
+            assertTrue(channels > 0 && wav.getInt(24) > 0)
+            assertEquals(16, wav.getShort(34).toInt())
+            assertEquals(channels * 2, frameSize)
+            assertEquals("data", String(bytes, 36, 4, Charsets.US_ASCII))
+            assertEquals(bytes.size - 44, wav.getInt(40))
+            assertEquals(0, (bytes.size - 44) % frameSize)
+            assertTrue(text, (44 until bytes.size).all { bytes[it] == 0.toByte() })
+        }
     }
 
     @Test

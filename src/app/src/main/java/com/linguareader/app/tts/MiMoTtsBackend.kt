@@ -11,6 +11,8 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -42,6 +44,8 @@ class MiMoTtsBackend(
     private val contextPrompts = ConcurrentHashMap<String, String>()
 
     override fun isConfigured(): Boolean = settings.mimoApiKey.isNotBlank()
+
+    override fun spokenText(text: String): String = withoutDialogueQuotes(text)
 
     override suspend fun synthesisConfiguration(voice: String): String = withContext(Dispatchers.IO) {
         requirePackVoiceAvailable(voice)
@@ -88,6 +92,11 @@ class MiMoTtsBackend(
         outputFile: File
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            // Keep the source utterance and its completion callback, even if its only
+            // visible character was a quote. MiMo must never be asked to voice it.
+            if (spokenText(text).isBlank()) {
+                return@runCatching writeAudioAtomically(outputFile) { it.writeBytes(silentPause) }
+            }
             val body = requestBodyFor(text, voice)
             val endpoint = CloudTtsSettings.MIMO_BASE_URL + "/chat/completions"
             val connection = URL(endpoint).openConnection() as HttpURLConnection
@@ -155,6 +164,49 @@ class MiMoTtsBackend(
         const val MODEL_VOICE_DESIGN = "mimo-v2.5-tts-voicedesign"
         const val MODEL_VOICE_CLONE = "mimo-v2.5-tts-voiceclone"
 
+        private const val SINGLE_QUOTES = "'‘’"
+        private val wordApostrophe = Regex("""[\p{IsLatin}\p{M}\d]['’][\p{IsLatin}\p{M}\d]""")
+        private val leadingElision = Regex(
+            """['’](?:tis|twas|twere|twill|twould|em|til|cause|bout|neath|tween|\d{2}s)\b""",
+            RegexOption.IGNORE_CASE
+        )
+
+        private fun withoutDialogueQuotes(text: String): String {
+            if (text.none { it in SINGLE_QUOTES }) return text
+            val spoken = buildString(text.length) {
+                text.forEachIndexed { index, char ->
+                    if (char !in SINGLE_QUOTES ||
+                        (index > 0 && wordApostrophe.matchesAt(text, index - 1)) ||
+                        leadingElision.matchesAt(text, index)
+                    ) append(char)
+                }
+            }
+            if (spoken == text) return text
+            return if (spoken.all { it.isWhitespace() || it in ".,!?…:;。！？、，：；\"“”" }) "" else spoken.trim()
+        }
+
+        // A 40 ms, mono PCM WAV. Existing playback and audition paths both consume a file.
+        private val silentPause: ByteArray by lazy {
+            val sampleRate = 16_000
+            val bytesPerSample = 2
+            val dataSize = sampleRate * 40 / 1_000 * bytesPerSample
+            ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray(Charsets.US_ASCII))
+                putInt(36 + dataSize)
+                put("WAVEfmt ".toByteArray(Charsets.US_ASCII))
+                putInt(16)
+                putShort(1) // PCM
+                putShort(1) // mono
+                putInt(sampleRate)
+                putInt(sampleRate * bytesPerSample)
+                putShort(bytesPerSample.toShort())
+                putShort(16)
+                put("data".toByteArray(Charsets.US_ASCII))
+                putInt(dataSize)
+                // The remaining bytes are zero-initialized PCM samples.
+            }.array()
+        }
+
         /**
          * 构造 chat/completions 请求体（纯函数，可单测）：
          * messages = [user(样式/设计描述，可空时省略), assistant(目标文本)]，
@@ -176,7 +228,7 @@ class MiMoTtsBackend(
             } else if (styleInstruction.isNotBlank()) {
                 messages.put(JSONObject().put("role", "user").put("content", styleInstruction))
             }
-            messages.put(JSONObject().put("role", "assistant").put("content", text))
+            messages.put(JSONObject().put("role", "assistant").put("content", withoutDialogueQuotes(text)))
             val audio = JSONObject().put("format", "wav")
             when {
                 isCloneVoice(voice) -> {

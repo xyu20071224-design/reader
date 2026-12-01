@@ -11,6 +11,9 @@ import java.io.File
 interface CloudTtsBackend {
     fun isConfigured(): Boolean
 
+    /** Text sent to the provider. Cache lookup must account for pronunciation-changing edits. */
+    fun spokenText(text: String): String = text
+
     /** Synthesize one sentence into an audio file. */
     suspend fun synthesize(text: String, voice: String, outputFile: File): Result<Unit>
 

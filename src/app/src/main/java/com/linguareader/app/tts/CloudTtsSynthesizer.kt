@@ -218,7 +218,7 @@ class CloudTtsSynthesizer(
         val file = packFile(
             parsed.bookId, parsed.chapterIndex, parsed.sentenceIndex, parsed.segmentIndex, effectiveVoice
         ) ?: cacheFile(
-            parsed.bookId, parsed.chapterIndex, parsed.sentenceIndex, parsed.segmentIndex, effectiveVoice
+            parsed.bookId, parsed.chapterIndex, parsed.sentenceIndex, parsed.segmentIndex, effectiveVoice, text
         )
         scope.launch {
             val ready = waitForFileOrSynthesize(file, text, effectiveVoice, current)
@@ -280,7 +280,7 @@ class CloudTtsSynthesizer(
                 val file = cache.phraseFileFor(
                     ref.bookId, ref.chapterIndex, active.request.source, active.request.units, unit.partIndex,
                     active.voice, engineTag, backend.synthesisConfiguration(active.voice)
-                )
+                ).forSpokenText(unit.utterance.text)
                 val ready = waitForFileOrSynthesize(file, unit.utterance.text, active.voice, current)
                 mainHandler.post {
                     if (current()) {
@@ -340,12 +340,14 @@ class CloudTtsSynthesizer(
                 throw cancelled
             } catch (_: Exception) { return false }
             for (unit in units) {
-                val part = cache.phraseFileFor(book.id, chapter.chapterIndex, utterance, units, unit.partIndex, voice, engineTag, synthesisConfiguration)
+                val part = cache.phraseFileFor(
+                    book.id, chapter.chapterIndex, utterance, units, unit.partIndex, voice, engineTag, synthesisConfiguration
+                ).forSpokenText(unit.utterance.text)
                 if ((!part.exists() || part.length() == 0L) && !synthesizeOnce(part, unit.utterance.text, voice)) return false
             }
             return true
         }
-        val file = cacheFile(book.id, chapter.chapterIndex, utterance.sentenceIndex, utterance.segmentIndex, voice)
+        val file = cacheFile(book.id, chapter.chapterIndex, utterance.sentenceIndex, utterance.segmentIndex, voice, utterance.text)
         if (file.exists() && file.length() > 0) return true
         return synthesizeOnce(file, utterance.text, voice, SYNTHESIS_RETRY_DELAY_MS)
     }
@@ -607,8 +609,16 @@ class CloudTtsSynthesizer(
         chapterIndex: Int,
         sentenceIndex: Int,
         segmentIndex: Int,
-        voice: String
-    ): File = cache.fileFor(bookId, chapterIndex, sentenceIndex, segmentIndex, voice, engineTag)
+        voice: String,
+        text: String
+    ): File = cache.fileFor(bookId, chapterIndex, sentenceIndex, segmentIndex, voice, engineTag).forSpokenText(text)
+
+    private fun File.forSpokenText(text: String): File {
+        val spoken = backend.spokenText(text)
+        if (spoken == text) return this
+        // Keep the existing chapter/voice quota unit and leave installed audio packs untouched.
+        return resolveSibling("${nameWithoutExtension}-${CloudSynthesisIdentity.hash(spoken)}.${extension}")
+    }
 
     /** utteranceId 的可定位坐标（缓存路径需要；attempt 只用于去重不参与）。 */
     private data class UtteranceRef(
