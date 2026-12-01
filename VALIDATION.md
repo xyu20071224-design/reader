@@ -1,3 +1,9 @@
+## 2026-12-01 MiMo 符号真机试听
+
+- PKB110 使用已有独立验证包保存的 MiMo 配置，英文音色为 Mia。独立测试 APK 包含提交 `f636fb263` 的 MiMo 后端源码，仅重命名类以区分设备里已有的版本。用 `adb shell am instrument -w -r -e class com.linguareader.app.tts.DeviceSymbolsAuditionTest#configuredEnglishVoiceReadsDialogueAndHeight com.linguareader.app.verify.mimosymbols.test/androidx.test.runner.AndroidJUnitRunner` 运行，1 项通过。此次没有读取正式版的音色配置。
+- 手机顺序播放四段：`'Take a breath.'` 为 960 毫秒，独立 `。` 和 `* * *` 各为 40 毫秒且 PCM 采样全部为零，`He stands 6' 2" tall.` 为 3040 毫秒。两段有声样例由线上 MiMo 合成。
+- 将原始 WAV 分别交给 Windows 英文听写和离线 Whisper base.en 转写，两者都识别出 “Take a breath”，未识别出额外的 “think”。身高句的转写不一致，Whisper 给出 “He stands 6-6-2 tall”，目前不能确认英尺与英寸的实际发音。测试使用自编句子，用户报告的原句未能取得。
+
 ## 2026-12-01 MiMo 听书排版符号与计量单位
 
 - 用 MiMo 请求构造和本地合成路径复现了独立标点进入云合成、`6' 2"` 丢失英尺符号。修复后，23 个纯排版样例产生可播放的本地静音，覆盖中西引号、括号、省略号、破折号，以及用普通或不换行空格隔开的分隔线。连续播放经过三个纯符号片段后可以继续朗读正文。
