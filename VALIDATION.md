@@ -1,3 +1,10 @@
+## 2026-12-01 Android v2.3.4 全屏术语表候选
+
+- 从干净的 `c365b62` 构建，补入书架全屏术语表、分类和别名处理。渲染图覆盖人物、地点与机构、其他术语和待分类四组。
+- 在 `src/` 使用 Windows JDK 17、Android SDK 35 和仓库 Gradle 缓存执行 `.\gradlew.bat --no-daemon --offline :app:testDebugUnitTest --tests '*BookGlossaryRepositoryTest' --tests '*GlossaryCategoryScreenTest' --tests '*GlossaryPreviewProbeTest' --tests '*ScaffoldInsetsContractTest' --tests '*CloudTtsSynthesizerTest' --tests '*MiMoTtsBackendTest' :shared:test --tests '*BookGlossaryTest' --tests '*CharacterProfileTest' --tests '*LocalGlossaryTranslatorTest' :app:lintDebug :app:assembleRelease '-Pkotlin.compiler.execution.strategy=in-process'`。Android 46 项和共享层 27 项测试通过，无跳过。Lint 为 0 个错误、107 条警告，Release 的 R8 和资源裁剪通过。
+- 修正版正式 APK 为 `2.3.4 / 29`，包名 `com.linguareader.app`。通过 `zipalign -c -P 16 4` 和 v1、v2、v3 验签，证书与旧版一致。修正版 SHA-256 为 `573ab176b08b34a99f137e8e341e48a6297032afbfb341971f649a4e4c2ce5c9`。
+- 原候选及其校验值保留。本轮未做真机安装或远端发布。
+
 ## 2026-12-01 Android v2.3.4 发布验证
 
 - 从干净的 `cc39466` 源码构建，版本为 `2.3.4 / 29`。使用 Windows JDK 17、Android SDK 35 和仓库离线 Gradle 缓存执行 `.\gradlew.bat --no-daemon --offline :app:assembleRelease '-Pkotlin.compiler.execution.strategy=in-process'`，R8 和资源裁剪通过。
