@@ -108,7 +108,7 @@ internal class RemotePacksRepository(
 
     private suspend fun githubSelection(allowUbuntu: Boolean): Selection {
         require(github.id == "github:${ReleaseUrls.REPOSITORY}") { "Unexpected GitHub release source" }
-        val release = github.latestRelease()
+        val release = if (allowUbuntu) github.latestPackRelease() else github.latestRelease()
         require(!allowUbuntu || release == null || (!release.draft && !release.prerelease)) {
             "GitHub latest release is not a published stable release"
         }

@@ -71,4 +71,7 @@ interface ReleaseSource {
     val assetPolicy: ReleaseUrlPolicy
     suspend fun fetchPage(cursor: String? = null): ReleasePage
     suspend fun latestRelease(): ReleaseRecord?
+
+    /** A malformed pack index must fail discovery before a caller considers a fallback source. */
+    suspend fun latestPackRelease(): ReleaseRecord? = latestRelease()
 }

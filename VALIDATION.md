@@ -3906,3 +3906,9 @@ Q2-c03 的资源服务部分已有真实部署证据，仍保留 APK/原生补�
 冻结源码回归（2026-11-26）：shared 836项、0失败、2跳过；desktop 59通过；Android定向75通过；Lint 0错误/113警告。2026-11-29补充上述真实GUI、手机与公网协议验收。本轮实机通过不代表既往Android全量测试已全部通过。
 
 可复现命令：从仓库根使用 toolchain/build.ps1 assembleDebug；从 src 运行 gradlew.bat :shared:test :desktopApp:test、testDebugUnitTest和:app:lintDebug。实机与桌面验收均需独立数据目录、固定EPUB和独立测试账号；不得连接真实用户书库进行破坏性测试。
+
+## 2026-12-01 四个功能分支合并验证
+
+首轮集成提交 `b25a7d8` 保留桌面复习设置、跨端删除与阅读器验收、服务器分发和失败用例修复的提交历史。三平台 GitHub Actions 的 shared 各运行 1,056 项，其中 17 项因公开运行器缺少真实语料清单而失败，8 项跳过。三个平台的 desktop 各运行 101 项，均发现同一项新增失败：含有其他来源资源的 GitHub 列表应当保留其中有效的资产。随后在共享发布源区分普通读取和 Android 自动降级前的严格目录校验，保留既有断言。
+
+定向复现（在 `src/` 下运行）：`./gradlew :desktopApp:test --tests '*DesktopPackRemoteAccessTest'` 和 `./gradlew :app:testDebugUnitTest --tests '*PackCatalogFallbackTest' --tests '*RemotePacksRepositoryTest'`。完整 JVM、Lint、资源工具和各平台的修复后结果以 [PR #3 的检查](https://github.com/xyu20071224-design/reader/pull/3/checks) 为准。此前设备验收的构建和范围见上节。

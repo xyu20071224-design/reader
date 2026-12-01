@@ -252,7 +252,7 @@ class AppUpdateRepository(
         fun ubuntuAllowed() = source.id == GITHUB_SOURCE && loadSettings().ubuntuMirrorEnabled
         try {
             val release = try {
-                source.latestRelease()
+                source.latestPackRelease()
             } catch (failure: ReleaseTransportException) {
                 requireCurrent(source, epoch)
                 if (!ubuntuAllowed()) throw failure

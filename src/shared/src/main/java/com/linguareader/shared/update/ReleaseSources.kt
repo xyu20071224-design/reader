@@ -31,15 +31,19 @@ class GitHubReleaseSource(
         return ReleasePage(id, records, next)
     }
 
-    override suspend fun latestRelease(): ReleaseRecord {
+    override suspend fun latestRelease(): ReleaseRecord = loadLatest(validatePacks = false)
+
+    override suspend fun latestPackRelease(): ReleaseRecord = loadLatest(validatePacks = true)
+
+    private suspend fun loadLatest(validatePacks: Boolean): ReleaseRecord {
         val body = transport.text("${ReleaseUrls.GITHUB_API}/latest", ReleaseUrls.gitHubApi,
             HttpReleaseTransport.MAX_METADATA_BYTES).body
         val json = JSONObject(body)
-        require(json.optJSONArray("assets") != null) { "GitHub release has no asset list" }
-        return parse(json, latest = true)
+        if (validatePacks) require(json.optJSONArray("assets") != null) { "GitHub release has no asset list" }
+        return parse(json, validatePacks)
     }
 
-    private fun parse(json: JSONObject, latest: Boolean = false): ReleaseRecord {
+    private fun parse(json: JSONObject, validatePacks: Boolean = false): ReleaseRecord {
         val tag = json.getString("tag_name").also { require(it.isNotBlank()) }
         val assets = json.optJSONArray("assets") ?: JSONArray()
         require(assets.length() <= 500)
@@ -47,7 +51,7 @@ class GitHubReleaseSource(
             val a = assets.getJSONObject(index)
             val name = a.optString("name")
             val canonical = a.optString("browser_download_url")
-            val validatePack = latest && name.endsWith(".lrpack", ignoreCase = true)
+            val validatePack = validatePacks && name.endsWith(".lrpack", ignoreCase = true)
             if (!ReleaseUrls.canonicalAsset(canonical, tag, name)) {
                 require(!validatePack) { "Invalid GitHub resource URL" }
                 return@mapNotNull null
