@@ -3995,3 +3995,103 @@ Q2-c03 的资源服务部分已有真实部署证据，仍保留 APK/原生补�
 - Android 16（API 36）真机安装独立包 `com.linguareader.app.skinverify`。通过系统文件选择器导入自建 PNG，取得图中主色 `#134F57`。取消再次选图、切到夜间和自动、重选图片配色、强制停止后重新打开，保存的配色内容一致，重启后界面仍显示选中。原验证工作区的本地截图为 `src/app/build/skin-device-check/photo-skin-relaunched.png`。
 - 通过系统选择器导入自建 TXT。在实际 WebView 中，单独改字体后主题偏好仍为空，明确选夜间和纸张后保存值分别为 `DARK` 和 `PAPER`。两张截图的正文区域各抽样 1,600 像素，两次均有约 89% 命中各自主题底色。原验证工作区的本地截图为 `src/app/build/skin-device-check/reader-dark.png` 和 `src/app/build/skin-device-check/reader-paper.png`。
 - 真机验证覆盖 API 36。旧版 Android 的系统栏表现未上机复验。测试包和自建文件保留在手机中，文件位于 `/sdcard/Download/LinguaSkinCheck-20261201-Teal/`。
+
+## 2026-12-02 · 书籍格式与打开耗时
+
+Android 本地书架支持 TXT、未加密 EPUB、FB2 和带可提取文字层的 PDF。PDF 导入上限是 1,000 页，纯扫描图片没有可供导入的正文。Windows 桌面书架支持 TXT、EPUB、FB2。[Android 格式分发](src/app/src/main/java/com/linguareader/app/data/BookImporter.kt) · [PDF 解析](src/app/src/main/java/com/linguareader/app/data/PdfImporter.kt) · [桌面选书和导入](src/desktopApp/src/main/kotlin/com/linguareader/desktop/LibraryPane.kt) · [桌面格式分发](src/shared/src/main/java/com/linguareader/shared/importer/BookImporter.kt)
+
+Windows 11 专业版，Intel Core Ultra 7 265K，约 31.4 GiB 内存，项目 JDK 17。17 本本地合成样书，无网络传输。每个组合独立采样 5 次，轮次内打乱顺序，下表是毫秒中位数，已排除预热轮。各轮导入使用新书库，未清除操作系统文件缓存。两端的正式采样顺序执行。
+
+| 格式 | 源文件体积 | 内容结构 | Windows 首次导入 ms | Windows 书架重开至正文可见 ms | Android 导入代码在 Windows JVM 上运行 ms |
+| --- | ---: | --- | ---: | ---: | ---: |
+| TXT | 91.5 KiB | 4 章 | 4 | 44 | 15 |
+| TXT | 732.4 KiB | 32 章 | 21 | 43 | 38 |
+| TXT | 5.72 MiB | 256 章 | 148 | 39 | 183 |
+| TXT | 22.89 MiB | 1024 章 | 584 | 47 | 666 |
+| TXT | 732.4 KiB | 1 章 | 14 | 218 | 28 |
+| EPUB | 23.0 KiB | 4 章 | 58 | 40 | 80 |
+| EPUB | 179.1 KiB | 32 章 | 438 | 40 | 455 |
+| EPUB | 1.40 MiB | 256 章 | 3524 | 40 | 3457 |
+| EPUB | 20.19 MiB | 32 章，末章有图 | 504 | 52 | 581 |
+| FB2 | 93.1 KiB | 4 章 | 4 | 43 | 14 |
+| FB2 | 743.6 KiB | 32 章 | 15 | 40 | 31 |
+| FB2 | 5.81 MiB | 256 章 | 114 | 43 | 179 |
+| FB2 | 23.23 MiB | 1024 章 | 406 | 50 | 638 |
+| PDF | 59.9 KiB | 16 页 | — | — | 74 |
+| PDF | 476.6 KiB | 128 页 | — | — | 525 |
+| PDF | 2.79 MiB | 768 页 | — | — | 1086 |
+| PDF | 20.46 MiB | 128 页，末页有图 | — | — | 689 |
+
+- 桌面导入从调用生产 `BookImporter.import` 到 `registerImportedBook` 返回。桌面导入成功后停留在书架。重开从设置所选书籍状态开始，实测生产 Compose 阅读页和 JCEF。探针确认当前文件路径、可见文档、阅读脚本、正文文本及字符矩形与视口相交，并等一帧回报。不计文件选择、手动点书等待、进程启动和加载书架目录。[桌面阅读页](src/desktopApp/src/main/kotlin/com/linguareader/desktop/DesktopReaderPane.kt)
+- 两个独立桌面进程的第一次进入阅读页分别为 1,237 ms（23.0 KiB EPUB）和 699 ms（20.19 MiB EPUB）。两次都使用已安装的内核，各自只测一次。正式重开采样使用已初始化的内核。
+- 常规 TXT、FB2、EPUB 各档共用同一份英文正文，首章 XHTML 约 23–24 KiB。749,938 字节的 TXT 对照只改变章标题前缀，分章版本首章为 24,032 字节，单章版本为 760,004 字节。补充 EPUB 和 PDF 在中档正文基础上向末章或末页加入约 20 MiB 图片，首页未加载该图。常规 PDF 使用可抽取的文字层。各格式压缩与正文布局会使盘上体积不同。
+- Android 在 Robolectric SDK 35 上通过本地文件 URI 调用生产 `LibraryRepository.importBook`，包含复制、解析、源文件留存和书架登记，并验证源文件长度、元数据和非空首章。未计系统选书器、远程文档提供方、ViewModel 刷新和 WebView 绘制。ADB 未发现设备，本机模拟器报告缺少加速驱动，Android 手机上从点书到正文可见尚待实测。[Android 书库入口](src/app/src/main/java/com/linguareader/app/data/LibraryRepository.kt) · [Android 阅读入口](src/app/src/main/java/com/linguareader/app/AppViewModel.kt)
+- 实际命令为 `toolchain/build.ps1 :desktopApp:benchClasspath :app:testDebugUnitTest --tests bench.AndroidImportBench -I <本次临时配置> -Pkotlin.compiler.execution.strategy=in-process --offline --console=plain`，补充批次使用同一 Android 测试和 `-PopenBenchOutput=<补充书库>`。桌面主类为 `bench.DesktopOpenBenchKt`，使用上述任务生成的运行时类路径与本机现有 JCEF。Android 两批均 BUILD SUCCESSFUL，Windows 两批均正常退出。记录共 242 行测量数据，round=0 为预热或首次打开，round=1–5 共 215 行正式测量。[逐次测量 CSV](artifacts/book-open-benchmark-20261202/measurements.csv)
+
+## 2026-12-02 · Android 与桌面 DOCX 书架导入
+
+- 两端可直接导入未加密的 Word DOCX，在原有阅读页展示可重排章节。验证了一级标题分章、普通长文按段落拆分、文档标题与作者、表格单元格顺序、粗斜体与嵌入图片引用。Android 系统文档选择和译本选择已加入 DOCX MIME，下载时按包内容识别无扩展名文件。[共享导入器](src/shared/src/main/java/com/linguareader/shared/importer/DocxImporter.kt) · [Android 导入入口](src/app/src/main/java/com/linguareader/app/data/BookImporter.kt)
+- 在仓库根运行 `toolchain/build.ps1 :shared:test --tests com.linguareader.shared.importer.* --tests com.linguareader.shared.sync.BookFormatDetectorTest --tests com.linguareader.shared.sync.BookSourceFileTest :desktopApp:classes :app:testDebugUnitTest --tests com.linguareader.app.data.DocxBookImportTest :app:lintDebug -I toolchain/tmp/docx-verification-1796143003124/offline.gradle -Pkotlin.compiler.execution.strategy=in-process --offline --continue --console=plain`。共享 26 项、Android Robolectric SDK 35 两项，均无失败或跳过。覆盖了 Android 本地文件、系统提供方的不透明 URI、通用 ZIP MIME、源文件留存及云端文件重新导入。Android Lint 为 0 个错误、103 个警告。尚未进行 Android 物理设备选书和 WebView 首屏验收。[共享测试](src/shared/src/test/java/com/linguareader/shared/importer/DocxImporterTest.kt) · [Android 测试](src/app/src/test/java/com/linguareader/app/data/DocxBookImportTest.kt)
+- Windows 11、Core Ultra 7 265K、JDK 17，使用原调查的正文生成 4、32、256 章 DOCX。实际桌面 JCEF 窗口验证目标章正文可见并退出。每档导入和同进程书架重开各测 5 次。按源文件由小到大，首次导入中位数为 23、38、189 ms，重开到正文可见中位数为 37、38、37 ms。源文件分别为 21,063、149,284、1,176,314 字节。数据只反映本机合成样书。[DOCX 逐次测量](artifacts/book-open-benchmark-20261202/docx-windows.csv)
+
+## 2026-12-02 · PKB110 真机 DOCX 打开速度
+
+PKB110，Android 16（API 36），Android System WebView 157.0.8103.50，独立 debug 验证包。三档英文 DOCX 与 Windows 基准具有相同正文和字节数。每轮只更改 ZIP 条目的时间戳，让文件获得新的书籍 ID，从而测量首次入库。每组预热后正式测 5 次，交错测试大小。表中为毫秒中位数。
+
+| DOCX 样书 | 源文件 | Android 系统“文件”选择样书至首屏 | 直接返回文件 URI 至首屏 | 从书架重开至首屏 |
+| --- | ---: | ---: | ---: | ---: |
+| 4 章 | 21,063 字节 | 187 | 165 | 96 |
+| 32 章 | 149,284 字节 | 296 | 263 | 105 |
+| 256 章 | 1,176,314 字节 | 1,016 | 938 | 95 |
+
+- 系统选择器组通过应用书架发起 `ACTION_OPEN_DOCUMENT`，使用 Android 自带的 `com.android.documentsui`，在合成样书目录中触发实际文件条目或打开确认。计时包含选择器返回、复制文件、解析、登记和 WebView 显示。ColorOS 默认文件管理器未列出第一版测试文档来源，该尝试无计时数据。书架重开列来自系统选择器组。
+- 独立对照组使用同一书架入口，将本地内容 URI 作为选书结果返回，跳过选择器界面。两组均检查书籍 ID、章节数、阅读脚本、当前 WebView 文件路径、首段文字与屏幕相交，并在 WebView 通知视觉状态就绪后的实际绘制回调停表。两组各 30 次正式计时、6 次预热。系统选书组第一次显示小样书为 731 ms（进程已经启动，单次观测）。
+- 使用本仓库的 `toolchain/build.ps1` 离线生成专用应用和测试 APK，使用指定设备的 `adb shell am instrument -w -r` 执行两组真机测试，均返回 `OK (1 test)`。验证后逐项核对 18 个临时样书的 SHA-256，再移除这些文件及 3 个专用测试包，已确认手机上对应目录和包均不存在。[逐次测量 CSV](artifacts/book-open-benchmark-20261202/docx-android-pkb110.csv)
+
+## 2026-12-02 · PKB110 真机图表类书籍首屏
+
+OPPO PKB110，Android 16（API 36），Android System WebView 157.0.8103.50。独立 debug 包使用生产导入器、书架和阅读页。每个单元含三条曲线和一张数据表，第一组位于开头。PDF 每页一组，其他格式每章八组。每页矢量曲线约 540 个线段；位图由同一组曲线绘制，尺寸 860 × 290。PDF 表格使用文字和网格，其他格式使用原生行列。下表适用于本次英文合成样书和本机默认分页设置。
+
+| 格式 | 图表组数 | 实际源文件字节 | 首次导入 ms（中位数，最小–最大） | 书架重开 ms（中位数，最小–最大） |
+| --- | ---: | ---: | ---: | ---: |
+| PDF（矢量曲线） | 8 | 40,718 | 165（164–183） | 112（96–146） |
+| PDF（矢量曲线） | 64 | 318,846 | 445（444–544） | 111（103–114） |
+| PDF（矢量曲线） | 256 | 1,273,503 | 1315（1299–1431） | 112（109–114） |
+| PDF（JPEG 曲线） | 8 | 327,990 | 151（132–171） | 110（110–111） |
+| PDF（JPEG 曲线） | 64 | 2,671,501 | 264（247–428） | 111（110–127） |
+| PDF（JPEG 曲线） | 256 | 10,687,741 | 626（615–674） | 112（111–113） |
+| EPUB（默认图片样式） | 8 | 321,552 | 148（115–154） | 113（112–129） |
+| EPUB（默认图片样式） | 64 | 2,620,229 | 183（165–215） | 114（111–120） |
+| EPUB（默认图片样式） | 256 | 10,482,354 | 296（264–477） | 112（110–128） |
+| EPUB（书内指定图片最大高度） | 8 | 321,564 | 180（131–199） | 109（106–127） |
+| EPUB（书内指定图片最大高度） | 64 | 2,620,304 | 227（182–231） | 124（104–128） |
+| EPUB（书内指定图片最大高度） | 256 | 10,482,662 | 314（280–592） | 126（119–131） |
+| DOCX（内嵌 JPEG） | 8 | 322,013 | 149（133–181） | 128（126–145） |
+| DOCX（内嵌 JPEG） | 64 | 2,620,121 | 235（215–380） | 129（128–130） |
+| DOCX（内嵌 JPEG） | 256 | 10,479,852 | 441（428–495） | 129（127–145） |
+| FB2（正文图片） | 8 | 428,973 | 133（131–150） | 113（111–115） |
+| FB2（正文图片） | 64 | 3,501,590 | 215（196–231） | 110（110–131） |
+| FB2（正文图片） | 256 | 14,010,966 | 397（380–495） | 112（111–141） |
+
+- **首屏含义。** 首次导入从书架文件选择回调交付本地 URI 开始，书架重开从触发对应书籍的点击开始。每次验证目标书籍、首章文件、正文进入视口和首表数值，并从 WebView 视觉状态就绪后的实际绘制回调取时。PDF 验证抽取文字含表中数值。其他格式验证首表的数值单元格位于屏内。EPUB 指定最大高度组还须首张图片已解码并与视口相交。排除应用进程冷启动、选文件操作及网络传输。
+- **采样。** 每种样式使用最小样书预热后，各档导入、重开分别测五次，轮内打乱顺序。默认样式各格式交错采样，指定图片最大高度的 EPUB 单独运行。每轮通过等长 ZIP 时间戳或尾部注释创建新的书籍 ID，重新导入后关闭阅读页再从书架重开。样书在本轮完成后从独立测试书架清理。CSV 中 round=0 为 12 条预热记录，round=1–5 为 180 条正式记录，单位毫秒。
+- **PDF。** 真机上的矢量曲线和 JPEG 曲线均未显示，原表格数值成为连续正文，导入后首章没有图片或表格元素。由同一页整体栅格化生成的纯扫描 PDF 在原生产导入器提示缺少可提取的文字层，验证未入库。[PDF 导入器](src/app/src/main/java/com/linguareader/app/data/PdfImporter.kt)
+- **EPUB 和 DOCX。** 默认分页下，两种样本的首图均已完成解码，正文首屏和 1.8 秒后都报告显示尺寸为 0 × 0；首表保留行列。另一次要求 DOCX 首图实际可见的预检在 25 秒内未通过。延时检查测得图片计算样式 max-height 为 0px，阅读页样式设置为 72vh。在完全相同的 EPUB 中，仅为源文档的 img 添加内联 max-height:290px，再次使用原版应用，首图实际显示为 304 × 103 CSS 像素，曲线和表格均进入视口。DOCX 样本使用嵌入的 JPEG，未测试 Word 可编辑图表对象。[阅读页样式](src/shared/src/main/java/com/linguareader/shared/reader/ReaderCss.kt:107)
+- **FB2。** 源文件含每节引用的内嵌 JPEG。导入后表格行列及数值可见，首章未生成图片元素。[FB2 导入器](src/shared/src/main/java/com/linguareader/shared/importer/Fb2Importer.kt:148)
+- 使用仓库的 toolchain/build.ps1 离线生成独立 APK。通过 ADB 在指定设备运行 ChartBench.runMatrix、ChartBench.inspectSettledPage 和 ChartBench.timeVisibleGraphs，三个最终批次均返回 OK (1 test)。已用 PyMuPDF 渲染核对源 PDF 中的图和表，并逐项核对真机布局及截图。主矩阵、显示对照和截图均针对同一应用构建。[逐次测量 CSV](artifacts/book-open-benchmark-20261202/charts-android-pkb110.csv) · [五种首屏对照截图](artifacts/book-open-benchmark-20261202/charts-first-screen.png)
+
+## 2026-12-02 · 修复默认分页的图片高度并复测 EPUB 和 DOCX
+
+Android WebView 在多列分页里将原来的图片高度上限 72vh 计算成 0px。共享阅读页改用每次布局时从 window.innerHeight 取得的视口高度，图片上限仍为其 72%。在原 OPPO PKB110、Android 16（API 36）、WebView 157.0.8103.50 上重测未指定图片最大高度的原版 EPUB 和内嵌 JPEG 的 DOCX。首图从 0 × 0 恢复为约 304 × 103 CSS 像素。新增真机用例使用独立的 200 × 1800 长图，在默认分页、进入滚动模式以及返回分页后依次核对可见位置、尺寸上限和宽高比。[样式](src/shared/src/main/java/com/linguareader/shared/reader/ReaderCss.kt:107) · [布局](src/shared/src/main/java/com/linguareader/shared/reader/ReaderLayoutJs.kt:73) · [回归用例](src/app/src/androidTest/java/com/linguareader/app/ReaderAcceptanceTest.kt:70)
+
+| 格式 | 每书图表组数 | 原文件字节 | 首次导入至图表可见 ms | 书架重开至图表可见 ms |
+| --- | ---: | ---: | ---: | ---: |
+| EPUB | 8 | 321,552 | 149 | 113 |
+| EPUB | 64 | 2,620,229 | 183 | 121 |
+| EPUB | 256 | 10,482,354 | 297 | 128 |
+| DOCX | 8 | 322,013 | 182 | 143 |
+| DOCX | 64 | 2,620,121 | 263 | 155 |
+| DOCX | 256 | 10,479,852 | 478 | 143 |
+
+- 表中为每格五次的中位数。每种格式最小样书额外预热一次导入和重开，CSV 共 64 行数据，其中 60 行用于统计。每轮交错两种格式和各档大小，使用与前次测量相同的合成样书。首次导入计时从选书回调交付本地 URI 开始，书架重开计时从点书开始，均在目标首章的图片解码、按比例进入视口且表格数值可见后，等待 WebView 视觉状态就绪后的实际绘制回调。进程已启动，未计手动选文件。旧版默认样书的首屏计时只要求文字和表格可见，不能直接当作同一终点的性能差。
+- 使用 toolchain/build.ps1 离线执行 :app:assembleDebug、:app:assembleDebugAndroidTest、:shared:test --tests com.linguareader.shared.reader.* 和 :app:lintDebug。初次快照比较发现文件末尾多一个换行，修正后完整命令 BUILD SUCCESSFUL，共享测试 17 项通过。Android Lint 为 0 错误、103 警告。通过 adb shell am instrument 在独立安装包上执行 ChartImageFixBench.timeVisibleGraphs 和 ReaderAcceptanceTest.chapterImageFitsTheViewportInPagedAndScrollModes，均返回 OK (1 test)。本次真机范围为 Android 分页和滚动阅读。[逐次测量](artifacts/book-open-benchmark-20261202/charts-image-fix-pkb110.csv) · [原始样书修复后首屏](artifacts/book-open-benchmark-20261202/charts-image-fix-pkb110.png)

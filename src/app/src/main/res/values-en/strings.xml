@@ -89,7 +89,9 @@
         <item quantity="other">The local copy, reading progress and %1$d saved words from this book will be deleted. This cannot be undone.</item>
     </plurals>
     <string name="shelf_empty_title">Start with an English book</string>
-    <string name="shelf_empty_body">Import a DRM-free reflowable EPUB, TXT, FB2 or text-based PDF. Books and progress stay on this device.</string>
+    <string name="book_import_unsupported">Choose an EPUB, TXT, FB2, DOCX, or text-based PDF file.</string>
+    <string name="book_import_docx_failed">Could not read the DOCX content. Check that the document is intact and unencrypted.</string>
+    <string name="shelf_empty_body">Import a DRM-free reflowable EPUB, TXT, FB2, DOCX or text-based PDF. Books and progress stay on this device.</string>
     <string name="shelf_empty_action">Choose an e-book file</string>
     <string name="shelf_progress_read">%1$d%% read</string>
     <string name="shelf_ai_pending">AI context: not built</string>
@@ -872,7 +874,7 @@
     <string name="sync_cloud_download">Download</string>
     <string name="sync_cloud_downloading">Downloading %1$s…</string>
     <string name="sync_cloud_downloaded">Downloaded %1$s from the cloud</string>
-    <string name="sync_cloud_unknown_format">The cloud file is not a recognized book (EPUB/TXT/FB2/PDF)</string>
+    <string name="sync_cloud_unknown_format">The cloud file is not a recognized book (EPUB/TXT/FB2/DOCX/PDF)</string>
     <string name="sync_download_failed">Cloud download failed: %1$s</string>
     <string name="sync_need_login_for_cloud">Sign in first to load cloud books</string>
     <string name="sync_upload_failed">Failed to upload %1$s: %2$s</string>

@@ -34,7 +34,7 @@ import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 
 /**
- * 书架屏（M2 桌面）：导入 TXT/EPUB/FB2（JFileChooser 原生对话框）+ 列表 +
+ * 书架屏（M2 桌面）：导入 TXT/EPUB/FB2/DOCX（JFileChooser 原生对话框）+ 列表 +
  * 打开阅读。导入真相是 :shared 的 BookImporter/LibraryRepository（刀7）。
  */
 @Composable
@@ -59,8 +59,8 @@ fun LibraryPane(
                 enabled = !importing && !deletionState.busy,
                 onClick = {
                     val chooser = JFileChooser()
-                    chooser.dialogTitle = "导入电子书（TXT / EPUB / FB2）"
-                    chooser.fileFilter = FileNameExtensionFilter("电子书 (txt, epub, fb2)", "txt", "epub", "fb2")
+                    chooser.dialogTitle = "导入电子书（TXT / EPUB / FB2 / DOCX）"
+                    chooser.fileFilter = FileNameExtensionFilter("电子书 (txt, epub, fb2, docx)", "txt", "epub", "fb2", "docx")
                     if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
                         importing = true
                         status = ""
@@ -110,7 +110,7 @@ fun LibraryPane(
             )
         }
 
-        if (books.isEmpty()) Text("书架为空。点「导入电子书」选择 TXT / EPUB / FB2 文件。")
+        if (books.isEmpty()) Text("书架为空。点「导入电子书」选择 TXT / EPUB / FB2 / DOCX 文件。")
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(books, key = { it.id }) { book ->
                 Card(Modifier.fillMaxWidth()) {

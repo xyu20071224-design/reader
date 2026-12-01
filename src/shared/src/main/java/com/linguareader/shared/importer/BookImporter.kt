@@ -12,11 +12,12 @@ class BookImporter(private val booksDir: File) {
     fun import(source: File, displayName: String): Book {
         val name = displayName.lowercase()
         return when {
+            name.endsWith(".docx") -> DocxImporter(booksDir).import(source, ImportSupport.baseName(displayName))
             name.endsWith(".epub") -> EpubImporter(booksDir).import(source)
             name.endsWith(".txt") -> TextImporter(booksDir).import(source, ImportSupport.baseName(displayName).ifBlank { "未命名图书" })
             name.endsWith(".fb2") -> Fb2Importer(booksDir).import(source, ImportSupport.baseName(displayName))
             else -> throw IllegalArgumentException(
-                "无法导入该文件，请确认它是未加密的 EPUB、纯文本 TXT 或 FB2 电子书。"
+                "无法导入该文件，请确认它是未加密的 EPUB、TXT、FB2 或 DOCX 文件。"
             )
         }
     }

@@ -47,29 +47,62 @@ class ReaderAcceptanceTest {
         runBlocking { VocabularyRepository(context).remove(unlistedWord) }
     }
 
+    private fun ActivityScenario<MainActivity>.readerJs(script: String): String {
+        fun findWebView(view: android.view.View): android.webkit.WebView? {
+            if (view is android.webkit.WebView) return view
+            if (view is android.view.ViewGroup) for (i in 0 until view.childCount) {
+                findWebView(view.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+
+        val ready = java.util.concurrent.CountDownLatch(1)
+        var result = ""
+        onActivity { activity ->
+            val web = requireNotNull(findWebView(activity.window.decorView))
+            web.evaluateJavascript(script) { result = it; ready.countDown() }
+        }
+        assertTrue("WebView callback timed out", ready.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        return result
+    }
+
+    @Test
+    fun chapterImageFitsTheViewportInPagedAndScrollModes() {
+        seedBook(firstParagraph = """<p><img id="chart" src="chart.svg" alt="Chart"/></p>""")
+        File(bookRoot, "chart.svg").writeText(
+            """<svg xmlns="http://www.w3.org/2000/svg" width="200" height="1800"><rect width="200" height="1800" fill="blue"/></svg>"""
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            openBook()
+            waitForPageIndicator()
+            val visibleAtExpectedSize = """
+                (() => {
+                    const img = document.getElementById('chart');
+                    if (!img || !img.complete || img.naturalHeight !== 1800) return false;
+                    const rect = img.getBoundingClientRect();
+                    const height = Math.min(innerHeight * 0.72, (innerWidth - 56) * 9, img.naturalHeight);
+                    return Math.abs(rect.height - height) < 1 && Math.abs(rect.width - height / 9) < 1 &&
+                        rect.top < innerHeight && rect.bottom > 0 && rect.left < innerWidth && rect.right > 0;
+                })()
+            """.trimIndent()
+            fun assertImageFits() {
+                composeRule.waitUntil(5_000) { scenario.readerJs(visibleAtExpectedSize) == "true" }
+            }
+            assertImageFits()
+            scenario.readerJs("window.lrEnterScrollMode(0, 1)")
+            assertImageFits()
+            scenario.readerJs("window.lrExitScrollMode()")
+            assertImageFits()
+        }
+    }
+
     @Test
     fun controlsHideTogetherWithoutChangingTextViewport() {
         seedBook(firstParagraph = "<p id=\"short-line\" style=\"text-align:center\">Short line.</p>")
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             openBook()
             waitForPageIndicator()
-            fun findWebView(view: android.view.View): android.webkit.WebView? {
-                if (view is android.webkit.WebView) return view
-                if (view is android.view.ViewGroup) for (i in 0 until view.childCount) {
-                    findWebView(view.getChildAt(i))?.let { return it }
-                }
-                return null
-            }
-            fun js(script: String): String {
-                val ready = java.util.concurrent.CountDownLatch(1)
-                var result = ""
-                scenario.onActivity { activity ->
-                    val web = requireNotNull(findWebView(activity.window.decorView))
-                    web.evaluateJavascript(script) { result = it; ready.countDown() }
-                }
-                assertTrue("WebView callback timed out", ready.await(5, java.util.concurrent.TimeUnit.SECONDS))
-                return result
-            }
+            fun js(script: String) = scenario.readerJs(script)
             val metricsScript = "JSON.stringify([getComputedStyle(document.documentElement).getPropertyValue('--lr-chrome-top'), getComputedStyle(document.documentElement).getPropertyValue('--lr-chrome-bottom'), document.getElementById('lr-scroller').clientHeight])"
             val initialViewport = js(metricsScript)
             val initialPage = pageNumber()

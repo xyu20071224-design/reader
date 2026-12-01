@@ -209,11 +209,4 @@ private fun tableHtml(table: Element): String {
     return "<table>$cells</table>"
 }
 
-fun fb2Xhtml(title: String, bodyHtml: String): String = """<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml"><head>
-<meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
-<title>${escapeHtml(title)}</title>
-</head><body>
-${bodyHtml.ifBlank { "<p></p>" }}
-</body></html>"""
+fun fb2Xhtml(title: String, bodyHtml: String): String = chapterXhtml(title, bodyHtml)

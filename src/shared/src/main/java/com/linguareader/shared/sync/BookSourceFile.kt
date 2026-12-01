@@ -18,6 +18,7 @@ object BookSourceFile {
 
     /** sourceFormat → 扩展名；未知格式退化为 `bin`（服务端按内容寻址，不依赖扩展名）。 */
     fun extensionFor(sourceFormat: String): String = when (sourceFormat.trim().lowercase()) {
+        "docx" -> "docx"
         "epub" -> "epub"
         "txt" -> "txt"
         "fb2" -> "fb2"

@@ -86,7 +86,9 @@
         <item quantity="other">本地书籍副本、阅读进度与该书的 %1$d 条生词会一并删除，且不可恢复。</item>
     </plurals>
     <string name="shelf_empty_title">从一本英文书开始</string>
-    <string name="shelf_empty_body">导入无 DRM 的可重排 EPUB、TXT、FB2 或文字版 PDF。图书和阅读进度只保存在本机。</string>
+    <string name="book_import_unsupported">请选择 EPUB、TXT、FB2、DOCX 或带文字层的 PDF 文件。</string>
+    <string name="book_import_docx_failed">无法读取 DOCX 正文，请确认文档完整且未加密。</string>
+    <string name="shelf_empty_body">导入无 DRM 的可重排 EPUB、TXT、FB2、DOCX 或文字版 PDF。图书和阅读进度只保存在本机。</string>
     <string name="shelf_empty_action">选择电子书文件</string>
     <string name="shelf_progress_read">已读 %1$d%%</string>
     <string name="shelf_ai_pending">AI 语境：待生成</string>
@@ -862,7 +864,7 @@
     <string name="sync_cloud_download">下载</string>
     <string name="sync_cloud_downloading">正在下载《%1$s》…</string>
     <string name="sync_cloud_downloaded">已从云端下载《%1$s》</string>
-    <string name="sync_cloud_unknown_format">云端文件不是可识别的电子书（支持 EPUB/TXT/FB2/PDF）</string>
+    <string name="sync_cloud_unknown_format">云端文件不是可识别的电子书（支持 EPUB/TXT/FB2/DOCX/PDF）</string>
     <string name="sync_download_failed">云端下载失败：%1$s</string>
     <string name="sync_need_login_for_cloud">请先登录再拉取云端书单</string>
     <string name="sync_upload_failed">《%1$s》上传到云端失败：%2$s</string>

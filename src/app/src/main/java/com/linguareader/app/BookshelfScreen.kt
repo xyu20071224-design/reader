@@ -82,12 +82,14 @@ private val IMPORT_MIME_TYPES = arrayOf(
     "application/zip",
     "application/octet-stream",
     "text/plain",
+    com.linguareader.shared.importer.DocxImporter.MIME,
     "application/x-fictionbook+xml",
     "application/pdf"
 )
 
 /** 「加译本 → 导入译本文件」的可选文件类型（中文译本）。 */
 private val TRANSLATION_MIME_TYPES = arrayOf(
+    com.linguareader.shared.importer.DocxImporter.MIME,
     "application/epub+zip",
     "application/zip",
     "application/octet-stream",
