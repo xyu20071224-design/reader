@@ -3,6 +3,7 @@
 - 普通 `:shared:test` 执行无需外部语料的回归。17 个 F01–F17 方法由 `:shared:alignmentCorpusTest` 执行，原有真实语料输入校验与断言全部保留。手动工作流从同一仓库已获授权的现有产物读取输入，运行方式见 [真实语料验收说明](scripts/alignment-corpus/README.md)。
 - Windows 隔离工作树运行了 `:shared:test :shared:alignmentCorpusTest :desktopApp:test`。普通共享套件执行 1,044 项，其中 1,030 项通过、10 项跳过。4 项本机环境失败分别是无符号链接创建权限的 3 项和临时目录位于仓库树内的 1 项。桌面套件 101 项全部通过。
 - 当前环境没有外部语料。专用套件实际选中 17 项，并全部因缺少 `corpus-manifest.json` 明确失败，0 项跳过。真实语料验收的通过结果需用已授权材料运行后取得。
+- CI 分流后，GitHub JVM、Lint 和资源工具检查通过。Ubuntu 和 macOS 安装包的 `--selftest` 发现定制运行时缺少 SQLite JDBC 所需的 `java.sql`。桌面打包显式加入该模块后，本地 `:desktopApp:createRuntimeImage` 生成的运行时已包含 `java.sql`，Windows 本机的 `jpackage` 另报输出目录不可写。
 
 ## 2026-12-01 Android MiMo 多角色听书
 
