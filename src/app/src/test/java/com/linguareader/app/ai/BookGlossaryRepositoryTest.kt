@@ -273,4 +273,195 @@ class BookGlossaryRepositoryTest {
         assertEquals("Gandalf", roster.canonical("mithrandir"))
         assertEquals(listOf("Gandalf"), roster.names)
     }
+
+    @Test
+    fun glossaryGroupsLegacyNameVariantsAndPreservesTheirTranslations() = runBlocking {
+        val repository = BookGlossaryRepository(context)
+        repository.importFromProfile(
+            bookId,
+            BookContextProfile(
+                bookId,
+                "The Fellowship of the Ring",
+                places = listOf(ContextTerm("Bag End", "袋底洞")),
+                glossary = listOf(
+                    ContextTerm("Bilbo Baggins", "比尔博·巴金斯"),
+                    ContextTerm("Bilbo", "比尔博", "本书出现 269 次"),
+                    ContextTerm("Baggins", "巴金斯", "本书出现 65 次"),
+                    ContextTerm("Bilbo's gold", "比尔博的黄金"),
+                    ContextTerm("Mathom", note = "本书出现 8 次")
+                )
+            )
+        )
+        val loaded = repository.load(bookId)
+        val groups = groupGlossaryEntries(loaded.entries).associateBy { it.main.term }
+        assertEquals(GlossaryCategory.CHARACTERS, groups.getValue("Bilbo Baggins").category)
+        assertEquals(GlossaryCategory.PLACES, groups.getValue("Bag End").category)
+        assertEquals(GlossaryCategory.TERMS, groups.getValue("Bilbo's gold").category)
+        assertEquals(GlossaryCategory.UNCLASSIFIED, groups.getValue("Mathom").category)
+        assertEquals(
+            mapOf("Baggins" to "巴金斯", "Bilbo" to "比尔博"),
+            groups.getValue("Bilbo Baggins").variants.associate { it.term to it.translation }
+        )
+        assertFalse("Bilbo" in groups)
+        assertFalse("Baggins" in groups)
+        assertEquals(
+            listOf("比尔博·巴金斯", "比尔博", "巴金斯"),
+            loaded.matchesIn("Bilbo Baggins called Bilbo and Baggins.").map { it.entry.translation }
+        )
+
+        val main = groups.getValue("Bilbo Baggins").main
+        repository.update(bookId, main.copy(enabled = false))
+        val disabled = repository.load(bookId)
+        assertTrue(disabled.matchesIn("Bilbo and Baggins.").isEmpty())
+        assertEquals(2, groupGlossaryEntries(disabled.entries).single { it.main.key == main.key }.variants.size)
+    }
+
+    @Test
+    fun manualAddAndProfileImportShareTheTypographicKey() = runBlocking {
+        val repository = BookGlossaryRepository(context)
+        val firstSpelling = "Bilbo’s\u00A0gold"
+        repository.addOrUpdate(bookId, firstSpelling, "比尔博的黄金")
+        repository.addOrUpdate(bookId, "Ｂilbo's  gold", "比尔博的金子")
+        repository.importFromProfile(bookId, BookContextProfile(
+            bookId,
+            "Test",
+            glossary = listOf(ContextTerm("Bilbo's gold", "自动译法"))
+        ))
+
+        val saved = repository.load(bookId).entries.single()
+        assertEquals(firstSpelling, saved.term)
+        assertEquals("比尔博的金子", saved.translation)
+        assertEquals(saved, repository.load(bookId).matchesIn("Bilbo's gold").single().entry)
+        repository.remove(bookId, "bilbo's gold")
+        assertTrue(repository.load(bookId).entries.isEmpty())
+    }
+
+    @Test
+    fun addingAnExistingDisplayedAliasSavesItsOwnTranslationUnderTheCharacter() = runBlocking {
+        val repository = BookGlossaryRepository(context)
+        repository.addManualCharacter(bookId, "Gandalf")
+        repository.addAlias(bookId, "Gandalf", "Grey\u00A0Pilgrim")
+
+        val result = repository.addOrUpdate(bookId, "Grey  Pilgrim", "灰袍旅人")
+        val group = groupGlossaryEntries(result.entries).single()
+        assertEquals("Gandalf", group.main.term)
+        assertEquals("灰袍旅人", group.variants.single().translation)
+        assertEquals("gandalf", group.variants.single().aliasOf)
+        assertEquals("灰袍旅人", repository.load(bookId).matchesIn("The Grey Pilgrim returned.").single().entry.translation)
+    }
+
+    @Test
+    fun addingAnInferredAliasKeepsItsOwnerWhenTheTranslationChanges() = runBlocking {
+        val repository = BookGlossaryRepository(context)
+        repository.importFromProfile(bookId, BookContextProfile(
+            bookId,
+            "Test",
+            glossary = listOf(
+                ContextTerm("Bilbo Baggins", "比尔博·巴金斯"),
+                ContextTerm("Bilbo", "比尔博", "本书出现 269 次"),
+                ContextTerm("Baggins", "巴金斯", "本书出现 65 次")
+            )
+        ))
+        repository.addOrUpdate(bookId, "Bilbo", "比尔伯")
+
+        val group = groupGlossaryEntries(repository.load(bookId).entries).single()
+        assertEquals("Bilbo Baggins", group.main.term)
+        assertEquals(GlossaryCategory.CHARACTERS, group.category)
+        assertEquals(mapOf("Baggins" to "巴金斯", "Bilbo" to "比尔伯"), group.variants.associate { it.term to it.translation })
+    }
+
+    @Test
+    fun addingAnAmbiguousAliasDoesNotPickOneOfSeveralCharacters() = runBlocking {
+        val repository = BookGlossaryRepository(context)
+        listOf("Bilbo Baggins", "Frodo Baggins").forEach { name ->
+            repository.addManualCharacter(bookId, name)
+            repository.addAlias(bookId, name, "Baggins")
+        }
+        repository.addOrUpdate(bookId, "Baggins", "巴金斯")
+
+        val entries = repository.load(bookId).entries
+        assertNull(entries.single { it.term == "Baggins" }.aliasOf)
+        assertEquals(3, groupGlossaryEntries(entries).size)
+    }
+
+    @Test
+    fun ambiguousSurnameStaysIndependentUntilExplicitlyMergedAndCanBeRestored() = runBlocking {
+        val repository = BookGlossaryRepository(context)
+        val profile = BookContextProfile(
+            bookId,
+            "The Fellowship of the Ring",
+            characters = listOf(
+                ContextTerm("Bilbo Baggins", "比尔博·巴金斯"),
+                ContextTerm("Frodo Baggins", "弗罗多·巴金斯"),
+                ContextTerm("Baggins", "巴金斯")
+            )
+        )
+        repository.importFromProfile(bookId, profile)
+        val before = repository.load(bookId)
+        assertEquals(3, groupGlossaryEntries(before.entries).size)
+        val surname = before.entries.single { it.term == "Baggins" }
+        repository.update(bookId, surname.copy(aliasOf = "bilbo baggins"))
+        repository.importFromProfile(bookId, profile)
+
+        val after = repository.load(bookId)
+        val merged = groupGlossaryEntries(after.entries).associateBy { it.main.term }
+        assertEquals(setOf("Bilbo Baggins", "Frodo Baggins"), merged.keys)
+        val variant = merged.getValue("Bilbo Baggins").variants.single()
+        assertEquals("巴金斯", variant.translation)
+
+        repository.update(bookId, variant.copy(aliasOf = ""))
+        repository.importFromProfile(
+            bookId,
+            profile.copy(
+                characters = profile.characters.filterNot { it.term == "Baggins" },
+                characterProfiles = listOf(CharacterProfile("Bilbo Baggins", aliases = listOf("Baggins")))
+            )
+        )
+        assertEquals(3, groupGlossaryEntries(repository.load(bookId).entries).size)
+    }
+
+    @Test
+    fun remotePlaceClassificationReplacesTheLocalFrequencyGuess() = runBlocking {
+        val repository = BookGlossaryRepository(context)
+        val local = BookContextProfile(
+            bookId,
+            "The Fellowship of the Ring",
+            characters = listOf(ContextTerm("Bag End", note = "本书出现 54 次"))
+        )
+        repository.importFromProfile(bookId, local)
+        assertEquals(GlossaryCategory.UNCLASSIFIED, repository.load(bookId).entries.single().category)
+
+        repository.importFromProfile(
+            bookId,
+            local.copy(
+                characters = emptyList(),
+                places = listOf(ContextTerm("Bag End", "袋底洞")),
+                source = "deepseek"
+            )
+        )
+
+        val place = repository.load(bookId).entries.single()
+        assertEquals(GlossaryCategory.PLACES, place.category)
+        assertEquals("袋底洞", place.translation)
+        assertNull(place.characterProfile())
+    }
+
+    @Test
+    fun existingCharacterAliasRowsAppearUnderTheirDeclaredCharacter() {
+        val entries = listOf(
+            GlossaryEntry(
+                term = "Gandalf", kind = GlossaryEntry.KIND_CHARACTER,
+                aliases = listOf("Mithrandir", "Grey Pilgrim"), origin = "auto"
+            ),
+            GlossaryEntry(
+                term = "Mithrandir", kind = GlossaryEntry.KIND_CHARACTER_ALIAS,
+                translation = "米斯兰迪尔", origin = "auto"
+            )
+        )
+
+        val group = groupGlossaryEntries(entries).single()
+        assertEquals("Gandalf", group.main.term)
+        assertEquals("米斯兰迪尔", group.variants.single().translation)
+        assertEquals(listOf("Grey Pilgrim"), group.otherNames)
+    }
 }

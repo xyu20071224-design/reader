@@ -413,7 +413,7 @@ internal fun AiTranslationSettingsBody(
     }
 }
 
-/** Per-book glossary tab: delegates to the shared editor (also used by the shelf dialog). */
+/** Per-book glossary tab: delegates to the editor shared with the bookshelf glossary screen. */
 @Composable
 private fun GlossaryTabBody(
     books: List<Book>,

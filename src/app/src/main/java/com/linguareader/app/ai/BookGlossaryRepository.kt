@@ -3,6 +3,7 @@ package com.linguareader.app.ai
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.BookScopedStore
 import android.content.Context
+import com.linguareader.shared.ai.glossaryTermKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,19 +29,26 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
         bookId: String,
         term: String,
         translation: String,
-        kind: String = "custom"
+        kind: String? = null
     ): BookGlossary = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = read(bookId)
             val cleanTerm = term.trim()
-            if (cleanTerm.isBlank()) return@withLock current
-            val existing = current.entries.firstOrNull { it.key == cleanTerm.lowercase() }
+            val key = glossaryTermKey(cleanTerm)
+            if (key.isEmpty()) return@withLock current
+            val existing = current.entries.firstOrNull { it.key == key }
+            val owner = groupGlossaryEntries(current.entries).firstOrNull { group ->
+                group.variants.any { it.key == key } ||
+                    (existing == null && group.otherNames.any { glossaryTermKey(it) == key })
+            }?.main
             val entry = (existing ?: GlossaryEntry(term = cleanTerm)).copy(
-                term = cleanTerm,
+                term = existing?.term ?: cleanTerm,
                 translation = translation.trim(),
-                kind = kind,
+                kind = kind ?: existing?.kind ?: if (owner != null) GlossaryEntry.KIND_CHARACTER_ALIAS else "custom",
+                enabled = existing?.enabled ?: owner?.enabled ?: true,
                 origin = "manual",
-                updatedAt = System.currentTimeMillis()
+                updatedAt = System.currentTimeMillis(),
+                aliasOf = owner?.key ?: existing?.aliasOf
             )
             val updated = current.entries.filterNot { it.key == entry.key } + entry
             val glossary = BookGlossary(bookId, updated)
@@ -54,8 +62,28 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
             mutex.withLock {
                 val current = read(bookId)
                 val key = entry.key
+                val existing = current.entries.firstOrNull { it.key == key } ?: return@withLock current
+                val groups = groupGlossaryEntries(current.entries)
+                val group = groups.firstOrNull { it.main.key == key }
+                val target = if (!entry.aliasOf.isNullOrEmpty() && entry.aliasOf != existing.aliasOf) {
+                    groups.firstOrNull {
+                        it.main.key == entry.aliasOf && it.main.key != key &&
+                            it.canOwnAliases
+                    }?.main ?: return@withLock current
+                } else {
+                    null
+                }
+                val now = System.currentTimeMillis()
+                val variantKeys = group?.variants.orEmpty().mapTo(mutableSetOf()) { it.key }
                 val updated = current.entries.map {
-                    if (it.key == key) entry.copy(updatedAt = System.currentTimeMillis()) else it
+                    when {
+                        it.key == key -> entry.copy(enabled = target?.enabled ?: entry.enabled, updatedAt = now)
+                        it.key in variantKeys && target != null ->
+                            it.copy(aliasOf = target.key, enabled = target.enabled, updatedAt = now)
+                        it.key in variantKeys && entry.enabled != existing.enabled ->
+                            it.copy(enabled = entry.enabled, updatedAt = now)
+                        else -> it
+                    }
                 }
                 val glossary = BookGlossary(bookId, updated)
                 write(bookId, glossary)
@@ -72,9 +100,8 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
         val clean = alias.trim()
         if (bookId.isBlank() || clean.isEmpty()) return null
         return mutateCharacter(bookId, name) { entry ->
-            if (clean.equals(entry.term, ignoreCase = true) ||
-                entry.aliases.any { it.equals(clean, ignoreCase = true) }
-            ) {
+            val key = glossaryTermKey(clean)
+            if (key.isEmpty() || key == entry.key || entry.aliases.any { glossaryTermKey(it) == key }) {
                 null
             } else {
                 entry.copy(aliases = entry.aliases + clean)
@@ -85,7 +112,8 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
     /** 删除角色的一个别名（大小写不敏感）；条目不存在时返回 null。 */
     suspend fun removeAlias(bookId: String, name: String, alias: String): BookGlossary? =
         mutateCharacter(bookId, name) { entry ->
-            val remaining = entry.aliases.filterNot { it.equals(alias.trim(), ignoreCase = true) }
+            val key = glossaryTermKey(alias)
+            val remaining = entry.aliases.filterNot { glossaryTermKey(it) == key }
             if (remaining.size == entry.aliases.size) null else entry.copy(aliases = remaining)
         }
 
@@ -100,7 +128,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
     ): BookGlossary? = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = read(bookId)
-            val key = name.trim().lowercase()
+            val key = glossaryTermKey(name)
             val existing = current.entries.firstOrNull { it.key == key }
                 ?: return@withLock null
             val mutated = mutate(existing)
@@ -133,7 +161,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
         return withContext(Dispatchers.IO) {
             mutex.withLock {
                 val current = read(bookId)
-                val key = cleanName.lowercase()
+                val key = glossaryTermKey(cleanName)
                 val existing = current.entries.firstOrNull { it.key == key }
                 val entry = (existing ?: GlossaryEntry(term = cleanName)).copy(
                     term = cleanName,
@@ -178,8 +206,11 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val current = read(bookId)
-                val key = term.trim().lowercase()
-                val glossary = BookGlossary(bookId, current.entries.filterNot { it.key == key })
+                val key = glossaryTermKey(term)
+                val remaining = current.entries.filterNot { it.key == key }.map {
+                    if (it.aliasOf == key) it.copy(aliasOf = "") else it
+                }
+                val glossary = BookGlossary(bookId, remaining)
                 write(bookId, glossary)
                 glossary
             }
@@ -214,10 +245,18 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
                     when {
                         existing == null -> merged[entry.key] = entry
                         existing.origin == "manual" -> Unit
-                        existing.kind == KIND_CHARACTER_ALIAS && kind == GlossaryEntry.KIND_CHARACTER ->
+                        existing.kind == GlossaryEntry.KIND_CHARACTER_ALIAS && kind == GlossaryEntry.KIND_CHARACTER ->
                             merged[entry.key] = existing.copy(
                                 kind = kind,
                                 translation = existing.translation.ifBlank { entry.translation },
+                                updatedAt = entry.updatedAt
+                            )
+                        profile.source != "local" && existing.category == GlossaryCategory.UNCLASSIFIED ->
+                            merged[entry.key] = existing.copy(
+                                kind = kind,
+                                note = entry.note,
+                                translation = existing.translation.ifBlank { entry.translation },
+                                origin = if (entry.translation.isNotBlank()) "auto" else existing.origin,
                                 updatedAt = entry.updatedAt
                             )
                         existing.translation.isBlank() && entry.translation.isNotBlank() ->
@@ -231,13 +270,13 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
 
                 // B 兜底：凡被 AI 同时归进 places/glossary 的 term，一律不设角色
                 // 身份——即使模型也把它列进了 characters（地名/专名误识别过滤）。
-                val characterTerms = profile.characters.map { it.term.trim().lowercase() }.toSet()
+                val characterTerms = profile.characters.map { glossaryTermKey(it.term) }.toSet()
                 val nonCharacterTerms = buildSet {
-                    profile.places.forEach { add(it.term.trim().lowercase()) }
-                    profile.glossary.forEach { add(it.term.trim().lowercase()) }
+                    profile.places.forEach { add(glossaryTermKey(it.term)) }
+                    profile.glossary.forEach { add(glossaryTermKey(it.term)) }
                 }
                 profile.characters.forEach { term ->
-                    if (term.term.trim().lowercase() in nonCharacterTerms) return@forEach
+                    if (glossaryTermKey(term.term) in nonCharacterTerms) return@forEach
                     import(term, GlossaryEntry.KIND_CHARACTER)
                 }
                 profile.places.forEach { import(it, "place") }
@@ -252,7 +291,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
                 profile.characterProfiles.forEach { characterProfile ->
                     val name = characterProfile.name.trim()
                     if (name.isBlank()) return@forEach
-                    val key = name.lowercase()
+                    val key = glossaryTermKey(name)
                     val existing = merged[key]
                     // B 兜底：name 命中地名/专名（places/glossary），不建角色。
                     if (key in nonCharacterTerms) return@forEach
@@ -298,14 +337,20 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
         characterTerms: Set<String>,
         nonCharacterTerms: Set<String>
     ) {
-        val canonicalKeys = profile.characterProfiles.map { it.key }.toSet() + characterTerms
+        val canonicalKeys = profile.characterProfiles.map { glossaryTermKey(it.name) }.toSet() + characterTerms
         val currentAliasOwners = profile.characterProfiles
-            .filter { it.key !in nonCharacterTerms && it.key.isNotBlank() }
-            .flatMap { character -> character.aliases.map { it.trim().lowercase() to character.key } }
+            .flatMap { character ->
+                val key = glossaryTermKey(character.name)
+                if (key.isNotEmpty() && key !in nonCharacterTerms) {
+                    character.aliases.map { glossaryTermKey(it) to key }
+                } else {
+                    emptyList()
+                }
+            }
             .groupBy({ it.first }, { it.second })
         val storedAliasOwners = entries.values
             .filter { it.kind == GlossaryEntry.KIND_CHARACTER }
-            .flatMap { entry -> entry.aliases.map { it.trim().lowercase() to entry.key } }
+            .flatMap { entry -> entry.aliases.map { glossaryTermKey(it) to entry.key } }
             .groupBy({ it.first }, { it.second })
 
         currentAliasOwners.forEach { (alias, owners) ->
@@ -315,14 +360,14 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
             val canonical = entries[owner]
                 ?.takeIf { it.enabled && it.kind == GlossaryEntry.KIND_CHARACTER } ?: return@forEach
             val legacy = entries[alias]?.takeIf {
-                it.enabled && it.kind == GlossaryEntry.KIND_CHARACTER &&
+                it.enabled && it.kind == GlossaryEntry.KIND_CHARACTER && it.aliasOf == null &&
                     (it.origin == "auto" || it.origin == "local")
             } ?: return@forEach
 
             entries[owner] = canonical.copy(
                 aliases = (canonical.aliases + legacy.term + legacy.aliases)
-                    .filter { it.isNotBlank() && !it.equals(canonical.term, ignoreCase = true) }
-                    .distinctBy { it.trim().lowercase() },
+                    .filter { it.isNotBlank() && glossaryTermKey(it) != canonical.key }
+                    .distinctBy(::glossaryTermKey),
                 note = canonical.note.ifBlank { legacy.note },
                 gender = canonical.gender.ifBlank { legacy.gender },
                 ageGroup = canonical.ageGroup.ifBlank { legacy.ageGroup },
@@ -333,7 +378,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
                 updatedAt = System.currentTimeMillis()
             )
             if (legacy.translation.isBlank()) entries.remove(alias)
-            else entries[alias] = legacy.copy(kind = KIND_CHARACTER_ALIAS)
+            else entries[alias] = legacy.copy(kind = GlossaryEntry.KIND_CHARACTER_ALIAS)
         }
     }
 
@@ -368,7 +413,6 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
     private fun glossaryFile(bookId: String): File = File(glossaryDir, "$bookId.json")
 
     private companion object {
-        const val KIND_CHARACTER_ALIAS = "character_alias"
         val mutex = Mutex()
     }
 }

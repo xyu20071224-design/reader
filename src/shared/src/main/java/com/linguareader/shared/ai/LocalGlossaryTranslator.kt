@@ -94,8 +94,9 @@ class LocalGlossaryTranslator : AiTranslator {
         profile: BookContextProfile,
         request: AiLookupRequest
     ): AiLookupResult? {
-        val wanted = request.headword.lowercase()
-        val surface = request.surfaceWord.lowercase()
+        val wanted = glossaryTermKey(request.headword)
+        val surface = glossaryTermKey(request.surfaceWord)
+        val phrase = request.matchedPhrase?.let(::glossaryTermKey)
         val candidates = (
             if (request.glossary.isNotEmpty()) {
                 request.glossary.map { TermCandidate(it.term, it.translation, it.note) }
@@ -106,9 +107,8 @@ class LocalGlossaryTranslator : AiTranslator {
             )
         val term = candidates
             .firstOrNull {
-                val key = it.term.lowercase()
-                key == wanted || key == surface ||
-                    (request.matchedPhrase?.lowercase()?.contains(key) == true)
+                val key = glossaryTermKey(it.term)
+                key.isNotEmpty() && (key == wanted || key == surface || phrase?.contains(key) == true)
             }
             ?: return null
 

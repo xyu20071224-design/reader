@@ -101,15 +101,33 @@
     <string name="shelf_remove">Remove</string>
 
     <!-- Per-book glossary -->
-    <string name="glossary_title">Glossary · %1$s</string>
     <string name="glossary_term_label">English term</string>
     <string name="glossary_translation_label">Translation (blank = keep original)</string>
     <string name="glossary_add">Add term</string>
     <string name="glossary_hint">Manual entries win over AI ones; the switch controls whether the term is used for Azure sentence translation, otherwise it only shows on tap.</string>
     <string name="glossary_empty">No glossary entries yet.</string>
     <string name="glossary_no_books">No books yet — import one to manage its glossary.</string>
-    <string name="glossary_search_hint">Search terms</string>
+    <string name="glossary_search_hint">Search terms, translations or aliases</string>
+    <string name="glossary_clear_search">Clear glossary search</string>
     <string name="glossary_filter_all">All</string>
+    <string name="glossary_filter_origin">All sources</string>
+    <string name="glossary_filter_category">All categories</string>
+    <string name="glossary_sentence_translation">Sentence translation</string>
+    <string name="glossary_toggle_label">%1$s: Use in Azure sentence translation</string>
+    <plurals name="glossary_result_count">
+        <item quantity="one">%1$d term</item>
+        <item quantity="other">%1$d terms</item>
+    </plurals>
+    <string name="glossary_category_characters">Characters</string>
+    <string name="glossary_category_places">Places &amp; organizations</string>
+    <string name="glossary_category_terms">Other terms</string>
+    <string name="glossary_category_unclassified">Uncategorized</string>
+    <string name="glossary_category_count">%1$s · %2$d</string>
+    <string name="glossary_aliases">Aliases: %1$s</string>
+    <string name="glossary_merge_into">Merge into character</string>
+    <string name="glossary_merged">Merged \"%1$s\"</string>
+    <string name="glossary_separate">Restore separate entry</string>
+    <string name="glossary_separated">Restored \"%1$s\" as a separate entry</string>
     <string name="glossary_origin_manual">Manual</string>
     <string name="glossary_origin_auto">AI auto</string>
     <string name="glossary_origin_local">Local freq</string>
@@ -117,7 +135,7 @@
     <string name="glossary_save">Save</string>
     <string name="glossary_delete">Delete term</string>
     <string name="glossary_added">Added \"%1$s\"</string>
-    <string name="glossary_saved">Saved translation of \"%1$s\"</string>
+    <string name="glossary_saved">Saved \"%1$s\"</string>
     <string name="glossary_removed">Removed \"%1$s\"</string>
     <string name="glossary_toggle_on">\"%1$s\" now used in sentence translation</string>
     <string name="glossary_toggle_off">\"%1$s\" removed from sentence translation; tap lookup only</string>

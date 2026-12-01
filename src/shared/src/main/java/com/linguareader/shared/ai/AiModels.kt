@@ -339,10 +339,12 @@ data class GlossaryEntry(
     val style: List<String> = emptyList(),
     val importance: String = "",
     val language: String = "",
-    val voiceDesign: String = ""
+    val voiceDesign: String = "",
+    /** Glossary display override: null = automatic, empty = independent, otherwise the main term key. */
+    val aliasOf: String? = null
 ) {
-    /** Stable key: one entry per lowercase term. */
-    val key: String get() = term.lowercase()
+    /** Identity of this spelling, independent of typography and case. */
+    val key: String get() = glossaryTermKey(term)
 
     /** Character view of this entry; null for non-character entries. */
     fun characterProfile(): CharacterProfile? {
@@ -375,8 +377,8 @@ data class GlossaryEntry(
             if (manual && mine.isNotBlank()) mine else theirs.ifBlank { mine }
         val mergedAliases = (aliases + profile.aliases)
             .map(String::trim)
-            .filter { it.isNotBlank() && !it.equals(term, ignoreCase = true) }
-            .distinctBy { it.lowercase() }
+            .filter { it.isNotBlank() && glossaryTermKey(it) != key }
+            .distinctBy(::glossaryTermKey)
         return copy(
             kind = KIND_CHARACTER,
             aliases = mergedAliases,
@@ -404,9 +406,11 @@ data class GlossaryEntry(
         .put("importance", importance)
         .put("language", language)
         .put("voiceDesign", voiceDesign)
+        .put("aliasOf", aliasOf)
 
     companion object {
         const val KIND_CHARACTER = "character"
+        const val KIND_CHARACTER_ALIAS = "character_alias"
 
         fun fromJson(json: JSONObject) = GlossaryEntry(
             term = json.optString("term"),
@@ -422,7 +426,8 @@ data class GlossaryEntry(
             style = json.stringList("style"),
             importance = json.optString("importance").trim(),
             language = json.optString("language").trim(),
-            voiceDesign = json.voiceDesign()
+            voiceDesign = json.voiceDesign(),
+            aliasOf = if (json.isNull("aliasOf")) null else json.optString("aliasOf")
         )
     }
 }
@@ -437,12 +442,24 @@ data class BookGlossary(
      * （And/As/At…）当成了专名，随语境档案导进术语表，在多角色面板里显示为
      * 「角色」。读取时按同一张停用词表过滤；用户手动添加的条目永远保留。
      */
-    fun sanitized(): BookGlossary = copy(
-        entries = entries.filterNot { entry ->
-            entry.origin != "manual" &&
-                entry.term.trim().lowercase() in LocalGlossaryTranslator.STOP_WORDS
-        }
-    )
+    fun sanitized(): BookGlossary {
+        val byKey = entries
+            .filterNot { it.origin != "manual" && it.key in LocalGlossaryTranslator.STOP_WORDS }
+            .groupBy { it.key }
+        return copy(entries = byKey.values.map { spellings ->
+            val preferred = spellings.maxWith(compareBy<GlossaryEntry> { it.origin == "manual" }
+                .thenBy { it.updatedAt }
+                .thenBy { it.translation.isNotBlank() })
+            val parent = preferred.aliasOf?.let(::glossaryTermKey)
+                ?: spellings.mapNotNull { it.aliasOf?.let(::glossaryTermKey) }.distinct().singleOrNull()
+            preferred.copy(
+                aliases = spellings.flatMap { it.aliases }
+                    .filter { it.isNotBlank() && glossaryTermKey(it) != preferred.key }
+                    .distinctBy(::glossaryTermKey),
+                aliasOf = parent?.takeUnless { it == preferred.key }
+            )
+        })
+    }
 
     fun toJson(): JSONObject = JSONObject()
         .put("bookId", bookId)
@@ -456,6 +473,33 @@ data class BookGlossary(
                 entries = (0 until array.length()).map { GlossaryEntry.fromJson(array.getJSONObject(it)) }
             )
         }
+    }
+}
+
+/** Fold only typographic variants. Keep the spelling saved for display. */
+fun glossaryTermKey(term: String): String = term.glossarySpelling().lowercase()
+
+/** When supplied, [sourceOffsets] maps each normalized character back to its original index. */
+private fun String.glossarySpelling(sourceOffsets: IntArray? = null): String = buildString(length) {
+    var space = -1
+    for (index in this@glossarySpelling.indices) {
+        val char = this@glossarySpelling[index]
+        if (char.isWhitespace()) {
+            if (isNotEmpty() && space == -1) space = index
+            continue
+        }
+        if (space >= 0) {
+            sourceOffsets?.set(length, space)
+            append(' ')
+            space = -1
+        }
+        sourceOffsets?.set(length, index)
+        append(when (char) {
+            '\u2018', '\u2019' -> '\''
+            '\u2010', '\u2011' -> '-'
+            in '\uFF01'..'\uFF5E' -> char - 0xFEE0
+            else -> char
+        })
     }
 }
 
@@ -476,28 +520,30 @@ data class GlossaryMatch(
  * first hit left repeated terms unmarked).
  */
 fun BookGlossary.matchesIn(sentence: String): List<GlossaryMatch> {
-    val lower = sentence.lowercase()
+    val offsets = IntArray(sentence.length)
+    val spelling = sentence.glossarySpelling(offsets)
     val occupied = mutableListOf<IntRange>()
     val matches = mutableListOf<GlossaryMatch>()
     entries.asSequence()
-        .filter { it.enabled && it.term.isNotBlank() }
-        .sortedByDescending { it.term.length }
-        .forEach { entry ->
-            val termLower = entry.term.lowercase()
+        .filter { it.enabled }
+        .map { it to it.term.glossarySpelling() }
+        .filter { (_, term) -> term.isNotEmpty() }
+        .sortedByDescending { (_, term) -> term.length }
+        .forEach { (entry, term) ->
             var searchFrom = 0
             while (true) {
-                val index = lower.indexOf(termLower, searchFrom)
+                val index = spelling.indexOf(term, searchFrom, ignoreCase = true)
                 if (index < 0) break
-                val end = index + termLower.length
-                val range = index until end
-                if (occupied.none { index < it.last + 1 && end > it.first } &&
-                    boundaryOk(sentence, index, end)
+                val start = offsets[index]
+                val end = offsets[index + term.length - 1] + 1
+                if (occupied.none { start < it.last + 1 && end > it.first } &&
+                    boundaryOk(sentence, start, end)
                 ) {
-                    occupied += range
+                    occupied += start until end
                     matches += GlossaryMatch(
                         entry = entry,
-                        text = sentence.substring(index, end),
-                        start = index,
+                        text = sentence.substring(start, end),
+                        start = start,
                         endExclusive = end
                     )
                 }
