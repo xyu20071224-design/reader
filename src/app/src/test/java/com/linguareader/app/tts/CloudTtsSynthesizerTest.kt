@@ -5,11 +5,17 @@ import android.net.Uri
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.linguareader.app.packs.PackRepository
+import com.linguareader.shared.data.Book
 import com.linguareader.shared.packs.PackHasher
 import com.linguareader.shared.packs.PackManifest
 import com.linguareader.shared.tts.TtsCacheKey
 import com.linguareader.shared.tts.TtsPipelineContract
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import com.linguareader.shared.tts.TtsChapter
 import org.json.JSONArray
 import org.json.JSONObject
@@ -64,6 +70,60 @@ class CloudTtsSynthesizerTest {
         override fun onStart(utteranceId: String) {}
         override fun onDone(utteranceId: String) {}
         override fun onError(utteranceId: String) { errors += utteranceId }
+    }
+
+    @Test
+    fun switchingChaptersSharesTheLimitWithOutstandingRequests() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val requests = mutableListOf<String>()
+        var active = 0
+        var peak = 0
+        val backend = object : CloudTtsBackend {
+            override fun isConfigured() = true
+            override fun voiceFor(text: String) = "default"
+
+            override suspend fun synthesize(text: String, voice: String, outputFile: File): Result<Unit> {
+                requests += text
+                peak = maxOf(peak, ++active)
+                try {
+                    // An HTTP request already sent can outlive the cancelled chapter job.
+                    withContext(NonCancellable) { release.await() }
+                    outputFile.parentFile!!.mkdirs()
+                    outputFile.writeText("audio")
+                    return Result.success(Unit)
+                } finally {
+                    active--
+                }
+            }
+        }
+        val synth = CloudTtsSynthesizer(
+            ApplicationProvider.getApplicationContext(), backend, RecordingListener(),
+            StandardTestDispatcher(testScheduler)
+        )
+        val book = Book("switching-chapters", "Book", "", "/tmp", null, emptyList(), 0L)
+        val oldChapter = TtsChapter(0, "Old", List(4) { "Old request $it." })
+        val newChapter = TtsChapter(1, "New", List(3) { "New request $it." })
+        val completions = mutableListOf<Pair<Int, Boolean>>()
+        fun prepare(chapter: TtsChapter) {
+            synth.prepareChapter(book, chapter, 0, 0, { _, _ -> }) { completions += chapter.chapterIndex to it }
+            testScheduler.runCurrent()
+        }
+        try {
+            prepare(oldChapter)
+            assertEquals(3, active)
+            prepare(newChapter)
+            release.complete(Unit)
+            testScheduler.runCurrent()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(3, peak, "Peak chapter synthesis requests across a chapter switch")
+            assertEquals(3, requests.count { it.startsWith("Old") })
+            assertEquals(newChapter.blocks, requests.filter { it.startsWith("New") })
+            assertEquals(listOf(1 to true), completions)
+        } finally {
+            release.complete(Unit)
+            synth.shutdown()
+            testScheduler.runCurrent()
+        }
     }
 
     @Test

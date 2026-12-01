@@ -17,6 +17,7 @@ import com.linguareader.shared.tts.ProsodyConfiguration
 import com.linguareader.shared.tts.ProsodyFallbackReason
 import com.linguareader.shared.tts.ProsodyPlanner
 import com.linguareader.shared.tts.ProsodyPlanningContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -54,15 +55,23 @@ import java.util.concurrent.atomic.AtomicLong
  * changing speed never re-synthesizes or re-bills. On any generation failure
  * the service falls back to the system TTS engine for the rest of the chapter.
  */
-class CloudTtsSynthesizer(
+class CloudTtsSynthesizer internal constructor(
     context: Context,
     private val backend: CloudTtsBackend,
     private val listener: TtsSynthesizerListener,
+    dispatcher: CoroutineDispatcher,
     /** Uses the playback engine's book, speaker and text resolver for prepared audio. */
     private val voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null }
 ) : TtsSynthesizer, ChapterTtsPreparer, BookTtsPreparer, PlannedTtsSynthesizer {
+    constructor(
+        context: Context,
+        backend: CloudTtsBackend,
+        listener: TtsSynthesizerListener,
+        voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null }
+    ) : this(context, backend, listener, Dispatchers.IO, voiceForSpeaker)
+
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val mainHandler = Handler(Looper.getMainLooper())
     /** 缓存路径的唯一知情者（见 TtsAudioCache 的类注释：这条路径以前被写了两遍）。 */
     private val cache = TtsAudioCache(appContext)
@@ -98,6 +107,8 @@ class CloudTtsSynthesizer(
 
     @Volatile
     private var chapterPreparation: ChapterPreparation? = null
+    // A cancelled chapter's HTTP requests may still be running when its successor starts.
+    private val chapterSynthesisSlots = Semaphore(CHAPTER_CONCURRENCY)
     private var bookPrepareJob: Job? = null
     private var currentPlayer: MediaPlayer? = null
     private val playbackGeneration = AtomicLong()
@@ -176,15 +187,17 @@ class CloudTtsSynthesizer(
             coroutineScope {
                 repeat(CHAPTER_CONCURRENCY) {
                     launch {
-                        while (isActive && !failed.get() && !shutdown) {
-                            val utterance = queue.takeNext() ?: break
-                            if (!generateOne(book, chapter, utterance, configuration, planning)) failed.set(true)
-                            val done = completed.incrementAndGet()
-                            mainHandler.post {
-                                if (!shutdown && epoch == configurationGeneration.get() &&
-                                    chapterPreparation?.queue === queue
-                                ) {
-                                    onProgress(done, total)
+                        chapterSynthesisSlots.withPermit {
+                            while (isActive && !failed.get() && !shutdown) {
+                                val utterance = queue.takeNext() ?: break
+                                if (!generateOne(book, chapter, utterance, configuration, planning)) failed.set(true)
+                                val done = completed.incrementAndGet()
+                                mainHandler.post {
+                                    if (!shutdown && epoch == configurationGeneration.get() &&
+                                        chapterPreparation?.queue === queue
+                                    ) {
+                                        onProgress(done, total)
+                                    }
                                 }
                             }
                         }
