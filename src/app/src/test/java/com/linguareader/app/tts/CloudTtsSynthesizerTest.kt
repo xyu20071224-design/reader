@@ -156,7 +156,7 @@ class CloudTtsSynthesizerTest {
         val resolved = synth.packFile("book-1", 0, 0, 0, "default")
         assertEquals(true, resolved != null)
         assertEquals("fake-mp3", resolved!!.readText())
-        assertEquals(true, resolved.path.endsWith("audio/$relative"))
+        assertEquals(true, resolved.invariantSeparatorsPath.endsWith("audio/$relative"))
         // 不匹配的三种情形都不命中 → 自动降级现场合成
         assertEquals(null, synth.packFile("book-2", 0, 0, 0, "default"))
         assertEquals(null, synth.packFile("book-1", 0, 0, 0, "other"))

@@ -1,3 +1,5 @@
+import java.io.File
+
 plugins {
     id("org.jetbrains.kotlin.jvm")
 }
@@ -35,4 +37,103 @@ dependencies {
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+}
+
+// Test inputs are separate from the repository marker. Missing external material
+// is reported by the acceptance tests, rather than by Gradle before JUnit runs.
+val alignmentCodeRepositoryRoot = rootProject.projectDir.parentFile
+val alignmentRepositoryRoot = providers.systemProperty("linguareader.repoRoot").orNull?.let { value ->
+    require(value.isNotBlank()) { "linguareader.repoRoot must not be blank" }
+    val candidate = File(value)
+    if (candidate.isAbsolute) candidate else alignmentCodeRepositoryRoot.resolve(value)
+} ?: alignmentCodeRepositoryRoot
+val alignmentCorpusLocation = providers.gradleProperty("alignmentCorpusRoot")
+    .orElse(providers.systemProperty("linguareader.corpusRoot"))
+val alignmentCorpusDirectory = alignmentCorpusLocation.orNull?.let { value ->
+    require(value.isNotBlank()) { "alignmentCorpusRoot / linguareader.corpusRoot must not be blank" }
+    val candidate = File(value)
+    if (candidate.isAbsolute) candidate else alignmentRepositoryRoot.resolve(value)
+} ?: alignmentRepositoryRoot.resolve("artifacts/alignment-corpus")
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    // Same bounded worker configuration as the locally verified full suite;
+    // real-book probes must not compete with multiple default-size workers.
+    maxHeapSize = "2g"
+    maxParallelForks = 1
+    val writeReaderGolden = providers.environmentVariable("LR_WRITE_GOLDEN").getOrElse("")
+    inputs.property("readerGoldenWriteMode", writeReaderGolden)
+    outputs.upToDateWhen { writeReaderGolden != "1" }
+    outputs.doNotCacheIf("Reference generation must actually execute") { writeReaderGolden == "1" }
+    systemProperty("linguareader.repoRoot", alignmentRepositoryRoot.absolutePath)
+    if (alignmentCorpusLocation.isPresent) {
+        systemProperty("linguareader.corpusRoot", alignmentCorpusDirectory.absolutePath)
+    }
+    inputs.property("alignmentRepositoryLocation", alignmentRepositoryRoot.absolutePath)
+    inputs.property("alignmentCorpusLocation", alignmentCorpusDirectory.absolutePath)
+    inputs.files(provider {
+        // An incorrect root without the manifest must not recursively fingerprint
+        // an unrelated directory. JUnit reports the missing manifest explicitly.
+        if (alignmentCorpusDirectory.resolve("corpus-manifest.json").isFile)
+            fileTree(alignmentCorpusDirectory) else files()
+    })
+        .withPropertyName("alignmentCorpusFiles")
+        .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+}
+
+// An explicit, read-only material check. It never replaces the real tests or
+// runs the alignment algorithm, and is deliberately not a dependency of check.
+tasks.register<JavaExec>("alignmentCorpusPreflight") {
+    group = "verification"
+    description = "Validate external alignment inputs without running the algorithm"
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.linguareader.shared.alignment.AlignmentCorpusPreflight")
+    maxHeapSize = "2g"
+    args("--corpus-root", alignmentCorpusDirectory.absolutePath)
+    val selectedCase = providers.gradleProperty("alignmentCorpusCase").orNull
+    val dictionaryOnly = providers.gradleProperty("alignmentDictionaryOnly").orNull
+    require(dictionaryOnly == null || dictionaryOnly == "true") {
+        "alignmentDictionaryOnly, when supplied, must be true"
+    }
+    require(selectedCase == null || dictionaryOnly == null) {
+        "Select either alignmentCorpusCase or alignmentDictionaryOnly"
+    }
+    if (selectedCase != null) args("--case", selectedCase)
+    if (dictionaryOnly == "true") args("--dictionary-only")
+}
+
+// Explicit local import only. No books or private translations are bundled in
+// the build, fetched from the network, or implicitly uploaded by this task.
+tasks.register<JavaExec>("importAlignmentCorpus") {
+    group = "verification"
+    description = "Import explicitly supplied local EPUBs into private acceptance inputs"
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.linguareader.shared.alignment.CorpusEpubImporter")
+    maxHeapSize = "2g"
+    doFirst {
+        val requiredFiles = mapOf(
+            "--source" to "alignmentSourceEpub",
+            "--target" to "alignmentTargetEpub",
+            "--dictionary" to "alignmentEcdictTsv",
+            "--dictionary-metadata" to "alignmentEcdictMetadata"
+        )
+        requiredFiles.forEach { (argument, property) ->
+            val value = providers.gradleProperty(property).orNull
+            require(!value.isNullOrBlank()) { "Supply -P$property=<local file>" }
+            args(argument, alignmentRepositoryRoot.resolve(value).absolutePath)
+        }
+        val version = providers.gradleProperty("alignmentCorpusVersion").orNull
+        require(!version.isNullOrBlank()) { "Supply -PalignmentCorpusVersion=<material version>" }
+        args("--version", version, "--out", alignmentCorpusDirectory.absolutePath)
+        providers.gradleProperty("alignmentAiEpub").orNull?.let { value ->
+            require(value.isNotBlank()) { "alignmentAiEpub must not be blank" }
+            args("--ai", alignmentRepositoryRoot.resolve(value).absolutePath)
+        }
+        mapOf("--source-sha256" to "alignmentSourceSha256",
+            "--target-sha256" to "alignmentTargetSha256", "--ai-sha256" to "alignmentAiSha256")
+            .forEach { (argument, property) ->
+                providers.gradleProperty(property).orNull?.let { args(argument, it) }
+            }
+    }
 }

@@ -1,73 +1,56 @@
 package com.linguareader.shared.sync
 
-/**
- * 同步引擎：先推送（含冲突合并后重推），再按游标增量拉取。
- *
- * 纯逻辑、无平台依赖；传输走 [SyncApi]，本地状态走 [SyncStateStore]，
- * 冲突合并由调用方注入 [merge]（领域层用 ConflictResolver 把 payload 解码成
- * 类型化模型再合并，见 阶段2 提案 §7）。
- *
- * 离线语义：push 抛 [SyncException] 时**不改动 outbox**，异常向上传播，
- * 调用方决定重试时机（指数退避在调用侧，见 2d 接线）。
- */
+/** The disk state stays authoritative across network suspension; stale acknowledgements cannot erase edits. */
 class SyncEngine(
     private val api: SyncApi,
     private val state: SyncStateStore,
-    private val merge: (local: SyncRecord, remote: SyncRecord, now: Long) -> SyncRecord,
+    private val merge: (SyncRecord, SyncRecord, Long) -> SyncRecord,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val maxConflictRounds: Int = 5
+    private val maxConflictRounds: Int = 5,
+    private val refreshLocal: suspend () -> List<SyncRecord> = { emptyList() }
 ) {
     suspend fun sync(applyRemote: suspend (List<SyncRecord>) -> Unit = {}): SyncReport {
-        // 同键多条本地变更只保留一条（后写覆盖先写）。
-        val outbox = state.readOutbox().associateByTo(LinkedHashMap()) { it.key }
         var uploaded = 0
         var unresolved: List<SyncRecord> = emptyList()
         var rounds = 0
-
-        while (outbox.isNotEmpty()) {
-            val result = api.push(outbox.values.sortedBy { it.updatedAt })
+        while (state.readOutbox().isNotEmpty()) {
+            val batch = state.readOutbox().sortedWith(compareBy<SyncRecord> { !DeletionFacts.isFact(it) }.thenBy { it.updatedAt })
+            if (batch.any { DeletionFacts.isFact(it) } && !api.supportsScopedDeletions()) {
+                throw SyncException("scoped-deletion-v1 required; durable deletions were not uploaded", 426, SyncErrorKind.SERVER)
+            }
+            val result = api.push(batch)
+            // The user may have edited the repository while the old push was suspended.
+            val marks = state.readSynced()
+            state.enqueue(refreshLocal().filter { it.updatedAt > (marks[it.key] ?: 0L) })
+            // Persist barriers and domain effects before acknowledging or advancing a cursor.
+            applyRemote(result.applied + result.conflicts)
+            state.retainDeletionFacts((result.applied + result.conflicts).filter { DeletionFacts.isFact(it) })
+            state.acknowledge(result.applied)
+            state.markSynced(result.applied + result.conflicts)
             uploaded += result.applied.size
-            for (applied in result.applied) {
-                val pending = outbox[applied.key]
-                // 服务端确认的版本不旧于本地待推版本时才移除，避免丢掉本地更新。
-                if (pending != null && pending.updatedAt <= applied.updatedAt) outbox.remove(applied.key)
-            }
-            if (result.conflicts.isEmpty()) {
-                unresolved = emptyList()
-                break
-            }
             for (remote in result.conflicts) {
-                val local = outbox[remote.key] ?: continue
-                outbox[remote.key] = merge(local, remote, clock())
+                // A scoped fact conflict may have removed an obsolete live record already.
+                val local = state.readOutbox().firstOrNull { it.key == remote.key } ?: continue
+                val merged = merge(local, remote, clock())
+                val remoteWon = merged.updatedAt == remote.updatedAt && merged.deletedAt == remote.deletedAt &&
+                    merged.payload.toString() == remote.payload.toString()
+                state.resolve(local, if (remoteWon) null else merged)
             }
+            if (result.conflicts.isEmpty()) break
             rounds++
-            if (rounds >= maxConflictRounds) {
-                unresolved = result.conflicts
-                break
-            }
+            if (rounds >= maxConflictRounds) { unresolved = result.conflicts; break }
         }
-        state.writeOutbox(outbox.values.toList())
-
         var cursor = state.readCursor()
         var downloaded = 0
-        var hasMore = true
-        while (hasMore) {
+        do {
             val page = api.pull(cursor)
-            if (page.records.isNotEmpty()) {
-                applyRemote(page.records)
-                downloaded += page.records.size
-            }
+            applyRemote(page.records)
+            state.retainDeletionFacts(page.records.filter { DeletionFacts.isFact(it) })
+            state.markSynced(page.records)
+            downloaded += page.records.size
             cursor = page.nextSeq
-            hasMore = page.hasMore
-        }
-        state.writeCursor(cursor)
-
-        return SyncReport(
-            uploaded = uploaded,
-            downloaded = downloaded,
-            unresolved = unresolved,
-            cursor = cursor,
-            pending = outbox.size
-        )
+            state.writeCursor(cursor)
+        } while (page.hasMore)
+        return SyncReport(uploaded, downloaded, unresolved, cursor, state.readOutbox().size)
     }
 }

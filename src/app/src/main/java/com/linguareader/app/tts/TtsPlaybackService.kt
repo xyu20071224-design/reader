@@ -13,13 +13,18 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.linguareader.app.MainActivity
+import com.linguareader.app.R
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.LibraryRepository
+import com.linguareader.shared.tts.ProsodyConfiguration
+import com.linguareader.shared.tts.ProsodyPlanner
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +40,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.util.Collections
 
 /**
@@ -59,6 +65,8 @@ class TtsPlaybackService : Service() {
     private val tagScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val extractor = TtsTextExtractor()
     private val repository by lazy { LibraryRepository(applicationContext) }
+    private val voicePacks by lazy { com.linguareader.app.packs.PackRepository(applicationContext) }
+    private val voiceResourceGeneration = java.util.concurrent.atomic.AtomicLong()
     private val speakerTags by lazy { MultiVoiceSupport.speakerTagRepository(applicationContext) }
     /** Multi-voice M3: per-book character → voice mapping. */
     private val voiceMaps by lazy { MultiVoiceSupport.voiceMapRepository(applicationContext) }
@@ -86,12 +94,15 @@ class TtsPlaybackService : Service() {
 
     private var mediaSession: MediaSession? = null
     private var isForeground = false
+    private var allowAudioPackRegeneration = false
 
     @Volatile
     private var progressWriteVersion = 0
 
     /** Serializes the version-check + disk write into one critical section. */
     private val progressWriteMutex = Mutex()
+    /** Guarded by progressWriteMutex; one visible warning per consecutive failure streak. */
+    private var progressSaveFailed = false
 
     /** BUG-009: bumped on every handlePlay/stopPlayback; stale async chapter
      *  queries compare against it before starting playback. */
@@ -193,12 +204,18 @@ class TtsPlaybackService : Service() {
             ACTION_PREVIOUS -> previousSentence()
             ACTION_STOP -> stopPlayback()
             ACTION_RATE -> intent.getFloatExtra(EXTRA_RATE, engine.currentSpeechRate).let(::setRate)
+            ACTION_PROSODY -> applySavedProsody(allowRegeneration = intent.getBooleanExtra(EXTRA_ALLOW_PACK_REGENERATION, false))
             ACTION_RECONFIGURE -> {
                 // Settings changed: drop the snapshot and re-assign voices for
                 // the new engine (the voice library may be a different one).
                 cachedVoiceSettings = null
+                voicePacks.reload()
+                PackVoiceFallbackMonitor.clear()
                 engine.currentBook?.let { refreshVoiceMap(it) }
-                engine.reconfigure()
+                allowAudioPackRegeneration = false
+                engine.reconfigure(ProsodyConfiguration(
+                    policy = ProsodyPlanner.Policy(mode = ProsodySettings.mode(this))
+                ))
             }
             ACTION_CACHE_BOOK -> engine.cacheWholeBook()
         }
@@ -215,7 +232,9 @@ class TtsPlaybackService : Service() {
             return
         }
         val requestedChapter = intent.getIntExtra(EXTRA_CHAPTER, 0)
+        PackVoiceFallbackMonitor.clear()
         refreshVoiceMap(newBook)
+        applySavedProsody(newBook.id)
         engine.startStandby(newBook, requestedChapter)
     }
 
@@ -230,6 +249,7 @@ class TtsPlaybackService : Service() {
         // Reset the process-wide static state too, so the reader never shows a
         // listening bar for a service that no longer exists.
         _state.value = TtsPlaybackState()
+        PackVoiceFallbackMonitor.clear()
         companionInstance = null
         mediaSession?.isActive = false
         mediaSession?.release()
@@ -304,12 +324,12 @@ class TtsPlaybackService : Service() {
         // language the mapping has no entry for).
         // 三级优先级抽在 resolveVoiceFor（有单测守着，审查 3-2）。
         val settings = voiceSettings()
-        return resolveVoiceFor(
-            speaker = speaker,
-            mappingVoice = activeVoiceMap?.voiceFor(speaker, TtsLanguage.of(text)),
-            narratorVoice = settings.narratorVoice,
-            dialogueVoice = settings.dialogueVoice
-        )
+        val result = PackVoiceSelectionPolicy.resolve(speaker, text,
+            activeVoiceMap?.voiceFor(speaker, TtsLanguage.of(text)), settings) {
+            voicePacks.packVoiceSample(it) != null
+        }
+        PackVoiceFallbackMonitor.report(result)
+        return result.voiceId
     }
 
     /**
@@ -339,12 +359,29 @@ class TtsPlaybackService : Service() {
         }
     }
 
+    /** Restore local saved intent after reinstalling resources, without fetching a voice library. */
+    private fun refreshVoiceResourcesLocally() {
+        voicePacks.reload()
+        val bookId = _state.value.bookId ?: return
+        val generation = voiceResourceGeneration.incrementAndGet()
+        val playback = playGeneration
+        tagScope.launch {
+            val stored = voiceMaps.load(bookId)
+            withContext(Dispatchers.Main.immediate) {
+                if (voiceResourceGeneration.get() == generation && playGeneration == playback && engine.currentBook?.id == bookId) {
+                    activeVoiceMap = stored.takeIf { multiVoiceRequested() }
+                }
+            }
+        }
+    }
+
     // ── Playback control (thin wrappers over the engine) ─────────────────
 
     private fun handlePlay(intent: Intent) {
         val json = intent.getStringExtra(EXTRA_BOOK_JSON) ?: return
         val newBook = runCatching { Book.fromJson(JSONObject(json)) }.getOrNull() ?: return
         val requestedChapter = intent.getIntExtra(EXTRA_CHAPTER, 0)
+        PackVoiceFallbackMonitor.clear()
         val blockText = intent.getStringExtra(EXTRA_BLOCK_TEXT).orEmpty()
         val blockOffset = intent.getIntExtra(EXTRA_BLOCK_OFFSET, 0)
         refreshVoiceMap(newBook)
@@ -359,11 +396,15 @@ class TtsPlaybackService : Service() {
                 if (generation != playGeneration) return@launch
                 // 点到句内的引语/旁白片段就从那一声部起读；落在句间空白退回句首。
                 val (index, segment) = chapter.utteranceAt(blockText, blockOffset) ?: (0 to 0)
+                applySavedProsody(newBook.id)
                 engine.startPlayback(newBook, requestedChapter, index, segment)
             }
 
             // 没带起点（如点到空块）时从章首起播，纯防御兜底。
-            else -> engine.startPlayback(newBook, requestedChapter, 0)
+            else -> {
+                applySavedProsody(newBook.id)
+                engine.startPlayback(newBook, requestedChapter, 0)
+            }
         }
     }
 
@@ -380,8 +421,20 @@ class TtsPlaybackService : Service() {
 
     private fun setRate(rate: Float) = engine.setRate(rate)
 
+    private fun applySavedProsody(newBookId: String? = null, allowRegeneration: Boolean? = null) {
+        if (newBookId != null && engine.currentBook?.id != newBookId) allowAudioPackRegeneration = false
+        if (allowRegeneration != null) allowAudioPackRegeneration = allowRegeneration && engine.currentBook != null
+        val mode = ProsodySettings.mode(this)
+        if (mode == ProsodyPlanner.Mode.ORIGINAL) allowAudioPackRegeneration = false
+        engine.setProsody(ProsodyConfiguration(
+            policy = ProsodyPlanner.Policy(mode = mode),
+            allowAudioPackRegeneration = allowAudioPackRegeneration
+        ))
+    }
+
     private fun stopPlayback() {
         playGeneration++
+        allowAudioPackRegeneration = false
         engine.stop()
         mediaSession?.isActive = false
         updateMediaSession()
@@ -407,7 +460,19 @@ class TtsPlaybackService : Service() {
         saveScope.launch {
             progressWriteMutex.withLock {
                 if (version != progressWriteVersion) return@withLock
-                runCatching { repository.saveListeningProgress(book, chapter, sentence) }
+                try {
+                    repository.saveListeningProgress(book, chapter, sentence)
+                    progressSaveFailed = false
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: IOException) {
+                    if (!progressSaveFailed) {
+                        progressSaveFailed = true
+                        withContext(Dispatchers.Main.immediate) {
+                            Toast.makeText(applicationContext, R.string.notice_progress_save_failed, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             }
         }
     }
@@ -547,6 +612,7 @@ class TtsPlaybackService : Service() {
         private const val ACTION_PREVIOUS = "com.linguareader.app.tts.PREVIOUS"
         private const val ACTION_STOP = "com.linguareader.app.tts.STOP"
         private const val ACTION_RATE = "com.linguareader.app.tts.RATE"
+        private const val ACTION_PROSODY = "com.linguareader.app.tts.PROSODY"
         private const val ACTION_RECONFIGURE = "com.linguareader.app.tts.RECONFIGURE"
         private const val ACTION_CACHE_BOOK = "com.linguareader.app.tts.CACHE_BOOK"
 
@@ -555,6 +621,7 @@ class TtsPlaybackService : Service() {
         private const val EXTRA_BLOCK_TEXT = "block_text"
         private const val EXTRA_BLOCK_OFFSET = "block_offset"
         private const val EXTRA_RATE = "rate"
+        private const val EXTRA_ALLOW_PACK_REGENERATION = "allow_pack_regeneration"
 
         private val _state = MutableStateFlow(TtsPlaybackState())
         val state: StateFlow<TtsPlaybackState> = _state.asStateFlow()
@@ -630,6 +697,22 @@ class TtsPlaybackService : Service() {
             )
         }
 
+        fun setProsodyMode(
+            context: Context,
+            mode: ProsodyPlanner.Mode,
+            allowAudioPackRegeneration: Boolean = false
+        ) {
+            ProsodySettings.saveMode(context, mode)
+            if (_state.value.bookId == null) {
+                // Saving a preference must not create a service or start foreground playback.
+                _state.value = _state.value.copy(prosodyMode = mode, prosodyFallbackReason = null)
+                return
+            }
+            context.startService(Intent(context, TtsPlaybackService::class.java)
+                .setAction(ACTION_PROSODY)
+                .putExtra(EXTRA_ALLOW_PACK_REGENERATION, allowAudioPackRegeneration))
+        }
+
         /** Starts whole-book cache (全书缓存). No-op unless a listening session is active. */
         fun cacheWholeBook(context: Context) {
             if (_state.value.bookId == null) return
@@ -650,12 +733,22 @@ class TtsPlaybackService : Service() {
         }
 
         /** Called after a manual page turn so the queue follows the reader. */
+        /** Package lifecycle notification is local-only, including while no service is running. */
+        fun onVoiceResourcesChanged() {
+            PackVoiceFallbackMonitor.clear()
+            companionInstance?.refreshVoiceResourcesLocally()
+        }
+
         /** Called by the settings sheet after cloud TTS configuration changes. */
-        fun onCloudSettingsChanged(context: Context) {
+        fun onCloudSettingsChanged(context: Context, prosodyMode: ProsodyPlanner.Mode? = null) {
+            if (prosodyMode != null) ProsodySettings.saveMode(context, prosodyMode)
+            PackVoiceFallbackMonitor.clear()
             if (_state.value.bookId != null) {
                 context.startService(
                     Intent(context, TtsPlaybackService::class.java).setAction(ACTION_RECONFIGURE)
                 )
+            } else if (prosodyMode != null) {
+                _state.value = _state.value.copy(prosodyMode = prosodyMode, prosodyFallbackReason = null)
             }
         }
     }

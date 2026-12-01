@@ -39,7 +39,12 @@ import com.linguareader.app.data.ReviewPace
 import com.linguareader.app.data.ReviewReminders
 import com.linguareader.app.data.ReviewReminderScheduler
 import com.linguareader.app.data.UpdateNote
-import com.linguareader.app.data.updateNoteFor
+import com.linguareader.app.update.AppReleaseHistoryRepository
+import com.linguareader.app.update.AppReleaseHistoryView
+import com.linguareader.shared.update.BuildReleaseIdentity
+import com.linguareader.shared.update.PublishedReleaseNotes
+import com.linguareader.shared.update.HistoryIssue
+import com.linguareader.shared.update.ReleaseUrls
 import java.util.Calendar
 import com.linguareader.app.data.LibraryRepository
 import com.linguareader.app.data.SavedWord
@@ -50,7 +55,9 @@ import com.linguareader.app.packs.PackRepository
 import com.linguareader.app.packs.PackUiItem
 import com.linguareader.app.packs.PackUiState
 import com.linguareader.app.packs.RemotePacksState
-import com.linguareader.shared.update.GitHubReleaseParser
+import com.linguareader.app.packs.RemotePackOrigin
+import com.linguareader.app.packs.RemotePacksRepository
+import com.linguareader.shared.packs.RemotePack
 import com.linguareader.app.packs.toUiItem
 import com.linguareader.app.tts.MultiVoiceSupport
 import com.linguareader.app.tts.TtsAudioCache
@@ -76,11 +83,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 sealed interface LaunchPromptUi {
     data class GreetingPrompt(val greeting: Greeting) : LaunchPromptUi
     data class UpdatePrompt(val note: UpdateNote) : LaunchPromptUi
+    data class ReleasePrompt(val note: PublishedReleaseNotes) : LaunchPromptUi
 }
+
+data class ReleaseHistoryUiState(val view: AppReleaseHistoryView, val loading: Boolean = false)
 
 /** 一本书的 AI 整本翻译进度（批次百分比；aligning = 翻译完成正在对齐）。 */
 data class AiTranslationProgress(
@@ -210,8 +221,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val packs = PackRepository(application)
     private val dictionary = DictionaryRepository(application) { packs.dictionarySource() }
     private val vocabulary = VocabularyRepository(application)
+    private val vocabularyTransactions = com.linguareader.app.data.VocabularyStateTransactions()
     private val reviewPrefs = application.getSharedPreferences("review_settings", android.content.Context.MODE_PRIVATE)
-    private val launchPrefs = application.getSharedPreferences("launch_promo", android.content.Context.MODE_PRIVATE)
     private val aiSettingsStore = AiSettingsStore(application)
     private val aiRepository = BookContextRepository(application, aiSettingsStore)
     private val glossaryRepository = BookGlossaryRepository(application)
@@ -302,10 +313,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         ttsAudioCache,
         voiceMaps
     )
+    private val bookDeletionSync by lazy { com.linguareader.app.sync.AndroidSyncController(application).deletions }
 
     /** 自动更新：检查 + 下载的编排层（网络细节在 update/ 包内）。 */
     private val updateRepository = AppUpdateRepository(application)
     private var updateJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var remotePackJob: Job? = null
+    private var remotePackDownloadJob: Job? = null
+    private val remotePackOperationVersion = java.util.concurrent.atomic.AtomicLong()
+    private val remotePacksRepository = RemotePacksRepository(
+        File(application.cacheDir, "remote-packs"),
+        RemotePacksRepository.CatalogServer(BuildConfig.VERSION_CODE)
+    )
+    private var packRefreshJob: Job? = null
+    private val releaseSourceVersion = java.util.concurrent.atomic.AtomicLong()
+    private val releaseHistoryRepository = AppReleaseHistoryRepository(application, updateRepository,
+        BuildReleaseIdentity(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+            BuildConfig.SOURCE_COMMIT.takeIf { it.isNotBlank() }, BuildConfig.SOURCE_DIRTY))
+    private val mutableReleaseHistory = MutableStateFlow(ReleaseHistoryUiState(
+        releaseHistoryRepository.loadLocal(updateRepository.nativeStatus().loadedRevision)))
+    val releaseHistory: StateFlow<ReleaseHistoryUiState> = mutableReleaseHistory.asStateFlow()
+    private var releaseHistoryJob: Job? = null
 
     init {
         val storedName = reviewPrefs.getString(ReviewMode.PREFERENCE_KEY, null)
@@ -317,13 +346,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             reviewPrefs.asPreferencesStore(),
             fallback = preset?.defaultReminders() ?: ReviewReminders.DEFAULT
         )
-        val versionCode = BuildConfig.VERSION_CODE
-        val versionName = BuildConfig.VERSION_NAME
-        val lastSeenVersion = launchPrefs.getInt("last_seen_version", 0)
-        val prompt = if (LaunchPromptPolicy.shouldShowUpdateNote(versionCode, lastSeenVersion)) {
-            // Mark as seen immediately so the note appears exactly once.
-            launchPrefs.edit().putInt("last_seen_version", versionCode).apply()
-            LaunchPromptUi.UpdatePrompt(updateNoteFor(versionCode, versionName))
+        val localHistory = mutableReleaseHistory.value.view
+        val currentNotes = localHistory.currentNotes
+        val prompt = if (currentNotes != null && localHistory.unread) {
+            LaunchPromptUi.ReleasePrompt(currentNotes)
         } else {
             LaunchPromptUi.GreetingPrompt(
                 LaunchPromptPolicy.greetingForHour(
@@ -332,6 +358,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val nativeUpdate = updateRepository.nativeStatus()
+        val updateSettings = updateRepository.loadSettings()
         mutableState.value = mutableState.value.copy(
             reviewPreset = preset,
             customReview = custom,
@@ -339,7 +366,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             launchPrompt = prompt,
             aiSettings = aiSettingsStore.load(),
             update = AppUpdateUiState(
-                autoCheckEnabled = updateRepository.loadSettings().autoCheckEnabled,
+                autoCheckEnabled = updateSettings.autoCheckEnabled,
+                catalogUrl = updateSettings.catalogUrl,
+                ubuntuMirrorEnabled = updateSettings.ubuntuMirrorEnabled,
                 nativePatchRevision = nativeUpdate.loadedRevision,
                 patchRolledBack = nativeUpdate.rolledBack,
                 error = if (nativeUpdate.failed) string(R.string.update_hotfix_failed) else null,
@@ -350,7 +379,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }),
             syncSettings = syncCoordinator.settings()
         )
-        if (updateRepository.loadSettings().autoCheckEnabled && !nativeUpdate.failed) {
+        if (updateSettings.autoCheckEnabled && !nativeUpdate.failed) {
             // 出厂默认关；用户开了开关才在启动时静默查一次，失败不打扰。
             checkForUpdate(silent = true)
         }
@@ -367,7 +396,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             mutableState.value = mutableState.value.copy(loading = true)
             val books = library.loadBooks()
-            val savedWords = vocabulary.load()
             // 书架「AI 语境」标签此前只看内存 aiStatuses：进程被系统回收后重建，
             // 状态清零，磁盘上明明有档案的书也显示「待生成」；打开书时
             // generate() 命中磁盘档案又秒变「就绪」——造成同一天内
@@ -391,13 +419,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .filter { translationRepository.isMemoryOutdated(it.id) }
                 .map { it.id }
                 .toSet()
-            mutableState.value = mutableState.value.copy(
-                books = books,
-                savedWords = savedWords,
-                loading = false,
-                aiStatuses = mutableState.value.aiStatuses + seeded,
-                outdatedTranslations = outdated
-            )
+            vocabularyTransactions.withLock({ vocabulary.load() }) { savedWords ->
+                mutableState.update { it.copy(
+                    books = books,
+                    savedWords = savedWords,
+                    loading = false,
+                    aiStatuses = it.aiStatuses + seeded,
+                    outdatedTranslations = outdated
+                ) }
+            }
             rescheduleReviewReminders()
         }
     }
@@ -417,14 +447,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { library.importBook(uri) }
                 .onSuccess { book ->
                     val books = library.loadBooks()
-                    mutableState.value = mutableState.value.copy(
-                        books = books,
-                        currentBook = book,
-                        savedWords = vocabulary.load(),
-                        loading = false,
-                        notice = string(R.string.notice_book_imported, book.title),
-                        noticeTone = StatusTone.SUCCESS
-                    )
+                    vocabularyTransactions.withLock({ vocabulary.load() }) { savedWords ->
+                        mutableState.update { it.copy(
+                            books = books,
+                            currentBook = book,
+                            savedWords = savedWords,
+                            loading = false,
+                            notice = string(R.string.notice_book_imported, book.title),
+                            noticeTone = StatusTone.SUCCESS
+                        ) }
+                    }
                     rescheduleReviewReminders()
                     // 云同步开启时后台自动上传源文件；不阻塞导入，失败只发 Snackbar。
                     uploadBookSourceInBackground(book)
@@ -458,10 +490,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         locusCharOffset: Int = 0,
         locusAnchor: String = Book.ANCHOR_EXACT
     ) {
-        library.saveProgress(
-            book, chapterIndex, pageIndex, progress,
-            locusBlockIndex, locusCharOffset, locusAnchor
-        )
+        try {
+            library.saveProgress(
+                book, chapterIndex, pageIndex, progress,
+                locusBlockIndex, locusCharOffset, locusAnchor
+            )
+        } catch (_: IOException) {
+            mutableState.value = mutableState.value.copy(
+                notice = string(R.string.notice_progress_save_failed),
+                noticeTone = StatusTone.DANGER
+            )
+            return
+        }
         val hasNewLocus = locusBlockIndex >= 0 || locusAnchor != Book.ANCHOR_EXACT
         val chapterChanged = mutableState.value.currentBook?.chapterIndex != chapterIndex
         mutableState.value = mutableState.value.copy(
@@ -543,7 +583,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 重读登记表并刷新资源包列表（打开页面、安装/卸载/切换后调用）。 */
     fun refreshPacks() {
-        viewModelScope.launch {
+        packRefreshJob?.cancel()
+        packRefreshJob = viewModelScope.launch {
             val snapshot = withContext(Dispatchers.IO) {
                 val books = runCatching { library.loadBooks() }.getOrDefault(emptyList()).associateBy { it.id }
                 val loaded = packs.reloadWithError()
@@ -588,31 +629,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun installPack(uri: Uri) {
         if (mutableState.value.packs.installing) return
+        mutableState.update { it.copy(packs = it.packs.copy(installing = true)) }
         viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(
-                packs = mutableState.value.packs.copy(installing = true)
-            )
-            runCatching { withContext(Dispatchers.IO) { packs.install(uri) } }
-                .onSuccess { installed ->
-                    // 词典包首次安装会自动生效 → 必须让查词侧换源，否则旧库句柄还开着。
-                    if (installed.type == PackType.DICTIONARY) dictionary.invalidate()
-                    mutableState.value = mutableState.value.copy(
-                        packs = mutableState.value.packs.copy(installing = false),
-                        notice = string(
-                            R.string.packs_installed,
-                            installed.nameZh.ifBlank { installed.nameEn }
-                        ),
-                        noticeTone = StatusTone.SUCCESS
-                    )
-                    refreshPacks()
-                }
-                .onFailure { error ->
-                    mutableState.value = mutableState.value.copy(
-                        packs = mutableState.value.packs.copy(installing = false),
-                        message = error.message ?: string(R.string.packs_install_failed),
-                        messageTitle = string(R.string.packs_install_failed_title)
-                    )
-                }
+            try {
+                val installed = withContext(Dispatchers.IO) { packs.install(uri) }
+                mutableState.update { it.copy(
+                    notice = string(R.string.packs_installed, installed.nameZh.ifBlank { installed.nameEn }),
+                    noticeTone = StatusTone.SUCCESS
+                ) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                mutableState.update { it.copy(
+                    message = error.message ?: string(R.string.packs_install_failed),
+                    messageTitle = string(R.string.packs_install_failed_title)
+                ) }
+            } finally {
+                // A bundle may install a dictionary even when another member fails.
+                dictionary.invalidate()
+                translationRepository.invalidateDictionary()
+                com.linguareader.app.tts.TtsPlaybackController.onVoiceResourcesChanged()
+                mutableState.update { it.copy(packs = it.packs.copy(installing = false)) }
+                refreshPacks()
+            }
         }
     }
 
@@ -626,6 +664,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess {
                     // 关键：不清句柄与 LRU 就是「切了等于没切」（旧词典的释义还在缓存里）。
                     dictionary.invalidate()
+                    translationRepository.invalidateDictionary()
                     mutableState.value = mutableState.value.copy(
                         notice = if (packId == null) string(R.string.packs_dictionary_restored)
                         else string(R.string.packs_dictionary_activated, name),
@@ -644,29 +683,50 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 卸载资源包；若是当前词典包则自动回退内置。 */
     /**
-     * Q2-c03：从 GitHub Releases 拉取可用资源包列表。
+     * Q2-c03：从用户选择的下载来源拉取可用资源包列表。
      *
      * 只在用户点了「获取在线资源包」时联网；失败原因留在 `remote.error` 上，
      * 不弹对话框（可重试，且不打断正在看的包列表）。
      */
-    fun loadRemotePacks() {
-        if (mutableState.value.packs.remote.loading) return
-        viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(
-                packs = mutableState.value.packs.copy(
-                    remote = mutableState.value.packs.remote.copy(loading = true, error = null)
-                )
-            )
-            val result = updateRepository.fetchPackAssets()
-            mutableState.value = mutableState.value.copy(
-                packs = mutableState.value.packs.copy(
-                    remote = result.fold(
-                        onSuccess = { RemotePacksState(assets = it, fetched = true) },
-                        onFailure = { RemotePacksState(error = it.message ?: "获取失败") }
-                    )
-                )
-            )
+    fun loadRemotePacks(useServer: Boolean = false) {
+        val packsState = mutableState.value.packs
+        if (packsState.remote.loading || packsState.remote.downloading != null || packsState.installing) return
+        val origin = if (useServer) RemotePackOrigin.SERVER else RemotePackOrigin.GITHUB
+        val allowUbuntu = mutableState.value.update.ubuntuMirrorEnabled
+        val operation = remotePackOperationVersion.incrementAndGet()
+        mutableState.update { it.copy(packs = it.packs.copy(
+            remote = RemotePacksState(origin = origin, loading = true)
+        )) }
+        remotePackJob = viewModelScope.launch {
+            val result = if (useServer) {
+                remotePacksRepository.load(RemotePackOrigin.SERVER).map { RemotePackOrigin.SERVER to it }
+            } else {
+                remotePacksRepository.loadPreferred(allowUbuntu)
+            }
+            if (operation != remotePackOperationVersion.get()) return@launch
+            mutableState.update { it.copy(packs = it.packs.copy(remote = result.fold(
+                onSuccess = { (selected, assets) -> RemotePacksState(origin = selected, assets = assets, fetched = true) },
+                onFailure = { error -> RemotePacksState(origin = origin,
+                    error = error.message ?: string(R.string.packs_remote_fetch_error)) }
+            ))) }
         }
+    }
+
+    fun cancelRemotePacks() = cancelRemotePacks(clearSelection = false)
+
+    private fun cancelRemotePacks(clearSelection: Boolean) {
+        remotePackOperationVersion.incrementAndGet()
+        remotePackJob?.cancel()
+        remotePackDownloadJob?.cancel()
+        remotePackJob = null
+        remotePackDownloadJob = null
+        val previous = mutableState.value.packs.remote
+        if (clearSelection || previous.loading) remotePacksRepository.invalidate()
+        mutableState.update { it.copy(packs = it.packs.copy(remote =
+            if (clearSelection) RemotePacksState(origin = RemotePackOrigin.GITHUB)
+            else if (previous.loading) RemotePacksState(origin = previous.origin)
+            else previous.copy(downloading = null, downloadPercent = null, error = null)
+        )) }
     }
 
     /**
@@ -675,26 +735,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * 复用 [installPack]：安装中的禁用、成功提示、失败对话框、词典包换源都在那里，
      * 这里只负责「下载到本地文件」这一步。
      */
-    fun installRemotePack(asset: GitHubReleaseParser.PackAsset) {
-        if (mutableState.value.packs.remote.downloading != null) return
-        viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(
-                packs = mutableState.value.packs.copy(
-                    remote = mutableState.value.packs.remote.copy(
-                        downloading = asset.name,
-                        error = null
-                    )
-                )
-            )
-            val outcome = updateRepository.downloadPack(asset) { _, _ -> }
-            mutableState.value = mutableState.value.copy(
-                packs = mutableState.value.packs.copy(
-                    remote = mutableState.value.packs.remote.copy(
-                        downloading = null,
-                        error = outcome.exceptionOrNull()?.message
-                    )
-                )
-            )
+    fun installRemotePack(asset: RemotePack) {
+        val current = mutableState.value.packs
+        if (current.installing || current.remote.loading || current.remote.downloading != null ||
+            asset !in current.remote.assets) return
+        val operation = remotePackOperationVersion.incrementAndGet()
+        mutableState.update { it.copy(packs = it.packs.copy(remote = it.packs.remote.copy(
+            downloading = asset.name, downloadPercent = null, error = null
+        ))) }
+        remotePackDownloadJob = viewModelScope.launch {
+            var lastPercent = -1
+            val outcome = remotePacksRepository.download(asset) { downloaded, total ->
+                val percent = if (total > 0) (downloaded.coerceAtMost(total) * 100 / total).toInt() else -1
+                if (percent != lastPercent && operation == remotePackOperationVersion.get()) {
+                    lastPercent = percent
+                    mutableState.update {
+                        if (operation != remotePackOperationVersion.get()) it else it.copy(
+                            packs = it.packs.copy(remote = it.packs.remote.copy(
+                                downloadPercent = percent.takeIf { value -> value >= 0 }
+                            ))
+                        )
+                    }
+                }
+            }
+            if (operation != remotePackOperationVersion.get()) {
+                return@launch
+            }
+            mutableState.update { it.copy(packs = it.packs.copy(remote = it.packs.remote.copy(
+                downloading = null, downloadPercent = null, error = outcome.exceptionOrNull()?.message
+            ))) }
             outcome.getOrNull()?.let { file -> installPack(Uri.fromFile(file)) }
         }
     }
@@ -705,7 +774,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val wasActive = item?.active == true
             runCatching { withContext(Dispatchers.IO) { packs.uninstall(packId) } }
                 .onSuccess {
-                    if (wasActive) dictionary.invalidate()
+                    if (wasActive) {
+                        dictionary.invalidate()
+                        translationRepository.invalidateDictionary()
+                    }
+                    com.linguareader.app.tts.TtsPlaybackController.onVoiceResourcesChanged()
                     mutableState.value = mutableState.value.copy(
                         notice = string(R.string.packs_uninstalled, item?.let { packName(it) } ?: packId),
                         noticeTone = StatusTone.DANGER
@@ -717,6 +790,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         message = error.message ?: string(R.string.packs_uninstall_failed),
                         messageTitle = string(R.string.packs_uninstall_failed_title)
                     )
+                    // Registry publication may have succeeded before payload cleanup failed.
+                    if (wasActive) {
+                        dictionary.invalidate()
+                        translationRepository.invalidateDictionary()
+                    }
+                    com.linguareader.app.tts.TtsPlaybackController.onVoiceResourcesChanged()
+                    refreshPacks()
                 }
         }
     }
@@ -781,20 +861,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             translationCoordinator.cancelForBookDeletion(book.id)
             // 单处清理失败（文件被占用、目录权限异常）不该中断其余清理 ——
             // 半清理的残留比一次报错更难查。失败的项留给孤儿对账兜底（方案 D1.7）。
-            val failed = bookDataStores.mapNotNull { store ->
-                runCatching { store.deleteBookData(book) }.exceptionOrNull()?.let { store.storeId }
+            val result = try {
+                bookDeletionSync.delete(book, bookDataStores)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(
+                    notice = string(R.string.deletion_sync_capture_failed, error.message.orEmpty()),
+                    noticeTone = StatusTone.DANGER
+                )
+                return@launch
             }
-            if (failed.isNotEmpty()) {
-                android.util.Log.w("AppViewModel", "删书残留：${failed.joinToString()}（书 ${book.id}）")
+            if (!result.isComplete) {
+                android.util.Log.w("AppViewModel", "删书残留：${result.failedStoreIds.joinToString()}（书 ${book.id}）")
             }
             mutableState.value = mutableState.value.copy(
-                notice = string(R.string.notice_book_deleted, book.title),
+                notice = if (result.isComplete) string(R.string.deletion_sync_saved, book.title)
+                else string(
+                    R.string.notice_book_delete_partial,
+                    book.title,
+                    result.failures.joinToString("、") { deletionStoreName(it.storeId) }
+                ),
                 noticeTone = StatusTone.DANGER
             )
             refresh()
-            // 删书连带删了该书的生词 → 防抖同步（同步的墓碑记录来自本地快照）。
+            // Deletion facts are already durable; transport still requires explicit sync opt-in.
+            // Other devices clear progress/words only, never their book bodies or cloud blobs.
             scheduleAutoSync()
         }
+    }
+
+    private fun deletionStoreName(id: String): String = when (id) {
+        "books" -> string(R.string.deletion_store_books)
+        "vocabulary" -> string(R.string.deletion_store_vocabulary)
+        "ai/book-context" -> string(R.string.deletion_store_context)
+        "ai/glossary" -> string(R.string.deletion_store_glossary)
+        "ai/speaker-tags" -> string(R.string.deletion_store_speakers)
+        "translations" -> string(R.string.deletion_store_translations)
+        "ai/ai-translations" -> string(R.string.deletion_store_ai_translations)
+        "tts_cache" -> string(R.string.deletion_store_audio)
+        "voice_maps" -> string(R.string.deletion_store_voices)
+        else -> id
     }
 
     fun setAiSettings(settings: AiSettings) {
@@ -981,6 +1088,82 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         setUpdate { it.copy(autoCheckEnabled = enabled) }
     }
 
+    fun setReleaseCatalogUrl(catalogUrl: String?) {
+        if (mutableState.value.packs.installing || mutableState.value.update.phase in setOf(
+                AppUpdatePhase.APPLYING_PATCH, AppUpdatePhase.RESTART_REQUIRED)) return
+        // Validate and persist before clearing the current result. Invalid input keeps it intact.
+        val normalized = runCatching {
+            catalogUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { java.net.URI(it).toASCIIString() }
+                .also { value -> value?.let { ReleaseUrls.mirror(it) } }
+        }.getOrElse {
+            mutableState.update { state -> state.copy(message = string(R.string.update_source_invalid)) }
+            return
+        }
+        releaseHistoryRepository.invalidate()
+        releaseHistoryJob?.cancel()
+        updateRepository.setCatalogUrl(normalized)
+        resetUpdateSelection()
+        mutableReleaseHistory.value = ReleaseHistoryUiState(releaseHistoryRepository.loadLocal(
+            updateRepository.nativeStatus().loadedRevision))
+    }
+
+    private fun resetUpdateSelection() {
+        releaseSourceVersion.incrementAndGet()
+        updateCheckJob?.cancel()
+        updateJob?.cancel()
+        updateCheckJob = null
+        updateJob = null
+        val settings = updateRepository.loadSettings()
+        setUpdate { it.copy(
+            catalogUrl = settings.catalogUrl,
+            ubuntuMirrorEnabled = settings.ubuntuMirrorEnabled,
+            phase = AppUpdatePhase.IDLE,
+            info = null, downloadedApk = null, progress = 0, error = null
+        ) }
+    }
+
+    fun refreshReleaseHistory() {
+        if (mutableReleaseHistory.value.loading) return
+        val sourceVersion = updateRepository.sourceGeneration()
+        mutableReleaseHistory.update { it.copy(loading = true) }
+        releaseHistoryJob = viewModelScope.launch {
+            try {
+                val result = releaseHistoryRepository.refresh(updateRepository.nativeStatus().loadedRevision)
+                if (sourceVersion == updateRepository.sourceGeneration()) {
+                    mutableReleaseHistory.value = ReleaseHistoryUiState(result)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (sourceVersion == updateRepository.sourceGeneration()) mutableReleaseHistory.update { current ->
+                    current.copy(loading = false, view = current.view.copy(history = current.view.history.copy(
+                        issues = current.view.history.issues + HistoryIssue.FETCH_FAILED)))
+                }
+            }
+        }
+    }
+
+    fun markReleaseHistoryRead() {
+        mutableReleaseHistory.update { it.copy(view = releaseHistoryRepository.markRead(
+            updateRepository.nativeStatus().loadedRevision)) }
+    }
+
+    fun acknowledgeReleaseNotes() {
+        markReleaseHistoryRead()
+        dismissLaunchPrompt()
+    }
+
+    fun setUbuntuMirror(enabled: Boolean) {
+        val current = mutableState.value.update
+        if (current.ubuntuMirrorEnabled == enabled) return
+        updateRepository.setUbuntuMirror(enabled)
+        cancelRemotePacks(clearSelection = true)
+        if (current.phase == AppUpdatePhase.APPLYING_PATCH || current.phase == AppUpdatePhase.RESTART_REQUIRED) {
+            setUpdate { it.copy(ubuntuMirrorEnabled = enabled) }
+        } else {
+            resetUpdateSelection()
+        }
+    }
+
     /**
      * 检查更新。[silent] 为 true 表示启动自动检查：只在新版时 Snackbar 提示，
      * 无更新/失败都静默归位，避免打扰；手动入口走 false，结果都在 UpdateSheet 里展示。
@@ -988,8 +1171,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdate(silent: Boolean = false) {
         if (mutableState.value.update.phase in setOf(AppUpdatePhase.CHECKING, AppUpdatePhase.DOWNLOADING, AppUpdatePhase.APPLYING_PATCH, AppUpdatePhase.RESTART_REQUIRED)) return
         setUpdate { it.copy(phase = AppUpdatePhase.CHECKING, error = null) }
-        viewModelScope.launch {
-            when (val outcome = updateRepository.check()) {
+        val sourceVersion = releaseSourceVersion.get()
+        updateCheckJob = viewModelScope.launch {
+            val outcome = updateRepository.check()
+            if (sourceVersion != releaseSourceVersion.get()) return@launch
+            when (outcome) {
                 is UpdateCheckOutcome.Available -> {
                     setUpdate {
                         it.copy(phase = AppUpdatePhase.AVAILABLE, info = outcome.info, error = null)
@@ -1018,13 +1204,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (mutableState.value.update.phase in setOf(AppUpdatePhase.DOWNLOADING, AppUpdatePhase.APPLYING_PATCH, AppUpdatePhase.RESTART_REQUIRED)) return
         updateJob?.cancel()
         setUpdate { it.copy(phase = AppUpdatePhase.DOWNLOADING, progress = 0, error = null) }
+        val sourceVersion = releaseSourceVersion.get()
         updateJob = viewModelScope.launch {
             updateRepository.download(info) { downloaded, total ->
-                if (total > 0) {
+                if (total > 0 && sourceVersion == releaseSourceVersion.get()) {
                     val percent = ((downloaded * 100) / total).toInt().coerceIn(0, 100)
-                    setUpdate { it.copy(progress = percent) }
+                    setUpdate { current ->
+                        if (sourceVersion == releaseSourceVersion.get()) current.copy(progress = percent) else current
+                    }
                 }
             }.onSuccess { apk ->
+                if (sourceVersion != releaseSourceVersion.get()) {
+                    apk.delete()
+                    return@onSuccess
+                }
                 val patch = info.nativePatch
                 if (patch == null) {
                     setUpdate { it.copy(phase = AppUpdatePhase.DOWNLOADED, downloadedApk = apk) }
@@ -1040,6 +1233,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }.onFailure { throwable ->
+                if (sourceVersion != releaseSourceVersion.get() || throwable is CancellationException) return@onFailure
                 setUpdate { it.copy(phase = AppUpdatePhase.ERROR, error = throwable.message) }
             }
         }
@@ -1061,7 +1255,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    suspend fun lookup(lookup: WordLookup): DictionaryLookupResult = dictionary.lookup(lookup)
+    suspend fun lookup(lookup: WordLookup): DictionaryLookupResult {
+        val result = dictionary.lookup(lookup)
+        try {
+            val observed = vocabularyTransactions.withLock({
+                vocabulary.rememberSurfaceForms(listOfNotNull(result.wordEntry, result.entry, result.relatedPhrase))
+            }) { observed -> mutableState.update { it.copy(savedWords = observed.savedWords) } }
+            if (observed.changed) scheduleAutoSync()
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            // Learning a new surface is optional; a failed write must not hide a valid dictionary result.
+        }
+        return result
+    }
 
     /**
      * Contextual AI enhancement on top of the local lookup result.
@@ -1304,12 +1510,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         onDone: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
-            val words = try {
-                vocabulary.save(
-                    book, chapterTitle, lookup, entry,
-                    pace = mutableState.value.reviewPace,
-                    aiResult = aiResult
-                )
+            try {
+                vocabularyTransactions.withLock({
+                    vocabulary.save(
+                        book, chapterTitle, lookup, entry,
+                        pace = mutableState.value.reviewPace,
+                        aiResult = aiResult
+                    )
+                }) { words -> mutableState.update { it.copy(
+                    savedWords = words,
+                    notice = string(R.string.notice_word_saved, entry.matchedPhrase ?: entry.headword),
+                    noticeTone = StatusTone.SUCCESS
+                ) } }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -1320,25 +1532,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 onDone(false)
                 return@launch
             }
-            mutableState.value = mutableState.value.copy(
-                savedWords = words,
-                notice = string(R.string.notice_word_saved, entry.matchedPhrase ?: entry.headword),
-                noticeTone = StatusTone.SUCCESS
-            )
             onDone(true)
             rescheduleReviewReminders()
             scheduleAutoSync()
         }
     }
 
-    fun removeSavedWord(id: String) {
+    fun removeSavedWord(id: String) = removeSavedWord(id) {}
+
+    fun removeSavedWord(id: String, onDone: (Boolean) -> Unit) {
         viewModelScope.launch {
             val removedWord = mutableState.value.savedWords.firstOrNull { it.id == id }?.headword
-            val words = vocabulary.remove(id)
-            mutableState.value = mutableState.value.copy(
-                savedWords = words,
-                notice = removedWord?.let { string(R.string.notice_word_removed, it) }
-            )
+            try {
+                vocabularyTransactions.withLock({ vocabulary.remove(id) }) { words ->
+                    mutableState.update { it.copy(
+                        savedWords = words,
+                        notice = removedWord?.let { string(R.string.notice_word_removed, it) },
+                        noticeTone = StatusTone.SUCCESS
+                    ) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableState.update { it.copy(
+                    notice = string(R.string.notice_word_remove_failed), noticeTone = StatusTone.DANGER
+                ) }
+                onDone(false)
+                return@launch
+            }
+            onDone(true)
             rescheduleReviewReminders()
             scheduleAutoSync()
         }
@@ -1346,25 +1568,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun reviewWord(id: String, remembered: Boolean, onDone: (Boolean) -> Unit) {
         viewModelScope.launch {
-            runCatching { vocabulary.review(id, remembered, mutableState.value.reviewPace) }
-                .onSuccess { words ->
-                    mutableState.value = mutableState.value.copy(savedWords = words)
-                    rescheduleReviewReminders()
-                    // 复习等级/下次复习时间已落盘 → 防抖同步。
-                    scheduleAutoSync()
-                    onDone(true)
-                }
-                .onFailure {
-                    // Roll the list back to what is actually on disk so the UI
-                    // never claims a review that was not persisted.
-                    val actual = vocabulary.load()
-                    mutableState.value = mutableState.value.copy(
+            try {
+                vocabularyTransactions.withLock({
+                    vocabulary.review(id, remembered, mutableState.value.reviewPace)
+                }) { words -> mutableState.update { it.copy(savedWords = words) } }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                vocabularyTransactions.withLock({ vocabulary.load() }) { actual ->
+                    mutableState.update { it.copy(
                         savedWords = actual,
                         message = string(R.string.message_review_save_failed),
                         messageTitle = string(R.string.message_review_save_failed_title)
-                    )
-                    onDone(false)
+                    ) }
                 }
+                onDone(false)
+                return@launch
+            }
+            rescheduleReviewReminders()
+            scheduleAutoSync()
+            onDone(true)
         }
     }
 

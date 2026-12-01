@@ -3,19 +3,39 @@ package com.linguareader.shared.data
 import com.linguareader.shared.app.AppContext
 import com.linguareader.shared.ai.AiLookupResult
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
 import java.util.Locale
 
-class VocabularyRepository(private val appContext: AppContext) : BookScopedStore {
+data class VocabularySurfaceFormsUpdate(val savedWords: List<SavedWord>, val changed: Boolean)
+
+class VocabularyRepository(
+    private val appContext: AppContext,
+    private val replaceDeletionFile: (File, File) -> Unit = BookDeletionPaths::replaceFileAtomically
+) : BookScopedStore {
     private val vocabularyFile = File(appContext.filesDir, "vocabulary.json")
-    private val mutex = Mutex()
+    private val mutex = RepositoryFileLocks.forFile(vocabularyFile)
 
     suspend fun load(): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock { read() }
+    }
+
+    internal suspend fun loadForSync(): List<SavedWord> = withContext(Dispatchers.IO) { mutex.withLock { readForDeletion() } }
+
+    /** Version/owner predicate and write use one path-wide critical section. */
+    internal suspend fun updateFromSync(id: String, transform: (SavedWord?) -> SavedWord?) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = readForDeletion(); val old = current.firstOrNull { it.id == id }; val next = transform(old)
+            if (old == next) return@withLock
+            writeForDeletion(current.filterNot { it.id == id } + listOfNotNull(next))
+        }
+    }
+
+    /** Destructive confirmation must not mistake an unreadable vocabulary file for zero words. */
+    suspend fun countForBook(bookId: String): Int = withContext(Dispatchers.IO) {
+        mutex.withLock { readForDeletion().count { it.bookId == bookId } }
     }
 
     suspend fun save(
@@ -43,11 +63,7 @@ class VocabularyRepository(private val appContext: AppContext) : BookScopedStore
             val existing = current.firstOrNull { it.id == id }
             // 同一个词可能以不同形态被查到（study / studied / studying），逐次累积，
             // 供阅读页做整词高亮；原型本身单独传，不必重复存。
-            val surfaceForms = (existing?.surfaceForms.orEmpty() + entry.surfaceWord)
-                .map { it.trim() }
-                .filter { it.isNotBlank() && !it.equals(headword, ignoreCase = true) }
-                .distinctBy { it.lowercase(Locale.ROOT) }
-                .takeLast(MAX_SURFACE_FORMS)
+            val surfaceForms = mergeSurfaceForms(headword, existing?.surfaceForms.orEmpty(), listOf(entry.surfaceWord))
             val saved = SavedWord(
                 id = id,
                 headword = headword,
@@ -74,6 +90,47 @@ class VocabularyRepository(private val appContext: AppContext) : BookScopedStore
         }
     }
 
+    /**
+     * Learns real dictionary-resolved surfaces only for existing IDs, without changing their
+     * meaning, original context or review progress. Callers may pass word/primary/related entries
+     * together. No new valid form means no write (including no updatedAt change). `changed`
+     * reports a successful write; [VocabularySurfaceFormsUpdate.savedWords] is the current snapshot
+     * even on a no-op. IO failures propagate so lookup can keep its dictionary result separately.
+     */
+    suspend fun rememberSurfaceForms(entries: List<ContextualDictionaryEntry>): VocabularySurfaceFormsUpdate =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val current = read()
+                val byId = entries.filter { (it.matchedPhrase ?: it.headword).isNotBlank() }
+                    .groupBy { (it.matchedPhrase ?: it.headword).lowercase(Locale.ROOT) }
+                var changed = false
+                val now = System.currentTimeMillis()
+                val updated = current.map { old ->
+                    val candidates = byId[old.id] ?: return@map old
+                    val known = (old.surfaceForms + old.headword).map(::surfaceKey).toSet()
+                    val newForms = candidates.map { it.surfaceWord.trim() }
+                        .filter { validSurfaceForm(old.headword, it) && surfaceKey(it) !in known }
+                        .distinctBy(::surfaceKey)
+                    if (newForms.isEmpty()) old else {
+                        changed = true
+                        old.copy(surfaceForms = mergeSurfaceForms(old.headword, old.surfaceForms, newForms), updatedAt = now)
+                    }
+                }
+                if (changed) write(updated)
+                VocabularySurfaceFormsUpdate(sorted(updated), changed)
+            }
+        }
+
+    private fun surfaceKey(value: String): String = value.trim().replace(SURFACE_WHITESPACE, " ").lowercase(Locale.ROOT)
+
+    private fun validSurfaceForm(headword: String, form: String): Boolean =
+        form.isNotBlank() && surfaceKey(form) != surfaceKey(headword) &&
+            (!headword.trim().any(Char::isWhitespace) || form.any(Char::isWhitespace))
+
+    private fun mergeSurfaceForms(headword: String, existing: List<String>, observed: List<String>): List<String> =
+        (existing + observed).map { it.trim() }.filter { validSurfaceForm(headword, it) }
+            .distinctBy(::surfaceKey).takeLast(MAX_SURFACE_FORMS)
+
     override val storeId: String = "vocabulary"
 
     /** 生词本是单个 JSON 文件，不是目录；这里返回文件本身。 */
@@ -96,12 +153,12 @@ class VocabularyRepository(private val appContext: AppContext) : BookScopedStore
      */
     override fun orphans(books: List<Book>): List<File> = emptyList()
 
-    suspend fun removeByBook(bookId: String): List<SavedWord> = withContext(Dispatchers.IO) {
+    suspend fun removeByBook(bookId: String, through: Long = Long.MAX_VALUE): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val current = read()
+            val current = readForDeletion()
             if (bookId.isBlank()) return@withLock sorted(current)
-            val remaining = current.filterNot { it.bookId == bookId }
-            if (remaining.size != current.size) write(remaining)
+            val remaining = current.filterNot { it.bookId == bookId && maxOf(it.updatedAt, it.addedAt) <= through }
+            if (remaining.size != current.size) writeForDeletion(remaining)
             sorted(remaining)
         }
     }
@@ -146,6 +203,22 @@ class VocabularyRepository(private val appContext: AppContext) : BookScopedStore
         }.getOrElse { emptyList() }
     }
 
+    private fun readForDeletion(): List<SavedWord> {
+        if (!vocabularyFile.exists()) return emptyList()
+        val array = JSONArray(vocabularyFile.readText())
+        return (0 until array.length()).map { SavedWord.fromJson(array.getJSONObject(it)) }
+    }
+
+    private fun writeForDeletion(words: List<SavedWord>) {
+        val temp = File.createTempFile("vocabulary-deletion-", ".tmp", vocabularyFile.parentFile)
+        try {
+            temp.writeText(JSONArray().apply { words.forEach { put(it.toJson()) } }.toString())
+            replaceDeletionFile(temp, vocabularyFile)
+        } finally {
+            temp.delete()
+        }
+    }
+
     private fun write(words: List<SavedWord>) {
         val temp = File(vocabularyFile.parentFile, "${vocabularyFile.name}.tmp")
         temp.writeText(JSONArray().apply { words.forEach { put(it.toJson()) } }.toString())
@@ -159,6 +232,7 @@ class VocabularyRepository(private val appContext: AppContext) : BookScopedStore
         words.sortedWith(compareBy<SavedWord> { it.nextReviewAt }.thenByDescending { it.addedAt })
 
     companion object {
+        private val SURFACE_WHITESPACE = Regex("\\s+")
         /** 每个词最多累积多少个表面形，避免高亮词表无限膨胀。 */
         private const val MAX_SURFACE_FORMS = 8
 

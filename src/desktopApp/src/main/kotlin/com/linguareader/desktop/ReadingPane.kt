@@ -96,7 +96,7 @@ fun ReadingPane(
         HorizontalDivider()
 
         if (dictionary == null) {
-            Text("未找到离线词典。把 ecdict.sqlite 放到数据目录 dictionary/ 下（或 -Dlr.dict 指定）后重启。")
+            Text("未找到离线词典。请返回书架，在资源包页面导入并启用词典包。")
         } else {
             Text(
                 "点按任意单词查词并收藏。${if (status.isNotBlank()) status else ""}",
@@ -124,6 +124,7 @@ fun ReadingPane(
                 )
             }
 
+        }
             Text(
                 annotated,
                 Modifier
@@ -131,6 +132,7 @@ fun ReadingPane(
                     .verticalScroll(scroll)
                     .pointerInput(chapterText) {
                         detectTapGestures { position ->
+                            val activeDictionary = dictionary ?: return@detectTapGestures
                             val l = layout ?: return@detectTapGestures
                             val offset = l.getOffsetForPosition(position)
                             val word = wordAt(chapterText, offset) ?: return@detectTapGestures
@@ -146,7 +148,7 @@ fun ReadingPane(
                             )
                             scope.launch {
                                 runCatching {
-                                    DictionaryRepository(dictionary).lookup(request)
+                                    DictionaryRepository(activeDictionary).lookup(request)
                                 }.onSuccess {
                                     lookupResult = it
                                     lookupRequest = request
@@ -157,7 +159,6 @@ fun ReadingPane(
                 onTextLayout = { layout = it },
                 style = MaterialTheme.typography.bodyLarge
             )
-        }
     }
 }
 
@@ -187,13 +188,13 @@ private fun LookupCard(
     }
 }
 
-/** 点按处的单词（含撇号/连字符内的字母），偏移越界或非词返回 null。 */
-private fun wordAt(text: String, offset: Int): String? {
+/** 点按处的单词（连续字母与撇号），偏移越界或非字母返回 null。 */
+internal fun wordAt(text: String, offset: Int): String? {
     if (offset !in text.indices) return null
     if (!text[offset].isLetter()) return null
     var start = offset
     var end = offset
     while (start > 0 && (text[start - 1].isLetter() || text[start - 1] == '’' || text[start - 1] == '\'')) start--
-    while (end < text.length - 1 && (text[end].isLetter() || text[end] == '’' || text[end] == '\'')) end++
-    return text.substring(start, end + 1).takeIf { it.any(Char::isLetter) }
+    while (end < text.length && (text[end].isLetter() || text[end] == '’' || text[end] == '\'')) end++
+    return text.substring(start, end).takeIf { it.any(Char::isLetter) }
 }

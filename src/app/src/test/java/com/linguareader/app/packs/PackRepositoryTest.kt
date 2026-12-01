@@ -331,6 +331,34 @@ class PackRepositoryTest {
     }
 
     @Test
+    fun `rejected upgrade preserves installed dictionary across repository restart`() = runBlocking {
+        val repo = PackRepository(context, appVersionCode = 15)
+        install(repo, dictionaryPack("offline-fallback", version = "1.0.0", translation = "离线旧版本"))
+        val originalFile = repo.dictionarySource()!!
+        val originalDigest = sha256(originalFile)
+        val registryFile = File(repo.packsRoot, PackRepository.REGISTRY_NAME)
+        val originalRegistry = registryFile.readText()
+
+        assertFailsWith<PackFormatException> {
+            install(repo, dictionaryPack("offline-fallback", version = "2.0.0", brokenHash = true))
+        }
+
+        // 重新创建仓库，验证磁盘上的真实回退，而不是继续命中旧实例内存缓存。
+        val reopened = PackRepository(context, appVersionCode = 15)
+        assertEquals(originalRegistry, registryFile.readText())
+        assertEquals("1.0.0", reopened.registry().byId("offline-fallback")?.version)
+        assertEquals(originalFile.canonicalPath, reopened.dictionarySource()?.canonicalPath)
+        assertEquals(originalDigest, sha256(reopened.dictionarySource()!!))
+        assertTrue(reopened.verify("offline-fallback").ok)
+        assertFalse(File(repo.packsRoot, "dictionary/offline-fallback/2.0.0").exists())
+        assertEquals(0, File(repo.packsRoot, PackRepository.TEMP_DIR).listFiles().orEmpty().size)
+
+        val dictionary = DictionaryRepository(context) { reopened.dictionarySource() }
+        val lookup = WordLookup("hello", "hello", "hello", 0, 0f, 0f)
+        assertEquals("离线旧版本", dictionary.lookup(lookup).entry?.senses?.first()?.text)
+    }
+
+    @Test
     fun `min app version gate blocks install`() {
         val repo = PackRepository(context, appVersionCode = 15)
         val error = runCatching { install(repo, dictionaryPack("future", minAppVersion = 16)) }.exceptionOrNull()

@@ -385,4 +385,92 @@ class PythonServerE2ETest {
         val error = assertFailsWith<SyncException> { runBlocking { api.downloadBlob("no-such-book", target) } }
         assertEquals(404, error.status)
     }
+
+    private class RepositoryDevice(root: File, base: String) {
+        private val context = object : com.linguareader.shared.app.AppContext {
+            override val filesDir = root.apply { mkdirs() }
+            override fun prefs(name: String): com.linguareader.shared.app.PreferencesStore = error("No fixture preferences")
+        }
+        val library = com.linguareader.shared.data.LibraryRepository(context)
+        val vocabulary = com.linguareader.shared.data.VocabularyRepository(context)
+        val state = FileSyncStateStore(File(root, "sync"))
+        val api = HttpSyncApi(base)
+        val source = LocalSyncSource(library, vocabulary, state)
+        val coordinator = SyncCoordinator(api, source, state, InMemorySecretStore(), clock = { 1000L })
+        suspend fun book(id: String, incarnation: Long): Book {
+            val dir = File(library.booksDir, id).apply { mkdirs() }; File(dir, "one.xhtml").writeText("body $id")
+            return library.registerImportedBook(Book(id, id, "", dir.absolutePath, null,
+                listOf(com.linguareader.shared.data.Chapter("One", "one.xhtml")), incarnation,
+                chapterIndex = 1, progress = .5f, progressUpdatedAt = 100))
+        }
+        suspend fun word(book: Book, at: Long) = SavedWord(id = "study", headword = "study", phonetic = "",
+            meaning = "word from " + book.id, sentence = "fixture", bookId = book.id, bookTitle = book.title,
+            chapterTitle = "One", addedAt = 1, updatedAt = at).also { vocabulary.upsert(it) }
+    }
+
+    @Test fun upgradingClientBackfillsFactsAlreadyIgnoredByItsLegacyCursor() = runBlocking {
+        val base = startServer(); val root = workDir!!
+        val producer = RepositoryDevice(File(root, "producer"), base)
+        producer.api.login("e2e", "e2e-password-123")
+        val original = producer.book("book-a", 1); producer.word(original, 100); producer.coordinator.sync()
+        BookDeletionSync(producer.library, producer.vocabulary, producer.state) { 299L }
+            .delete(original, listOf(producer.library, producer.vocabulary))
+        producer.coordinator.sync()
+        val oldRoot = File(root, "legacy"); val old = RepositoryDevice(oldRoot, base)
+        old.api.login("e2e", "e2e-password-123")
+        val localBook = old.book("book-a", 77); val stale = old.word(localBook, 100)
+        val other = old.book("book-b", 2)
+        val keep = stale.copy(id = "keep", headword = "keep", bookId = other.id, updatedAt = 500)
+        old.vocabulary.upsert(keep)
+        val consumed = old.api.pull(0) // Old source ignores unknown deletion; its engine still saves nextSeq.
+        assertTrue(consumed.records.any { DeletionFacts.isFact(it) })
+        val sync = File(oldRoot, "sync").apply { mkdirs() }
+        File(sync, "cursor.json").writeText(JSONObject().put("cursor", consumed.nextSeq).toString())
+        File(sync, "outbox.json").writeText(JSONObject().put("records", SyncRecord.listToJson(listOf(SyncPayloadCodec.savedWordRecord(keep)))).toString())
+        File(sync, "synced.json").writeText(JSONObject().put("progress/book-a", 100).put("vocabulary/study", 100).put("sentinel/keep", 987).toString())
+        val upgraded = RepositoryDevice(oldRoot, base); upgraded.api.login("e2e", "e2e-password-123")
+        upgraded.coordinator.sync()
+        assertEquals(listOf("keep"), upgraded.vocabulary.load().map { it.id })
+        assertEquals(0f, upgraded.library.loadBooks().first { it.id == "book-a" }.progress)
+        assertTrue(File(localBook.extractedDir, "one.xhtml").isFile)
+        assertTrue(File(other.extractedDir, "one.xhtml").isFile)
+        assertEquals(987L, upgraded.state.readSynced()["sentinel/keep"])
+        assertTrue(upgraded.state.readScopedDeletionBootstrap() != null)
+        assertTrue(upgraded.api.fullState().records.any { it.collection == "vocabulary" && it.id == "keep" })
+    }
+
+    @Test fun scopedDeletionAcrossThreeRealRepositoryDevicesProtectsOtherBookAndBlob() = runBlocking {
+        val base = startServer(); val root = workDir!!
+        val a = RepositoryDevice(File(root, "a"), base)
+        val b = RepositoryDevice(File(root, "b"), base)
+        val c = RepositoryDevice(File(root, "c"), base)
+        for (d in listOf(a, b, c)) { d.api.login("e2e", "e2e-password-123"); assertTrue(d.api.supportsScopedDeletions()) }
+        val aBook = a.book("book-a", 1); val oldA = a.word(aBook, 100)
+        a.coordinator.sync()
+        val bA = b.book("book-a", 77); val bBook = b.book("book-b", 2); b.word(bBook, 200)
+        b.coordinator.sync()
+        val blob = File(root, "book-source.bin").apply { writeBytes(ByteArray(1024) { it.toByte() }) }
+        a.api.uploadBlob("book-a", blob)
+        val blobHash = a.api.listBlobs().single().sha256
+        val protocol = BookDeletionSync(a.library, a.vocabulary, a.state) { 299L }
+        assertTrue(protocol.delete(aBook, listOf(a.library, a.vocabulary)).isComplete)
+        a.coordinator.sync(); b.coordinator.sync()
+        assertEquals("book-b", b.vocabulary.load().single().bookId)
+        assertTrue(File(bA.extractedDir, "one.xhtml").isFile)
+        assertEquals(0f, b.library.loadBooks().first { it.id == "book-a" }.progress)
+        // A third/new device must receive B, not merely keep an already-local B card.
+        c.book("book-a", 999); c.book("book-b", 3); c.coordinator.sync()
+        assertEquals("book-b", c.vocabulary.load().single().bookId)
+        val replay = a.api.push(listOf(SyncPayloadCodec.savedWordRecord(oldA.copy(updatedAt = 250))))
+        assertTrue(replay.conflicts.any { DeletionFacts.isFact(it) })
+        val remoteB = c.api.fullState().records.single { it.collection == SyncCollections.VOCABULARY && it.id == "study" }
+        assertEquals("book-b", remoteB.payload.getString("bookId"))
+        val equal = a.api.push(listOf(SyncPayloadCodec.savedWordRecord(oldA.copy(updatedAt = 300))))
+        assertTrue(equal.conflicts.any { DeletionFacts.isFact(it) })
+        val fresh = oldA.copy(updatedAt = 400, meaning = "new intentional edit")
+        assertEquals(1, a.api.push(listOf(SyncPayloadCodec.savedWordRecord(fresh))).applied.size)
+        c.coordinator.sync(); assertEquals("new intentional edit", c.vocabulary.load().single().meaning)
+        assertEquals(blobHash, c.api.listBlobs().single().sha256)
+        assertTrue(c.api.fullState().records.count { DeletionFacts.isFact(it) } >= 3)
+    }
 }

@@ -6,6 +6,7 @@ object SyncCollections {
     const val VOCABULARY = "vocabulary"
     const val GLOSSARY = "glossary"
     const val PREFERENCE = "preference"
+    const val DELETION = "deletion"
 
-    val ALL = setOf(PROGRESS, VOCABULARY, GLOSSARY, PREFERENCE)
+    val ALL = setOf(PROGRESS, VOCABULARY, GLOSSARY, PREFERENCE, DELETION)
 }

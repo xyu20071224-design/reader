@@ -37,6 +37,19 @@ fun buildConfigString(raw: String): String = buildString {
     append('"')
 }
 
+// Release notes must describe the source that actually produced the installed APK.
+// A missing Git checkout is deliberately treated as an unverified build.
+fun sourceGit(vararg arguments: String): String? = runCatching {
+    val process = ProcessBuilder(listOf("git") + arguments)
+        .directory(rootProject.projectDir.parentFile)
+        .redirectError(ProcessBuilder.Redirect.DISCARD)
+        .start()
+    val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+    if (process.waitFor() == 0) output else null
+}.getOrNull()
+val buildSourceCommit = sourceGit("rev-parse", "HEAD").orEmpty()
+val buildSourceDirty = sourceGit("status", "--porcelain", "--untracked-files=normal")?.isNotEmpty() ?: true
+
 android {
     namespace = "com.linguareader.app"
     compileSdk = 35
@@ -52,6 +65,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["tinkerId"] = "reader-$versionCode"
         buildConfigField("String", "HOTFIX_BASE_ID", buildConfigString("reader-$versionCode"))
+        buildConfigField("String", "SOURCE_COMMIT", buildConfigString(buildSourceCommit))
+        buildConfigField("boolean", "SOURCE_DIRTY", buildSourceDirty.toString())
 
         // 默认同步服务器（可选增强；出厂状态仍零出网：enabled 只能由用户保存/登录置 true）。
         buildConfigField("String", "SYNC_DEFAULT_SERVER_URL", buildConfigString(defaultSyncServerUrl))
@@ -62,6 +77,9 @@ android {
         compose = true
         buildConfig = true
     }
+
+    // Generated notes can bind to a clean release tag without modifying its tracked source.
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/releaseNotesAssets"))
 
     buildTypes {
         debug {
@@ -100,6 +118,20 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // The complete native-rendering suite was verified with a 2 GiB
+            // worker. Keep one worker so CI memory use is bounded and repeatable.
+            it.maxHeapSize = "2g"
+            it.maxParallelForks = 1
+            val environmentMode = providers.environmentVariable("UPDATE_VISUAL_BASELINE").getOrElse("")
+            val propertyMode = providers.systemProperty("updateVisualBaseline").getOrElse("")
+            val generating = environmentMode == "1" || propertyMode == "true"
+            it.systemProperty("updateVisualBaseline", propertyMode)
+            it.inputs.property("visualBaselineEnvironmentMode", environmentMode)
+            it.inputs.property("visualBaselinePropertyMode", propertyMode)
+            it.outputs.upToDateWhen { !generating }
+            it.outputs.doNotCacheIf("Reference generation must actually execute") { generating }
+        }
     }
 
     lint {

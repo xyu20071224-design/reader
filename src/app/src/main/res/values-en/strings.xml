@@ -10,6 +10,17 @@
     <!-- Transient notices (Snackbar) -->
     <string name="notice_book_imported">Imported \"%1$s\"</string>
     <string name="notice_book_deleted">Deleted \"%1$s\"</string>
+    <string name="notice_book_delete_partial">Some data for \"%1$s\" could not be removed: %2$s. Cleanup continued for the other items.</string>
+    <string name="notice_progress_save_failed">Could not save reading progress. Please try again.</string>
+    <string name="deletion_store_books">Book and reading progress</string>
+    <string name="deletion_store_vocabulary">Saved words</string>
+    <string name="deletion_store_context">Context profile</string>
+    <string name="deletion_store_glossary">Glossary</string>
+    <string name="deletion_store_speakers">Speaker annotations</string>
+    <string name="deletion_store_translations">Translation and alignment</string>
+    <string name="deletion_store_ai_translations">AI translation records</string>
+    <string name="deletion_store_audio">Listening cache</string>
+    <string name="deletion_store_voices">Character voice settings</string>
     <string name="notice_word_saved">Saved \"%1$s\"</string>
     <string name="notice_word_save_failed">Could not save the word. Please try again.</string>
     <string name="notice_word_removed">Removed \"%1$s\"</string>
@@ -450,9 +461,9 @@
     <string name="storage_store_packs">Resource packs</string>
     <string name="storage_packs_manage">Manage packs</string>
     <!-- Resource packs (.lrpack: dictionary / audiobook audio / voices) -->
-    <string name="packs_remote_title">Get from GitHub</string>
-    <string name="packs_remote_hint">Download resource packs from the project\'s latest GitHub Release. Not needed offline — nothing connects until you tap.</string>
-    <string name="packs_remote_empty">The release has no .lrpack assets.</string>
+    <string name="packs_remote_title">Get online resource packs</string>
+    <string name="packs_remote_hint">Fetch checks GitHub first. You can enable the Ubuntu HTTPS fallback in Check for updates, or choose the server below. Interrupted server downloads can resume.</string>
+    <string name="packs_remote_empty">No compatible online .lrpack resources are available.</string>
     <string name="packs_remote_load">Fetch online packs</string>
     <string name="packs_remote_loading">Fetching…</string>
     <string name="packs_remote_failed">Fetch failed: %1$s</string>
@@ -462,7 +473,7 @@
     <string name="packs_title">Resource packs</string>
     <string name="packs_count">%1$d installed</string>
     <string name="packs_empty">No resource packs installed</string>
-    <string name="packs_empty_hint">Resource packs (.lrpack) can replace the dictionary, make a whole book listenable offline, or add voices. You provide the files — the app never downloads them.</string>
+    <string name="packs_empty_hint">Resource packs (.lrpack) add dictionaries, offline audiobooks, or voices. Import a local file or fetch a pack below.</string>
     <string name="packs_install">Import pack</string>
     <string name="packs_installing">Installing…</string>
     <string name="packs_installed">Installed \"%1$s\"</string>
@@ -781,6 +792,10 @@
     <string name="update_sheet_title">Check for updates</string>
     <string name="update_current_version">Current version %1$s (versionCode %2$d)</string>
     <string name="update_auto_check_label">Check for updates at launch</string>
+    <string name="update_mirror_label">Allow the Ubuntu HTTPS fallback source</string>
+    <string name="update_mirror_source_ubuntu">Source: Ubuntu HTTPS catalog</string>
+    <string name="update_mirror_source_github">Source: GitHub Releases</string>
+    <string name="update_mirror_hint">Use %1$s when GitHub downloads fail or has no packs; trusted digest and size are required. Off by default.</string>
     <string name="update_auto_check_hint">When on, the app queries the latest GitHub release at startup; off by default.</string>
     <string name="update_check_now">Check for updates</string>
     <string name="update_checking">Checking for updates…</string>
@@ -913,4 +928,28 @@
     <string name="update_hotfix_rollback">Undo hotfix</string>
     <string name="update_hotfix_rolled_back">Hotfix removed. Close and reopen the app to return to the base version.</string>
     <string name="update_hotfix_restart">Restart app</string>
+
+    <!-- One-shot word and phrase speech failures. -->
+    <string name="tts_word_failure_title">Pronunciation unavailable</string>
+    <string name="tts_word_unavailable">System speech is unavailable. Check text-to-speech in system settings.</string>
+    <string name="tts_word_language_missing">An English voice is missing. Install one in system text-to-speech settings.</string>
+    <string name="tts_word_playback_failed">Could not play the pronunciation. Try again.</string>
+    <string name="update_source_title">Download source</string>
+    <string name="update_source_github">GitHub</string>
+    <string name="update_source_mirror">Custom mirror</string>
+    <string name="update_source_change">Change source</string>
+    <string name="update_source_catalog">HTTPS mirror catalog URL</string>
+    <string name="update_source_hint">Changing the source cancels active downloads. Check for updates or fetch resource packs again after saving.</string>
+    <string name="update_source_invalid">Enter a valid HTTPS mirror catalog file URL.</string>
+    <string name="notice_word_remove_failed">Could not remove the entry. Please try again.</string>
+    <string name="reader_alignment_sense_source">Highlighted meaning from %1$s</string>
+    <string name="packs_remote_server">Get from Ubuntu HTTPS server</string>
+    <string name="packs_remote_source_github">Current list: GitHub</string>
+    <string name="packs_remote_source_server">Source: Ubuntu HTTPS catalog</string>
+    <string name="packs_remote_progress">%1$d%%</string>
+    <string name="packs_remote_fetch_error">Could not load the resource catalog. Please retry later.</string>
+    <string name="deletion_sync_capture_failed">Could not persist deletion records; local data was not cleaned: %1$s</string>
+    <string name="deletion_sync_saved">Local data for %1$s was cleaned and progress/word deletions were saved. They propagate after sync is enabled; other devices keep the book body.</string>
+    <string name="deletion_sync_server_upgrade">The sync server does not support safe per-book deletion yet. Deletions remain saved locally and were not uploaded. Upgrade the sync server and retry.</string>
+    <string name="deletion_sync_state_unreadable">Sync state could not be read. The original files and previous details were preserved: %1$s</string>
 </resources>

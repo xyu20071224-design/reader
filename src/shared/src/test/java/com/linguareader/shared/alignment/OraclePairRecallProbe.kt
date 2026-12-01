@@ -1,6 +1,5 @@
 package com.linguareader.shared.alignment
 
-import java.io.File
 import kotlin.test.Test
 
 /**
@@ -19,16 +18,13 @@ class OraclePairRecallProbe {
 
     @Test
     fun recallOnGoldenTruePairs() {
-        val root = findRepoRoot()
-        val enChapters = loadEnglishChapters(root)
-        val zhChapters = loadChineseChapters(root)
-        val ecdict = EcdictProvider.load(root)
-        if (enChapters.isEmpty() || zhChapters.isEmpty() || ecdict == null) {
-            println("SKIP: 语料或词典缺失")
-            return
-        }
+        val inputs = AlignmentCorpusInputs.requireCase("F10")
+        val enChapters = inputs.english
+        val zhChapters = inputs.chinese
+        val ecdict = inputs.requireDictionary()
         val source = BookSide.build(SideKind.SOURCE, enChapters)
         val target = BookSide.build(SideKind.TARGET, zhChapters)
+        CorpusExecution.requireSides(source, target)
         val density = DensityModel(source)
         val structural = BooleanArray(source.chapterCount) { source.isStructural(it) }
         density.totalRatioFromChapters(target.chapterChars, source.chapterWords, structural)
@@ -37,40 +33,25 @@ class OraclePairRecallProbe {
         println("bridge: ${verify.notes}")
 
         // 读金标准：取 approved.zh（真值译文），在 target 里定位它
-        val goldenFile = File(root, "artifacts/alignment-eval/golden-samples.json")
-        if (!goldenFile.isFile) {
-            println("SKIP: golden-samples.json 缺失")
-            return
-        }
-        val json = org.json.JSONObject(goldenFile.readText())
-        val samples = json.getJSONArray("samples")
+        val json = inputs.requireGolden()
+        val reviews = ReviewedGoldenEvaluator.reviews(json, source, target)
 
         println()
         println("=== 在真值配对上的 V1 recall（送分题）===")
         val recalls = ArrayList<Double>(128)
         var located = 0
         var termsEmpty = 0
-        var noApproved = 0
         val examples = ArrayList<String>(10)
 
-        for (i in 0 until samples.length()) {
-            val sample = samples.getJSONObject(i)
-            val approved = sample.optJSONObject("approved") ?: run { noApproved++; null } ?: continue
-            val level = approved.optString("level", "")
-            if (level == "MISS") continue
-            val approvedZh = approved.optString("zh", "")
-            val english = sample.optString("en", "")
-            if (approvedZh.isEmpty() || english.isEmpty()) continue
-
-            // 在 target 里定位这段真值译文（用归一化后的前 20 字匹配）
-            val zhIndex = locate(target, approvedZh)
-            if (zhIndex < 0) continue
-            // 在 source 里定位英文句
-            val enIndex = locateEnglish(source, english)
-            if (enIndex < 0) continue
+        for (review in reviews) {
+            if (review.level == "MISS") continue
+            val targetSpan = requireNotNull(review.target)
+            val level = review.level
+            val english = ReviewedSpanLocator.text(source, review.source)
             located++
-
-            val score = verify.score(enIndex, 1, zhIndex, 1)
+            val score = scoreReviewed(review, verify::score)
+            println("GOLDEN_PAIR sourceFrom=${review.source.from} sourceSpan=${review.source.size} " +
+                "targetFrom=${targetSpan.from} targetSpan=${targetSpan.size} level=$level")
             if (!score.available) {
                 termsEmpty++
                 continue
@@ -86,12 +67,9 @@ class OraclePairRecallProbe {
             }
         }
         recalls.sort()
-        println("  金标准样本总数=${samples.length()}  无 approved 字段=$noApproved")
+        println("  金标准样本总数=${reviews.size}（完整span唯一定位，无前缀降级）")
         println("  成功定位两侧的真值对=$located  terms(E)=∅ 的=$termsEmpty")
-        if (recalls.isEmpty()) {
-            println("  !! 没有可评测的真值对")
-            return
-        }
+        check(located > 0 && recalls.isNotEmpty()) { "No evaluable golden pair: located=$located available=${recalls.size}" }
         println("  V1 available 的真值对=${recalls.size}")
         println(
             "  **recall 分布：p10=${f(q(recalls, 0.1))} p50=${f(q(recalls, 0.5))} " +
@@ -110,41 +88,10 @@ class OraclePairRecallProbe {
         println("    若这个数仍很低，说明 ECDICT 释义与文学译本措辞确实对不上（词典能力上限）。")
     }
 
-    private fun locate(target: BookSide, zhText: String): Int {
-        val needle = normalizeForMatch(zhText).take(30)
-        if (needle.length < 8) return -1
-        for (t in 0 until target.sentCount) {
-            if (normalizeForMatch(target.sentText[t]).contains(needle)) return t
-        }
-        // 退一步：用前 12 字
-        val shorter = needle.take(12)
-        if (shorter.length < 8) return -1
-        for (t in 0 until target.sentCount) {
-            if (normalizeForMatch(target.sentText[t]).contains(shorter)) return t
-        }
-        return -1
-    }
-
-    private fun locateEnglish(source: BookSide, english: String): Int {
-        val needle = normalizeForMatch(english)
-        if (needle.length < 10) return -1
-        for (s in 0 until source.sentCount) {
-            val hay = normalizeForMatch(source.sentText[s])
-            if (hay == needle || hay.contains(needle) || needle.contains(hay)) return s
-        }
-        return -1
-    }
-
-    private fun normalizeForMatch(text: String): String {
-        val builder = StringBuilder(text.length)
-        for (c in text) {
-            when {
-                c in 'A'..'Z' -> builder.append(c + 32)
-                c in 'a'..'z' || c in '0'..'9' -> builder.append(c)
-                c in '\u4E00'..'\u9FFF' -> builder.append(c)
-            }
-        }
-        return builder.toString()
+    internal fun <T> scoreReviewed(review: ReviewedGoldenEvaluator.Review,
+        score: (Int, Int, Int, Int) -> T): T {
+        val target = requireNotNull(review.target) { "MISS is not a scored oracle pair" }
+        return score(review.source.from, review.source.size, target.from, target.size)
     }
 
     private fun q(sorted: List<Double>, p: Double): Double =
@@ -152,50 +99,4 @@ class OraclePairRecallProbe {
 
     private fun f(v: Double): String = String.format("%.3f", v)
 
-    private fun findRepoRoot(): File {
-        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
-        while (dir != null) {
-            if (File(dir, "artifacts/lotr-book").isDirectory) return dir
-            dir = dir.parentFile
-        }
-        throw IllegalStateException("找不到仓库根")
-    }
-
-    private fun loadEnglishChapters(root: File): List<AlignmentChapter> {
-        val metadata = File(root, "artifacts/lotr-book/metadata.json")
-        if (!metadata.isFile) return emptyList()
-        val json = org.json.JSONObject(metadata.readText())
-        val chapters = json.getJSONArray("chapters")
-        val out = ArrayList<AlignmentChapter>(chapters.length())
-        for (i in 0 until chapters.length()) {
-            val chapter = chapters.getJSONObject(i)
-            val file = File(root, "artifacts/lotr-book/" + chapter.optString("relativePath", ""))
-            if (!file.isFile) continue
-            out.add(AlignmentChapter(chapter.optString("title", ""), leafBlocks(file)))
-        }
-        return out
-    }
-
-    private fun loadChineseChapters(root: File): List<AlignmentChapter> {
-        val dir = File(root, "artifacts/lotr-zh/OEBPS/Text")
-        if (!dir.isDirectory) return emptyList()
-        return dir.listFiles { file -> file.extension.lowercase() == "xhtml" }
-            ?.sortedBy { it.name }
-            ?.map { AlignmentChapter(it.nameWithoutExtension, leafBlocks(it)) }
-            ?: emptyList()
-    }
-
-    private fun leafBlocks(file: File): List<String> {
-        val document = org.jsoup.Jsoup.parse(file, "UTF-8")
-        return document.select(BLOCK_SELECTOR)
-            .filter { candidate -> candidate.select(BLOCK_SELECTOR).all { it === candidate } }
-            .map { it.text().replace(Regex("\\s+"), " ").trim() }
-            .filter { it.isNotBlank() }
-    }
-
-    private companion object {
-        const val BLOCK_SELECTOR =
-            "p, li, h1, h2, h3, h4, h5, h6, blockquote, td, figcaption, pre, div, " +
-                "section, article, header, footer"
-    }
 }

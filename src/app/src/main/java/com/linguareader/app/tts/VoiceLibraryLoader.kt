@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import com.linguareader.app.packs.PackRepository
 import com.linguareader.shared.packs.PackVoice
+import com.linguareader.shared.packs.VoicePackSource
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -90,7 +91,12 @@ object VoiceLibraryLoader {
         }
         TtsEngineMode.MIMO -> {
             val style = settings.mimoStyleInstruction.trim()
-            if (style.isEmpty()) "mimo" else "mimo@" + sha8(style)
+            val legacy = if (style.isEmpty()) "mimo" else "mimo@" + sha8(style)
+            val model = settings.mimoModel.ifBlank { CloudTtsSettings.DEFAULT_MIMO_MODEL }
+            // Older requests always used the default model even when a custom one was saved.
+            // Keep default packs byte-compatible; a now-effective custom model must not read
+            // those old default-model files. The cache/pack path format and pipeline stay v3.
+            if (model == CloudTtsSettings.DEFAULT_MIMO_MODEL) legacy else "$legacy@model-" + sha8(model)
         }
         else -> settings.mode.name.lowercase()
     }
@@ -190,7 +196,7 @@ object VoiceLibraryLoader {
         base: List<VoiceInfo>,
         metadata: Map<String, PackVoice>
     ): List<VoiceInfo> {
-        if (metadata.isEmpty()) return base
+        if (metadata.isEmpty()) return base.filterNot { VoicePackSource.isPackVoice(it.id) }
         val seen = mutableSetOf<String>()
         val merged = base.map { voice ->
             val pack = metadata[voice.id.lowercase()]
@@ -210,7 +216,8 @@ object VoiceLibraryLoader {
                 source = "pack"
             )
         }
-        return (merged + extra).distinctBy { it.id }
+        // This merge is the OPENAI server-library exit; clone package ids belong only to MiMo.
+        return (merged + extra).filterNot { VoicePackSource.isPackVoice(it.id) }.distinctBy { it.id }
     }
 
     private fun configuredIds(settings: CloudTtsSettings): List<String> = listOf(

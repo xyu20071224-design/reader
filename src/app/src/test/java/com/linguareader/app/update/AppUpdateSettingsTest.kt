@@ -18,6 +18,7 @@ class AppUpdateSettingsTest {
     fun `auto check defaults to off`() {
         // 隐私边界：自动检查是出网行为，出厂必须默认关闭。
         assertFalse(AppUpdateSettings.load(context).autoCheckEnabled)
+        assertFalse(AppUpdateSettings.load(context).ubuntuMirrorEnabled)
     }
 
     @Test
@@ -26,5 +27,19 @@ class AppUpdateSettingsTest {
         assertTrue(AppUpdateSettings.load(context).autoCheckEnabled)
         AppUpdateSettings.save(context, AppUpdateSettings(autoCheckEnabled = false))
         assertFalse(AppUpdateSettings.load(context).autoCheckEnabled)
+    }
+
+    @Test
+    fun `changing auto check preserves explicit mirror consent and vice versa`() {
+        val repository = AppUpdateRepository(context)
+        repository.setUbuntuMirror(true)
+        repository.setAutoCheck(true)
+        assertTrue(AppUpdateSettings.load(context).ubuntuMirrorEnabled)
+        assertTrue(AppUpdateSettings.load(context).autoCheckEnabled)
+        repository.setAutoCheck(false)
+        assertTrue(AppUpdateSettings.load(context).ubuntuMirrorEnabled)
+        repository.setUbuntuMirror(false)
+        assertFalse(AppUpdateSettings.load(context).autoCheckEnabled)
+        assertFalse(AppUpdateSettings.load(context).ubuntuMirrorEnabled)
     }
 }

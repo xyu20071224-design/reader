@@ -1,3 +1,29 @@
+## 2026-11-25 桌面自定义复习设置
+
+**修复内容**
+
+- `src/desktopApp/src/main/kotlin/com/linguareader/desktop/SettingsPane.kt` 接入自定义复习设置，并支持纵向滚动。
+- `src/desktopApp/src/main/kotlin/com/linguareader/desktop/ReviewSettingsSection.kt` 将当前模式与自定义参数分别持久化。选择预设只更新 `review_mode`，已有 `review_mode_custom` JSON 保留。读取 `CUSTOM` 时显示自定义选项。
+- 自定义编辑支持目标保留率、首次延迟四档和每日提醒上限 1–10 次。草稿通过“保存并启用”写入，提供恢复默认与保存结果反馈。正常编辑保留原有最小间隔和提示驻留时长。
+
+**自动验证**
+
+- Windows JDK 17，使用仓库内工具链与缓存，Gradle 属性使用 `'-Pkotlin.compiler.execution.strategy=in-process'`。
+- `:desktopApp:test` 通过，共 10 项。其中新增 `src/desktopApp/src/test/kotlin/com/linguareader/desktop/ReviewSettingsTest.kt` 的 5 项覆盖自定义识别、遍历三种预设后保留原 JSON、跨实例重读、保存后调度生效以及缺失或损坏配置回退。
+- `:shared:test --tests com.linguareader.shared.data.ReviewModeTest --tests com.linguareader.shared.data.VocabularyTest` 通过，共 18 项。
+- Android 定向回归中，`com.linguareader.app.data.ReviewReminderPolicyTest` 4 项和 `com.linguareader.app.VocabularyScreenStateTest` 5 项通过。以上通过项均由测试 XML 核实，失败、错误和跳过均为 0。
+
+**桌面交互验证**
+
+- 使用 `toolchain/tmp/review-settings-smoke-20261125` 作为独立数据目录，启动 `:desktopApp:run` 两次。
+- 保存次日首次复习、每日 3 次、倍率约 0.6843，界面显示成功反馈。切到勤学预设后，自定义 JSON 与保存时逐字一致。
+- 返回自定义后参数恢复。复习页实际显示自定义倍率和 1440 分钟首次延迟。关闭应用并重启后，设置页仍选中自定义并恢复全部已编辑参数。
+
+**补充回归的限制**
+
+- Android 全量 `:app:testDebugUnitTest` 未完成。两次线程快照均位于 `src/app/src/test/java/com/linguareader/app/uirender/SheetMigrationRenderTest.kt:201` 的 `everyUpdatePhaseRenders`，停留在 `src/app/src/test/java/com/linguareader/app/uirender/ComposeRenderHarness.kt:50` 的 `ShadowLooper.idleMainLooper()`。终止本次测试进程前，Gradle 报告已执行 652 项、1 项失败、3 项跳过。
+- `com.linguareader.app.tts.CloudTtsSynthesizerTest.audioPackIsResolvedWithoutSynthesizing` 单独重跑仍失败，XML 定位到 `src/app/src/test/java/com/linguareader/app/tts/CloudTtsSynthesizerTest.kt:159` 的路径后缀断言。定向 Android 命令包含该用例，共 10 项、1 项失败。完整 XML 位于 `src/app/build/test-results/testDebugUnitTest/TEST-com.linguareader.app.tts.CloudTtsSynthesizerTest.xml`。
+
 ## 2026-10-04 译本对齐 V8：段级位置先验 + L3 护栏版本闸门 + 英方 2:1 拆单句落盘（五轮人工判定已完成）
 
 **背景**：用户主诉「句级对照准确率不是 100%」。基线体检（本机 XML 实测）：泛化集同节精度 0.766–0.857、残差几乎全是整节平移 Δ±1；魔戒 94 条金标准句级正确率约 70%；benchmark 点词命中 96.9%，其中 **29.3% 只能给整段兜底**。
@@ -3820,3 +3846,69 @@ Android 15 / WebView 124 的独立模拟器端到端验收通过。用实际导�
 - Android 15 / arm64 模拟器安装正式 2.3.0，通过系统文件选择器导入《The Lantern Library》，保存章节第 2 页、薄雾书架和护眼绿正文。用最终签名 APK 执行 `adb install --no-incremental -r` 覆盖升级。应用 UID、书籍元数据与两项偏好保留，重新打开仍是第 2 页。夜间画境在书架及 EPUB 正文渲染，阅读设置可见插画开关，关闭画境恢复薄雾与护眼绿。应用崩溃缓冲区无记录。
 - 定向单测 app 89 项、shared 37 项，失败、错误、跳过均为 0。验收范围为上述模拟器与定向测试。书架夜间画境下，英文窄书卡中的 `Character` 文案出现截断。
 - 最终 APK、匹配的 R8 映射、SHA-256 文件、空热修复目录、测试 XML 与设备截图归档于 `artifacts/release-v2.3.1/`。后续 DEX 补丁从这一份签名 APK 与映射生成。
+
+
+## 2026-11-24 issue集成与本地验收（真实条件仍待补）
+
+产品候选 `d76b54775772d26540d4bf63b36f3615607f5985`；基线b104022，独立分支feat/issue-integration-20261124，未覆盖原用户未提交代码。15专项已按3代理实施；资源与功能插件按用户确认收束为资源包，不加载第三方代码。
+
+- shared全量932项：17失败、0错误、8跳过。17个suite+case与基线796项中的失败集合完全一致，缺配对语料/根定位实验条件；无全量绿结论。
+- app正式配置全量842项：3失败、0错误、26跳过，仅ReaderSettings及两SkinPicker既有截图差异。独立旧/新harness/集成PNG逐字节一致，未改golden/阈值。默认测试内存首轮曾OOM；保存原XML后仅用2g测试JVM完整复跑清除资源不足。
+- 最终设备API35并存verify包12/12通过：完整收藏2、同Activity切书1、词组2、ReaderAcceptance7；标记9、包生命周期4、导航2及音色UI3另有实际通过证据。先前混合失败批次保留，重复执行不计多次通过。
+- 真实30秒刷新在到期后27833ms改变2due/1plain，复习后0due/3plain，原文/DOM身份/锚点不变；取回无遮挡PNG人工确认实线/点线。
+- 来源切换摘要绕过、晚到lookup污染、词库旧快照逆序、同书首帧动作、跨书旧WebView复用及音色设置误显替代选择均有独立失败或因果对照后修复。
+
+当前代码计数26已修复、4部分实现、4已消除；代码状态不代表全部设备/服务验收或关闭issue。真实配对书/金标准/授权服务整书、首音/韵律听感、国内已部署HTTPS源与正式签名跨安装仍待条件；历史未补的设备矩阵逐条列明。未推送GitHub或正式发布。
+
+完整34项矩阵：`deliveries/总验收/34项验收矩阵.md`与同名JSON；审阅/环境/回退：`deliveries/总验收/集成审阅与回归.md`。原始XML/DOM/截图/日志保留在本地忽略artifacts目录。
+
+## 2026-11-25 · 独立服务器分发版本合并与实际部署
+
+在前次交付 `b4850b6` 上继续，分支 `feat/server-distribution-integration-20261125`；最终代码/测试快照 `d468f30448be62fe32150e1cf1ad949d4aa6d516`。原用户工作目录未覆盖。交接包声明基线 b104022，34 条摘要匹配；21 文件在独立临时树补丁重放后与快照逐字节一致。采用兼容部分并重新接线，未整体覆盖现行更新仓库、功能规约或本验证历史。
+
+- 用户纠正服务器为 `.97`，并要求端口处于 25000–26000。确认空闲后采用 `https://62.234.28.97:25447/packs/index.json`，同步客户端与工具默认值。真实服务器及独立 Mac 均通过正常 TLS、目录、206/Content-Range 和完整 ECDICT 26,738,571 字节摘要；重复激活 `changed:false`。资源包 SHA-256 为 `1b1b119dadbfef93946c8ee2a491a8c85fe11b2b43e233b25bd3c04c41b0a7d0`。
+- 独立 Let’s Encrypt IP 证书、续期 dry-run 与部署钩子通过；真实续期单元 Result=success、ExecMainStatus=0，timer enabled/active。原 Nginx/ACME/transfer-page 配置摘要及四项原服务状态与部署前一致。首轮监听就绪失败曾回滚，修复有界重试与 timer 恢复后安装成功；旧 8443 临时规则已移除。私有证书依赖经 HTTPS 重装，18 个 wheel 摘要均与官方 PyPI 匹配。
+- Android API35 专用并存 verify 包实际三相通过：1 MiB 后关闭 Wi-Fi/数据且无默认网络，保留 1,113,756 字节断点，新客户端从其后续传并核对最终 SHA；从真实资源页面获取/下载/安装，观察完整 0–100 进度及活动包；强制停止并断网后新 PID 6068，资源发现代际持续 0，VM 查 apple 命中“苹果”，SQLite.path 确为包内数据库，内置副本未新建。原目录/设置/词库/网络恢复、恢复标记清除；最终词典/音频/音色/集合包生命周期另 4 项通过。按唯一方法共 7 项，不累计重复执行。
+- 首轮恢复下载在 cell→Wi-Fi 切换中断，补入原 transport 与 VALIDATED 条件后一次续传通过；原错误保留。资源入口测试定位错误、测试 SDK 注解 Lint 错误均先留原始记录再修正。首次截图被模拟器 System UI 提示遮挡，保留原图并处理该系统提示；加入真实前台窗口检查后重跑安装/离线两相，无遮挡 PNG 已查看。画面发现旧 GitHub 分区标题，最终中英文已更正并复验。
+- 桌面编译/单测 47/0/0/0，真实 JDBC 词典切换/回退。macOS 两个独立 JVM 通过 21 次实际 Canvas 事件与 3 次真实文件选择器，覆盖安装两包、切换、正文 apples 查词、重启保留和卸载回退；HTTP 尝试 0。纯文本取词右界曾 10 项 7 失败，修复后全过。未覆盖 Windows/JCEF/远端下载 GUI。
+- shared 全量 967 项：17 失败、0 错误、8 跳过；app 正式配置全量 856 项：3 失败、0 错误、26 跳过。两类失败集合均与上一轮完全相同；不改 golden 或阈值，不跳过缺语料实验。资源/更新 Android 定向 51 项、最终端口 shared 下载 35 项、桌面 47 项全过；最后标题调整后，资源页渲染与中英文定向 6 项全过。
+- Node 发布/归档 17 项、Python 激活/回滚 19 项、Bash 语法通过。官方 PowerShell 7.7.0 mac-arm64 便携运行时校验后真实 AST 0 错误、两条 PackageOnly 通过，SSH/SCP 调用 0，环境恢复；不是 Windows 或 PS 远端部署结果。资源工具 CI 独立 job 已添加，不据本地通过声称 Actions 已运行。
+- 最终 Lint 0 errors / 115 warnings；原 API31 开屏属性已移至 values-v31，共用主题保留原颜色。并存验证 APK 2.3.1-verify / 26，60,669,486 字节，SHA-256 `89f7d6de7e9413a5c53987210562c72aecdbf86ba135e6f6604a84bd97c02f76`，签名校验通过；非正式发布、非原生补丁基础包。专用模拟器已恢复状态后关闭。
+
+Q2-c03 的资源服务部分已有真实部署证据，仍保留 APK/原生补丁镜像、正式签名跨安装及 GitHub 不可达专项待验。配对长书/金标准、授权整书服务、首音和韵律听感及未覆盖平台矩阵仍需条件。未关闭 issue。详细报告、逐文件决策和机器可读结果见 `deliveries/服务器分发合并/`；34 项矩阵追加本日补充，保留前日原始快照。
+
+## 2026-11-25 · 21 个失败方法并发修复与真实书籍复跑
+
+代码快照 `f5c01e479201e08c799f5de1a660b216257b80c0`，独立分支 `feat/failure-repair-20261125`。A 负责对齐输入与有效计分，B 负责三张视觉参考及只读比较，C 负责 Windows 快照；主代理串行整合、交叉审阅并完成最终实跑。生产 app/shared/desktop 源码与两份 JS 参考内容相对本轮基线无变更。
+
+- 3 张视觉旧图依据现行灯笼主题、换肤文案及布局更新；其余 33 张不变，原 0.5%/通道差 12 阈值不变。普通比较缺图/坏图仍失败，候选生成不得算验收；实际先留生成模式假绿反证，补明确失败后 3/3 预期红，退出生成模式后相关 14/0/0/0。生成开关已进入 Gradle 输入且禁用缓存复用。
+- Windows 原生字节定位 `core.autocrlf=true` 将资源检出为 CRLF，生产输出与 Git HEAD 原为 LF，首差字节 21。仅为两条精确资源路径设置 LF。原生 Windows/Linux/macOS 快照各 5/0/0/0，四类 raw 字节及 SHA 一致。全量另外暴露 Windows 语料链接越界检查失败；保留原断言，使用 `Path.toRealPath()` 修复，并补合法/越界目录链接对照。最终三平台验收设施各 51/0/0/0；原始 XML 已下载核实。
+- 17 个真实实验入口保留，移除对缺书目录的根标记依赖，清单严格核版本、顺序、摘要、语种和段句计数。只读 ECDICT 导出 6 项原创契约测试通过，真实库 575569 词条/47572 无歧义词形。交叉审阅补获完整源 span 虚报、当前译文未核独立真值、前缀匹配伪真值三类计分漏洞，先红后绿；独立完整 span、去重分母、合并与段级真值分别计分。
+- 用户随后提供原英文/人工译本及 AI 译本。通用私有导入完整保留 OPF 顺序及空结构章，三本 48/37/41 项，4069/3940/3954 段，13611/9300/12524 句；源文件前后 SHA、ZIP 原条目、逐章 raw 和文本摘要经另一代理独立重算。输入仅存本地忽略目录；没有生成或批准 golden/AI memory。所有 261 个输入文件在最终测试前后摘要不变、无新增文件。
+- 最终本地完整执行（JDK17，app/shared 测试 2g 单 worker，不带 verifyBuild）：shared **1016/7失败/0错误/8既有跳过**；app **867/0/0/26既有跳过**；desktop **47/0/0/0**；Lint **0 errors/115 warnings**。10 项真实书实验已实际运行通过（部分为计数/诊断实验，不代表整书准确率达标）。仍红 F02–F06 缺原始 AI 翻译记录与独立审核配对，F10/F11 缺当前版本独立金标准；预检和完整门禁继续非零。
+- 最终公开 CI 不上传私有材料：三平台 shared 均 **1016/17/0/8**、desktop 均 **47/0/0/0**；Android **867/0/0/26**，Lint **0 errors/116 warnings**，资源工具含新增词典导出检查通过。独立任务 `--continue` 后各自完成并 `always()` 保留证据，稳定失败不再重试三次，Lint 恢复硬门禁。曾有镜像 502，保留失败后让 GitHub 运行器直连上游，本地国内镜像策略保留。完整门禁未绿，后续打包/GUI 冒烟未执行，不计通过。
+
+原 21 个失败方法本轮 14 项对应修复/实跑通过、7 项待独立真值；不是 21 项全部解决或原 issue 全部关闭。AI 译文另做覆盖 22 章及序章/卷首的 24 处定性抽样，具体对照只留本地报告，不外推整书准确率或替代金标准。本轮没有新增设备、真实听感、正式签名或整书外部服务验收，也未重新部署资源服务。
+
+完整记录及逐项状态：`deliveries/失败并发修复/执行记录.md`、`验收状态.json`。本地原始证据：`artifacts/failure-repair-20261125/final-local/`。CI：[Android](https://github.com/xyu20071224-design/reader/actions/runs/45609619779)、[三平台完整门禁](https://github.com/xyu20071224-design/reader/actions/runs/45609619784)、[三平台验收设施](https://github.com/xyu20071224-design/reader/actions/runs/45609619686)。
+
+
+## 2026-11-29 跨平台删除、续读与资源分发验收摘要
+
+- 验证基线：77项源码的冻结指纹为 6b6a2d6cb26786602749a9d53479941eda395281e28f0dc5efb572e25be1840b；本次发布源码与该基线规范化内容一致。
+- 共享删除事实与持久化队列复用统一清理接口；支持取消、部分失败反馈与重试、重新同步、新于删除屏障的合法编辑。
+- Windows正常JCEF阅读器完成章节渲染与桥接验收；固定延时书架启动仅算冒烟，纯文本降级不得作为完整验收成功。真实GUI补验确认数量、取消保护、文件锁失败和重试、返回书架后重开。
+- Android16/API36隔离应用与Windows生产同步接口经默认TLS公网服务完成双向删除、正文/blob保留、不同本地导入generation下较新编辑保留及双方含9条删除事实重启复验。Windows跨设备部分由生产接口无界面驱动，不等同GUI同步入口验收。
+- Ubuntu HTTPS备用源默认关闭。实机从备用目录完整安装ECDICT1.0.0；Wi-Fi和移动数据同时关闭时，在线请求明确失败而本地查词正常。约22秒后恢复原网络状态，并重新获取在线列表成功。
+- 尺寸正确但SHA-256错误的候选资源包被真实安装器拒绝；原活动词典登记、数据库和许可证文件的大小与哈希均保持。未公开原始手机日志、账号、凭据或本机路径。
+- 本轮实机门禁：删除6/6、续读6/6、资源4/4；轻量启动仍仅为冒烟通过。API23/31、macOS/Linux、弱网、跨设备离线积压、Android清理失败注入和长期证书续期等范围保留未验证。
+
+冻结源码回归（2026-11-26）：shared 836项、0失败、2跳过；desktop 59通过；Android定向75通过；Lint 0错误/113警告。2026-11-29补充上述真实GUI、手机与公网协议验收。本轮实机通过不代表既往Android全量测试已全部通过。
+
+可复现命令：从仓库根使用 toolchain/build.ps1 assembleDebug；从 src 运行 gradlew.bat :shared:test :desktopApp:test、testDebugUnitTest和:app:lintDebug。实机与桌面验收均需独立数据目录、固定EPUB和独立测试账号；不得连接真实用户书库进行破坏性测试。
+
+## 2026-12-01 四个功能分支合并验证
+
+首轮集成提交 `b25a7d8` 保留桌面复习设置、跨端删除与阅读器验收、服务器分发和失败用例修复的提交历史。三平台 GitHub Actions 的 shared 各运行 1,056 项，其中 17 项因公开运行器缺少真实语料清单而失败，8 项跳过。三个平台的 desktop 各运行 101 项，均发现同一项新增失败：含有其他来源资源的 GitHub 列表应当保留其中有效的资产。随后在共享发布源区分普通读取和 Android 自动降级前的严格目录校验，保留既有断言。
+
+定向复现（在 `src/` 下运行）：`./gradlew :desktopApp:test --tests '*DesktopPackRemoteAccessTest'` 和 `./gradlew :app:testDebugUnitTest --tests '*PackCatalogFallbackTest' --tests '*RemotePacksRepositoryTest'`。完整 JVM、Lint、资源工具和各平台的修复后结果以 [PR #3 的检查](https://github.com/xyu20071224-design/reader/pull/3/checks) 为准。此前设备验收的构建和范围见上节。

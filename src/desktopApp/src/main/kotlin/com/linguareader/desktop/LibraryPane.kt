@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,12 +40,14 @@ import javax.swing.filechooser.FileNameExtensionFilter
 @Composable
 fun LibraryPane(
     library: LibraryRepository,
+    deletion: DesktopBookDeletionController,
     onOpenBook: (Book) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var books by remember { mutableStateOf<List<Book>>(emptyList()) }
     var status by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
+    val deletionState by deletion.state.collectAsState()
 
     suspend fun reload() { books = library.loadBooks() }
     LaunchedEffect(Unit) { reload() }
@@ -52,7 +56,7 @@ fun LibraryPane(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("书架（${books.size}）", style = MaterialTheme.typography.headlineSmall)
             OutlinedButton(
-                enabled = !importing,
+                enabled = !importing && !deletionState.busy,
                 onClick = {
                     val chooser = JFileChooser()
                     chooser.dialogTitle = "导入电子书（TXT / EPUB / FB2）"
@@ -79,6 +83,32 @@ fun LibraryPane(
             ) { Text(if (importing) "导入中…" else "导入电子书") }
         }
         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.labelMedium)
+        deletionState.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        deletionState.result?.let { result ->
+            val title = deletionState.lastBook?.title.orEmpty()
+            if (result.isComplete) {
+                Text("已清理本机《$title》及其生词。", style = MaterialTheme.typography.labelMedium)
+            } else {
+                Text(
+                    "《$title》清理尚未完成，未完成项目：" + result.failures.joinToString("；") {
+                        when (it.storeId) {
+                            "books" -> "书籍与进度"
+                            "vocabulary" -> "生词本"
+                            else -> it.storeId
+                        } + "（${it.reason}）"
+                    },
+                    color = MaterialTheme.colorScheme.error
+                )
+                OutlinedButton(enabled = !deletionState.busy, onClick = {
+                    scope.launch { deletion.retry(); reload() }
+                }) { Text(if (deletionState.busy) "重试中…" else "重试未完成项目") }
+            }
+            Text(
+                "确认后先在本机可靠保存进度和生词删除记录；显式启用同步且服务器支持后传播。" +
+                    "其他设备仅清除旧进度和相关旧生词，正文、云端文件与资源包保留；较新的主动编辑可保留。",
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
 
         if (books.isEmpty()) Text("书架为空。点「导入电子书」选择 TXT / EPUB / FB2 文件。")
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -97,17 +127,34 @@ fun LibraryPane(
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
-                        TextButton(onClick = { onOpenBook(book) }) { Text("阅读") }
-                        TextButton(onClick = {
-                            scope.launch {
-                                library.deleteBook(book)
-                                status = "已删除《${book.title}》"
-                                reload()
-                            }
+                        TextButton(enabled = !deletionState.busy, onClick = { onOpenBook(book) }) { Text("阅读") }
+                        TextButton(enabled = !deletionState.busy && !importing, onClick = {
+                            scope.launch { deletion.request(book) }
                         }) { Text("删除") }
                     }
                 }
             }
         }
+    }
+    deletionState.pending?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { deletion.cancel() },
+            title = { Text("删除《${pending.book.title}》？") },
+            text = {
+                Text(
+                    "将删除本机书籍、阅读进度和 ${pending.savedWordCount} 条生词，无法撤销。" +
+                        "进度/生词删除记录将保存在本机，启用同步后传播；其他书籍、资源包和其他设备正文保留。" +
+                        deletionState.error?.let { "\n$it" }.orEmpty()
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = !deletionState.busy, onClick = {
+                    scope.launch { deletion.confirm(); reload() }
+                }) { Text(if (deletionState.busy) "删除中…" else "确认删除") }
+            },
+            dismissButton = {
+                TextButton(enabled = !deletionState.busy, onClick = { deletion.cancel() }) { Text("取消") }
+            }
+        )
     }
 }
