@@ -111,6 +111,29 @@ class SpeakerRuleTaggerTest {
     }
 
     @Test
+    fun nameBeforeTrailingSpeechVerbIdentifiesEnglishSpeaker() {
+        assertEquals(listOf("Alice"), speakersOf("\"Wait,\" Alice said."))
+        assertEquals(listOf("dialogue"), speakersOf("\"Wait,\" Everybody said."))
+    }
+
+    @Test
+    fun chineseAttributionsRecognizeNamesBeforeAndAfterTheQuote() {
+        assertEquals(
+            listOf("韩梅梅", "李雷", "欧阳小明"),
+            speakersOf("他转过身，韩梅梅问：“你来了？”", "“再等一会儿”李雷低声说道。", "欧阳小明说：“好。”")
+        )
+    }
+
+    @Test
+    fun chineseAttributionLeavesPronounsAndLongNarrationUnidentified() {
+        assertEquals(
+            List(5) { "dialogue" },
+            speakersOf("他们回答：“好。”", "“等等”那个人说。", "忽然有人说：“快走。”",
+                "已经走到屋子外面的男人说：“你好。”", "然后张三说：“嗯。”")
+        )
+    }
+
+    @Test
     fun midAttributionCoversInsertedSpeech() {
         // "\"Fly\", said Gandalf, \"you fools.\"" — one sentence, two quotes,
         // both dialogue; the back attribution after the first quote names him.

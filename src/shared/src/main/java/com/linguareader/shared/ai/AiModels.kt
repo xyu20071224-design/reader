@@ -55,7 +55,9 @@ data class CharacterProfile(
     val language: String = "en",
     val confidence: Float = 0f,
     /** auto / local / manual — same vocabulary as [GlossaryEntry.origin]. */
-    val origin: String = "auto"
+    val origin: String = "auto",
+    /** Stable speaking traits from the book, passed to the voice designer. */
+    val voiceDesign: String = ""
 ) {
     /** Stable key: one profile per lowercase name. */
     val key: String get() = name.trim().lowercase()
@@ -78,6 +80,7 @@ data class CharacterProfile(
         .put("language", language)
         .put("confidence", confidence.toDouble())
         .put("origin", origin)
+        .put("voiceDesign", voiceDesign)
 
     companion object {
         const val IMPORTANCE_MAJOR = "major"
@@ -94,7 +97,8 @@ data class CharacterProfile(
                 .ifBlank { IMPORTANCE_MINOR },
             language = json.optString("language", "en").trim().ifBlank { "en" },
             confidence = json.optDouble("confidence", 0.0).toFloat(),
-            origin = json.optString("origin", "auto").trim().ifBlank { "auto" }
+            origin = json.optString("origin", "auto").trim().ifBlank { "auto" },
+            voiceDesign = json.voiceDesign()
         )
     }
 }
@@ -160,7 +164,7 @@ data class BookContextProfile(
                 }.orEmpty(),
                 styleNotes = strings("styleNotes"),
                 source = json.optString("source", "local")
-            )
+            ).withCanonicalCharacters()
         }
     }
 }
@@ -333,7 +337,9 @@ data class GlossaryEntry(
     val gender: String = "",
     val ageGroup: String = "",
     val style: List<String> = emptyList(),
-    val importance: String = ""
+    val importance: String = "",
+    val language: String = "",
+    val voiceDesign: String = ""
 ) {
     /** Stable key: one entry per lowercase term. */
     val key: String get() = term.lowercase()
@@ -348,7 +354,9 @@ data class GlossaryEntry(
             ageGroup = ageGroup,
             style = style,
             importance = importance.ifBlank { CharacterProfile.IMPORTANCE_MINOR },
-            origin = origin
+            language = language.ifBlank { "en" },
+            origin = origin,
+            voiceDesign = voiceDesign
         )
     }
 
@@ -375,7 +383,9 @@ data class GlossaryEntry(
             gender = pick(gender, profile.gender),
             ageGroup = pick(ageGroup, profile.ageGroup),
             style = if (manual && style.isNotEmpty()) style else profile.style.ifEmpty { style },
-            importance = pick(importance, profile.importance)
+            importance = pick(importance, profile.importance),
+            language = pick(language, profile.language),
+            voiceDesign = pick(voiceDesign, profile.voiceDesign)
         )
     }
 
@@ -392,6 +402,8 @@ data class GlossaryEntry(
         .put("ageGroup", ageGroup)
         .put("style", jsonStringArray(style))
         .put("importance", importance)
+        .put("language", language)
+        .put("voiceDesign", voiceDesign)
 
     companion object {
         const val KIND_CHARACTER = "character"
@@ -408,7 +420,9 @@ data class GlossaryEntry(
             gender = json.optString("gender").trim(),
             ageGroup = json.optString("ageGroup").trim(),
             style = json.stringList("style"),
-            importance = json.optString("importance").trim()
+            importance = json.optString("importance").trim(),
+            language = json.optString("language").trim(),
+            voiceDesign = json.voiceDesign()
         )
     }
 }
@@ -554,7 +568,8 @@ internal fun CharacterProfile.mergedWith(other: CharacterProfile): CharacterProf
             .distinctBy { it.lowercase() }.take(4),
         importance = if (other.importanceRank > importanceRank) other.importance else importance,
         language = language.ifBlank { other.language },
-        confidence = maxOf(confidence, other.confidence)
+        confidence = maxOf(confidence, other.confidence),
+        voiceDesign = voiceDesign.ifBlank { other.voiceDesign }
     )
 
 // --- small JSON helpers shared by the models above -------------------------
@@ -567,3 +582,9 @@ internal fun JSONObject.stringList(key: String): List<String> {
     return (0 until array.length())
         .mapNotNull { array.optString(it).trim().takeIf(String::isNotBlank) }
 }
+
+private fun JSONObject.voiceDesign(): String =
+    (opt("voiceDesign") as? String)
+        ?.trim()
+        ?.takeIf { it.length <= 320 && !it.equals("unknown", ignoreCase = true) && it != "未知" }
+        .orEmpty()

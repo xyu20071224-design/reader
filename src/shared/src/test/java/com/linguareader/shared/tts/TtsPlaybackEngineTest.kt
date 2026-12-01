@@ -53,6 +53,7 @@ class TtsPlaybackEngineTest {
         var stopped = 0
         var shutdown = 0
         var prepareCalls = 0
+        val preparedPositions = mutableListOf<Pair<Int, Int>>()
         override fun speak(text: String, rate: Float, utteranceId: String, voice: String?) {
             spoken += Spoken(text, rate, utteranceId, voice)
         }
@@ -61,10 +62,13 @@ class TtsPlaybackEngineTest {
         override fun prepareChapter(
             book: Book,
             chapter: TtsChapter,
+            startSentenceIndex: Int,
+            startSegmentIndex: Int,
             onProgress: (Int, Int) -> Unit,
             onComplete: (Boolean) -> Unit
         ) {
             prepareCalls++
+            preparedPositions += startSentenceIndex to startSegmentIndex
             onProgress(chapter.sentenceCount, chapter.sentenceCount)
             onComplete(prepareResult)
         }
@@ -79,7 +83,7 @@ class TtsPlaybackEngineTest {
         isSystem: (TtsSynthesizer) -> Boolean,
         chapters: suspend (Book, Int) -> TtsChapter,
         readerLoaded: (String) -> Int? = { null },
-        voiceForSpeaker: (String, String) -> String? = { _, _ -> null },
+        voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null },
         fallbackFactory: ((TtsSynthesizerListener) -> TtsSynthesizer)? = null
     ) {
         val synthesizers = mutableListOf<TtsSynthesizer>()
@@ -159,8 +163,7 @@ class TtsPlaybackEngineTest {
     @Test
     fun appliesRefinedSpeakerTagsMidPlayback() = runTest {
         // M2: the LLM tagger answers after playback started; the refined tags
-        // are applied to the loaded chapter without touching the queue, so the
-        // next sentence is spoken with its character voice.
+        // take effect on the next sentence without changing the current one.
         val dispatcher = StandardTestDispatcher(testScheduler)
         val loaded = TtsChapter(
             0, "Ch0",
@@ -172,7 +175,7 @@ class TtsPlaybackEngineTest {
             factory = { l -> FakeTtsSynthesizer(l) },
             isSystem = { it is FakeTtsSynthesizer },
             chapters = { _, _ -> loaded },
-            voiceForSpeaker = { speaker, _ ->
+            voiceForSpeaker = { _, speaker, _ ->
                 when (speaker) {
                     "narrator" -> "af_maple"
                     "Gandalf" -> "am_onyx"
@@ -235,7 +238,7 @@ class TtsPlaybackEngineTest {
             factory = { l -> FakeTtsSynthesizer(l) },
             isSystem = { it is FakeTtsSynthesizer },
             chapters = { _, _ -> tagged },
-            voiceForSpeaker = { speaker, _ ->
+            voiceForSpeaker = { _, speaker, _ ->
                 if (speaker == "narrator") "af_maple" else "af_sol"
             }
         )
@@ -268,7 +271,7 @@ class TtsPlaybackEngineTest {
             factory = { l -> FakeTtsSynthesizer(l) },
             isSystem = { it is FakeTtsSynthesizer },
             chapters = { _, _ -> loaded },
-            voiceForSpeaker = { speaker, _ -> "v_$speaker" }
+            voiceForSpeaker = { _, speaker, _ -> "v_$speaker" }
         )
         h.engine.startPlayback(book(), 0, 0)
         testScheduler.advanceUntilIdle()
@@ -282,6 +285,10 @@ class TtsPlaybackEngineTest {
         assertEquals(0, h.state.highlightOffset)
         assertEquals("Gandalf said,".length, h.state.highlightLength)
 
+        // Refinement would merge the remaining quote into the first segment.
+        // Finish the current sentence using the segments it started with.
+        h.engine.applySpeakerTags("b1", 0, listOf("narrator", "narrator"))
+        testScheduler.advanceUntilIdle()
         fake.emitDone(fake.spoken.last().utteranceId)
         testScheduler.advanceUntilIdle()
 
@@ -300,6 +307,40 @@ class TtsPlaybackEngineTest {
         assertEquals(3, fake.spoken.size)
         assertEquals("Next one.", fake.spoken[2].text)
         assertEquals(1, h.state.sentenceIndex)
+        h.engine.shutdown()
+    }
+
+    @Test
+    fun preparesTheClickedSegmentAgainWhenStartingWithinTheSameChapter() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val loaded = TtsChapter(
+            0, "Ch0",
+            blocks = listOf("Gandalf said, \"Fly, you fools.\"", "Next one."),
+            speakers = listOf("Gandalf", "narrator")
+        )
+        val h = Harness(
+            dispatcher = dispatcher,
+            factory = { FakeCloudTtsSynthesizer(it) },
+            isSystem = { false },
+            chapters = { _, _ -> loaded },
+            readerLoaded = { 0 }
+        )
+        val book = book()
+        h.engine.startPlayback(book, 0, 0, 1)
+        testScheduler.runCurrent()
+        h.engine.startPlayback(book, 0, 1)
+        testScheduler.runCurrent()
+        h.engine.previous()
+        testScheduler.runCurrent()
+        h.engine.next()
+        testScheduler.runCurrent()
+
+        val fake = h.synthesizer as FakeCloudTtsSynthesizer
+        assertEquals(listOf(0 to 1, 1 to 0, 0 to 0, 1 to 0), fake.preparedPositions)
+        assertEquals(
+            listOf("\"Fly, you fools.\"", "Next one.", "Gandalf said,", "Next one."),
+            fake.spoken.map { it.text }
+        )
         h.engine.shutdown()
     }
 

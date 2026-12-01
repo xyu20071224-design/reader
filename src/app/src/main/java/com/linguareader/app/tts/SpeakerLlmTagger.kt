@@ -24,8 +24,9 @@ class SpeakerRoster private constructor(
      * outside the roster is rejected rather than trusted.
      */
     fun canonical(name: String?): String? {
-        val cleaned = name?.trim()?.trim('"', '\'', '.', ',', ':', ';')?.trim()
-        if (cleaned.isNullOrEmpty()) return null
+        val supplied = name?.trim().orEmpty()
+        val cleaned = supplied.trim('"', '\'', '.', ',', ':', ';').trim()
+        if (cleaned.isEmpty()) return null
         if (cleaned.equals(SpeakerRuleTagger.NARRATOR, ignoreCase = true)) {
             return SpeakerRuleTagger.NARRATOR
         }
@@ -35,7 +36,10 @@ class SpeakerRoster private constructor(
         if (cleaned.equals(SpeakerRuleTagger.DIALOGUE, ignoreCase = true)) {
             return SpeakerRuleTagger.DIALOGUE
         }
-        return canonicalByAlias[cleaned.lowercase()]
+        val unquoted = supplied.trim('"', '\'', ',', ':', ';').trim()
+        return canonicalByAlias[supplied.lowercase()]
+            ?: canonicalByAlias[unquoted.lowercase()]
+            ?: canonicalByAlias[cleaned.lowercase()]
     }
 
     fun aliasesOf(name: String): List<String> = aliasesByName[name.lowercase()].orEmpty()
@@ -56,6 +60,7 @@ class SpeakerRoster private constructor(
         fun of(entries: List<Entry>): SpeakerRoster {
             val canonical = linkedMapOf<String, String>()
             val aliasesByName = linkedMapOf<String, List<String>>()
+            val aliasOwners = linkedMapOf<String, MutableSet<String>>()
             val names = mutableListOf<String>()
             for (entry in entries) {
                 val name = entry.name.trim()
@@ -69,13 +74,23 @@ class SpeakerRoster private constructor(
                     .filter { it.isNotBlank() && !it.equals(name, ignoreCase = true) }
                     .distinctBy { it.lowercase() }
                 aliasesByName[key] = aliases
-                // A name always wins over an alias of another character.
                 aliases.forEach { alias ->
-                    val aliasKey = alias.lowercase()
-                    if (!canonical.containsKey(aliasKey)) canonical[aliasKey] = name
+                    aliasOwners.getOrPut(alias.lowercase()) { mutableSetOf() }.add(name)
                 }
             }
-            return SpeakerRoster(canonical, names, aliasesByName)
+            // Only an unambiguous alias can identify a speaker. Canonical
+            // names take precedence regardless of the input order.
+            val usableAliases = aliasOwners.mapNotNull { (alias, owners) ->
+                val owner = owners.singleOrNull() ?: return@mapNotNull null
+                if (alias in canonical || alias == SpeakerRuleTagger.NARRATOR ||
+                    alias == SpeakerRuleTagger.DIALOGUE) return@mapNotNull null
+                alias to owner
+            }.toMap()
+            canonical.putAll(usableAliases)
+            val displayedAliases = aliasesByName.mapValues { (name, aliases) ->
+                aliases.filter { usableAliases[it.lowercase()]?.lowercase() == name }
+            }
+            return SpeakerRoster(canonical, names, displayedAliases)
         }
     }
 }
