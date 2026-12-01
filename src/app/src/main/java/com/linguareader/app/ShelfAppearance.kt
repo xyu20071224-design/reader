@@ -4,10 +4,19 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.system.ErrnoException
+import android.system.Os
 import androidx.annotation.StringRes
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * 书架外观预设。只提供浅色底：外壳文字颜色由日/夜调色板驱动，深色底在日间外壳下
@@ -71,12 +80,20 @@ internal data class ShelfAppearance(
     /** 背景图文件名（位于 [ShelfBackgroundStore.backgroundDir]），null = 未设置。 */
     val imageFile: String? = null,
     /** 蒙版透明度：纸色系蒙版盖在背景上，数值越大背景越收敛、文字越清楚。 */
-    val dimOpacity: Float = DEFAULT_DIM_OPACITY
+    val dimOpacity: Float = DEFAULT_DIM_OPACITY,
+    /** 同名图片替换时刷新当前画面，重启后直接读取磁盘文件。 */
+    val imageRevision: Long = 0
 ) {
     val preset: ShelfBackgroundPreset? get() = ShelfBackgroundPresets.byId(presetId)
 
     /** 是否有任何自定义背景（预设或图片）。 */
     val isCustomized: Boolean get() = presetId != null || imageFile != null
+
+    fun withImportedBackground(): ShelfAppearance = copy(
+        presetId = null,
+        imageFile = ShelfBackgroundStore.BACKGROUND_FILE,
+        imageRevision = imageRevision + 1
+    )
 
     companion object {
         const val DEFAULT_DIM_OPACITY = 0.35f
@@ -122,29 +139,58 @@ internal object ShelfBackgroundStore {
     fun backgroundFile(context: Context, name: String): File = File(backgroundDir(context), name)
 
     /** 把所选图片导入为固定文件名 `background.jpg`；解析失败返回 false（调用方给行内提示）。 */
-    fun importImage(context: Context, uri: Uri): Boolean {
+    suspend fun importImage(context: Context, uri: Uri): Boolean {
+        val target = backgroundFile(context, BACKGROUND_FILE)
+        var staged: File? = null
+        try {
+            val written = withContext(Dispatchers.IO) {
+                val dir = backgroundDir(context)
+                dir.mkdirs()
+                val temp = File.createTempFile("background-", ".tmp", dir)
+                staged = temp
+                writeJpeg(context, uri, temp)
+            }
+            val temp = staged ?: return false
+            if (!written) return false
+            currentCoroutineContext().ensureActive()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } else {
+                Os.rename(temp.path, target.path)
+            }
+            staged = null
+            return true
+        } catch (_: IOException) {
+            return false
+        } catch (_: ErrnoException) {
+            return false
+        } catch (_: SecurityException) {
+            return false
+        } catch (_: IllegalArgumentException) {
+            return false
+        } finally {
+            staged?.delete()
+        }
+    }
+
+    private fun writeJpeg(context: Context, uri: Uri, temp: File): Boolean {
         val resolver = context.contentResolver
-        return runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
 
-            val bitmap = resolver.openInputStream(uri)?.use { input ->
-                BitmapFactory.decodeStream(
-                    input,
-                    null,
-                    BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight) }
-                )
-            } ?: return@runCatching false
-
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight) }
+        val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: return false
+        try {
             val scaled = scaleDown(bitmap)
-            val target = backgroundFile(context, BACKGROUND_FILE)
-            backgroundDir(context).mkdirs()
-            val ok = FileOutputStream(target).use { out -> scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out) }
-            if (scaled !== bitmap) scaled.recycle()
+            try {
+                return temp.outputStream().use { out -> scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out) }
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+            }
+        } finally {
             bitmap.recycle()
-            ok
-        }.getOrDefault(false)
+        }
     }
 
     private fun sampleSize(width: Int, height: Int): Int {

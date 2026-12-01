@@ -3929,3 +3929,23 @@ Q2-c03 的资源服务部分已有真实部署证据，仍保留 APK/原生补�
 首轮集成提交 `b25a7d8` 保留桌面复习设置、跨端删除与阅读器验收、服务器分发和失败用例修复的提交历史。三平台 GitHub Actions 的 shared 各运行 1,056 项，其中 17 项因公开运行器缺少真实语料清单而失败，8 项跳过。三个平台的 desktop 各运行 101 项，均发现同一项新增失败：含有其他来源资源的 GitHub 列表应当保留其中有效的资产。随后在共享发布源区分普通读取和 Android 自动降级前的严格目录校验，保留既有断言。
 
 定向复现（在 `src/` 下运行）：`./gradlew :desktopApp:test --tests '*DesktopPackRemoteAccessTest'` 和 `./gradlew :app:testDebugUnitTest --tests '*PackCatalogFallbackTest' --tests '*RemotePacksRepositoryTest'`。完整 JVM、Lint、资源工具和各平台的修复后结果以 [PR #3 的检查](https://github.com/xyu20071224-design/reader/pull/3/checks) 为准。此前设备验收的构建和范围见上节。
+
+
+## 2026-12-01 皮肤与主题检查
+
+- 在仓库根执行 `.\toolchain\build.ps1 --offline --console=plain :app:testDebugUnitTest --tests 'com.linguareader.app.skin.*' --tests 'com.linguareader.app.ThemeColorsTest' --tests 'com.linguareader.app.ShelfAppearanceTest' --tests 'com.linguareader.app.uirender.ProductionThemeWiringTest' :shared:test --tests 'com.linguareader.shared.ui.skin.*'`。Android 37 项、共享模块 87 项通过，均无失败或跳过。Kotlin 守护进程因临时文件权限出错，Gradle 切换到进程内编译后完成测试。
+- Android 图片换肤误将尺寸探测的正常空返回当成读取失败，随后把浅色后备配色保存成图片皮肤。未显式选皮肤时，外观面板固定高亮日间，实际外壳按阅读主题或系统选择明暗。见 [ImageSkinImporter.kt](src/app/src/main/java/com/linguareader/app/skin/ImageSkinImporter.kt)、[ShelfAppearanceSheet.kt](src/app/src/main/java/com/linguareader/app/ShelfAppearanceSheet.kt) 和 [SkinStore.kt](src/app/src/main/java/com/linguareader/app/skin/SkinStore.kt)。
+- Windows 桌面端当前随系统切换应用配色。桌面设置无独立主题切换入口。见 [LinguaReaderApp.kt](src/desktopApp/src/main/kotlin/com/linguareader/desktop/LinguaReaderApp.kt#L205) 和 [SettingsPane.kt](src/desktopApp/src/main/kotlin/com/linguareader/desktop/SettingsPane.kt#L21)。
+- 定向测试覆盖内置皮肤切换、持久化、书架外观和灯笼画境状态。相册选图到保存的完整路径未被现有用例覆盖。本轮未运行 Android 真机或桌面界面。
+
+
+## 2026-12-01 Android 皮肤与主题交互修复验收
+
+- 书架「外观 → 应用配色」支持自动、日间、夜间、纯黑和最近一次成功导入的图片配色。选图后后台取色，取消、损坏或全透明图片均保留当前配色，切换到内置或自动后仍可点回图片配色。书架背景图成功编码后原子替换，同名新图能立即刷新。
+- 阅读页和书架共用首次阅读主题的明暗规则。只改字号、字体或行距时继续跟随系统。明确点选主题后保存所选值。相同明暗的两套皮肤之间切换时也会更新系统栏底色。
+- 从仓库根运行 `.\toolchain\build.ps1 --offline --console=plain '-Pkotlin.compiler.execution.strategy=in-process' :shared:test --tests 'com.linguareader.shared.ui.skin.*'`，87 项通过。
+- 从仓库根运行 `.\toolchain\build.ps1 --offline --max-workers=2 -I app/build/skin-local-check/local.init.gradle --console=plain --continue '-Pkotlin.compiler.execution.strategy=in-process' :app:testDebugUnitTest --tests 'com.linguareader.app.skin.*' --tests 'com.linguareader.app.ThemeColorsTest' --tests 'com.linguareader.app.ShelfAppearanceTest' --tests 'com.linguareader.app.SettingsDisclosureTest.appearance*' --tests 'com.linguareader.app.SettingsDisclosureTest.*ark*' --tests 'com.linguareader.app.uirender.ProductionThemeWiringTest' --tests 'com.linguareader.app.uirender.SkinPickerRenderTest' --tests 'com.linguareader.app.uirender.SheetMigrationRenderTest.shelfAppearanceSheetContentRenders' :app:lintDebug`。52 项通过，0 跳过。Lint 0 错误、103 警告。本机临时 init 脚本仅隔离输出目录，使用标准目录时可省略 `-I` 及其参数。该次报告存放在原验证工作区的 `src/app/build/skin-local-check/output/reports/tests/testDebugUnitTest/index.html` 和 `src/app/build/skin-local-check/output/reports/lint-results-debug.html`。
+- 已核对并更新用户批准的[自动配色参考图](src/app/src/test/resources/visual-baseline/skin-picker-empty.png)和[图片配色参考图](src/app/src/test/resources/visual-baseline/skin-picker-custom.png)。复跑时每张图 3,295,809 个像素，差异均为零。
+- Android 16（API 36）真机安装独立包 `com.linguareader.app.skinverify`。通过系统文件选择器导入自建 PNG，取得图中主色 `#134F57`。取消再次选图、切到夜间和自动、重选图片配色、强制停止后重新打开，保存的配色内容一致，重启后界面仍显示选中。原验证工作区的本地截图为 `src/app/build/skin-device-check/photo-skin-relaunched.png`。
+- 通过系统选择器导入自建 TXT。在实际 WebView 中，单独改字体后主题偏好仍为空，明确选夜间和纸张后保存值分别为 `DARK` 和 `PAPER`。两张截图的正文区域各抽样 1,600 像素，两次均有约 89% 命中各自主题底色。原验证工作区的本地截图为 `src/app/build/skin-device-check/reader-dark.png` 和 `src/app/build/skin-device-check/reader-paper.png`。
+- 真机验证覆盖 API 36。旧版 Android 的系统栏表现未上机复验。测试包和自建文件保留在手机中，文件位于 `/sdcard/Download/LinguaSkinCheck-20261201-Teal/`。

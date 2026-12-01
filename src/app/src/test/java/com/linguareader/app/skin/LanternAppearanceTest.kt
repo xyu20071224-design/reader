@@ -3,6 +3,9 @@ package com.linguareader.app.skin
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.linguareader.app.ShelfAppearance
+import com.linguareader.app.saveReaderTypography
+import com.linguareader.app.storeReaderTheme
+import com.linguareader.app.storedReaderTheme
 import com.linguareader.shared.data.ReaderFont
 import com.linguareader.shared.data.ReaderPreferences
 import com.linguareader.shared.data.ReaderTheme
@@ -38,6 +41,20 @@ class LanternAppearanceTest {
             assertEquals(mode.illustratedReaderTheme.background, mode.plainReaderTheme.background)
             assertTrue(SkinValidator.isCompliant(mode.skin.colors))
         }
+    }
+
+    @Test
+    fun changingTypographyPreservesAutomaticOrExplicitReadingTheme() {
+        val reader = context.getSharedPreferences("reader_preferences", Context.MODE_PRIVATE)
+        val typography = ReaderPreferences(125, 1.8f, ReaderTheme.DARK, ReaderFont.MONO)
+        reader.saveReaderTypography(typography)
+        assertEquals(125, reader.getInt("fontPercent", 0))
+        assertEquals(ReaderFont.MONO.name, reader.getString("font", null))
+        assertNull(storedReaderTheme(context))
+
+        storeReaderTheme(context, ReaderTheme.PAPER)
+        reader.saveReaderTypography(LanternAppearance(LanternMode.NIGHT).readerPreferences(typography))
+        assertEquals(ReaderTheme.PAPER, storedReaderTheme(context))
     }
 
     @Test

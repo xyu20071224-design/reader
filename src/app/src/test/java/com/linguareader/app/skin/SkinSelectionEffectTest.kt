@@ -10,11 +10,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.linguareader.app.LocalLinguaPalette
+import com.linguareader.app.R
 import com.linguareader.app.ShelfAppearance
 import com.linguareader.app.ShelfAppearanceSheet
 import com.linguareader.app.UiAnimSpeed
@@ -57,7 +60,12 @@ class SkinSelectionEffectTest {
         val primary: Color
     )
 
-    @Before fun reset() { SkinStore.clearCustom(context) }
+    @Before fun reset() {
+        SkinStore.selectAuto(context)
+        SkinStore.clearCustom(context)
+    }
+
+    private fun option(labelRes: Int) = compose.onNodeWithText(context.getString(labelRes))
 
     private fun launch() {
         compose.setContent {
@@ -100,8 +108,12 @@ class SkinSelectionEffectTest {
 
     @Test fun clickingEachBuiltInChangesActualColorsAndSurvivesRecreation() {
         launch()
-        for (skin in listOf(SkinBuiltIns.dark, SkinBuiltIns.amoled, SkinBuiltIns.light)) {
-            compose.onNodeWithContentDescription(skin.name).assertIsDisplayed().performClick()
+        for ((skin, label) in listOf(
+            SkinBuiltIns.dark to R.string.reader_theme_dark,
+            SkinBuiltIns.amoled to R.string.reader_theme_amoled,
+            SkinBuiltIns.light to R.string.skin_day
+        )) {
+            option(label).assertIsDisplayed().performClick().assertIsSelected()
             assertColors(skin)
             compose.runOnIdle { assertEquals(skin.id, SkinStore.selected(context)?.id) }
             // 丢掉全部 remember 状态，重新读盘；不能依赖上一次回调中的对象。
@@ -120,6 +132,8 @@ class SkinSelectionEffectTest {
 
     @Test fun noSelectionStillFollowsReadingThemeAndSystem() {
         launch()
+        option(R.string.skin_follow_auto).assertIsSelected()
+        option(R.string.skin_day).assertIsNotSelected()
         assertColors(SkinBuiltIns.light)
         compose.runOnIdle { readerTheme.value = ReaderTheme.DARK }
         assertColors(SkinBuiltIns.dark)
@@ -129,18 +143,38 @@ class SkinSelectionEffectTest {
         assertColors(SkinBuiltIns.light)
     }
 
-    @Test fun builtInReplacesImageSkinAndClearsItsJson() {
+    @Test fun savedImageCanBeReusedAfterSwitchingToBuiltInAndAuto() {
         val image = SkinBuiltIns.light.copy(id = "image-test", name = "测试图片")
         SkinStore.selectCustom(context, image)
         launch()
         assertColors(image)
-        compose.onNodeWithContentDescription(SkinBuiltIns.amoled.name)
-            .assertIsDisplayed().performClick()
+        option(R.string.reader_theme_amoled).performClick()
         assertColors(SkinBuiltIns.amoled)
+        compose.runOnIdle { readerTheme.value = ReaderTheme.DARK }
+        option(R.string.skin_follow_auto).performClick().assertIsSelected()
+        assertColors(SkinBuiltIns.dark)
+        compose.runOnIdle { generation.value++ }
+        option(R.string.skin_follow_auto).assertIsSelected()
+        assertColors(SkinBuiltIns.dark)
+        compose.onNodeWithText(image.name).assertIsNotSelected().performClick().assertIsSelected()
+        assertColors(image)
+        option(R.string.skin_remove_custom).performClick()
+        option(R.string.skin_follow_auto).assertIsSelected()
+        assertColors(SkinBuiltIns.dark)
         compose.runOnIdle {
             assertNull(SkinStore.currentCustom(context))
-            assertNull(context.getSharedPreferences("app_skin", Context.MODE_PRIVATE)
-                .getString("selected_skin_json", null))
+            assertNull(SkinStore.selected(context))
         }
+    }
+
+    @Test fun removingInactiveImagePreservesExplicitSelection() {
+        SkinStore.selectCustom(context, SkinBuiltIns.light.copy(id = "image-test", name = "测试图片"))
+        launch()
+        option(R.string.reader_theme_amoled).performClick()
+        option(R.string.skin_remove_custom).performClick()
+        option(R.string.reader_theme_amoled).assertIsSelected()
+        compose.runOnIdle { generation.value++ }
+        assertColors(SkinBuiltIns.amoled)
+        compose.runOnIdle { assertNull(SkinStore.currentCustom(context)) }
     }
 }

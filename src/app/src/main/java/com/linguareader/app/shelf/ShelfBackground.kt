@@ -2,7 +2,6 @@ package com.linguareader.app.shelf
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +13,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -30,11 +30,9 @@ import com.linguareader.app.R
 import com.linguareader.app.ShelfAppearance
 import com.linguareader.app.ShelfBackgroundStore
 import com.linguareader.app.UiTags
-import com.linguareader.app.chromeIsDark
 import com.linguareader.app.components.EmptyState
 import com.linguareader.app.components.PrimaryButton
 import com.linguareader.app.skin.LocalDesignTokens
-import com.linguareader.app.storedReaderTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -103,16 +101,16 @@ internal fun ShelfBackgroundLayer(appearance: ShelfAppearance) {
     val t = LocalDesignTokens.current
     // 深色外壳下浅色预设不可读（审查 5-1：叠加后对比度低到 1.02–2.56:1），
     // 此时预设整体不渲染，只留蒙版，等同回到调色板纸色；见 ShelfAppearanceSheet 的同类判定。
-    val dark = chromeIsDark(storedReaderTheme(context), isSystemInDarkTheme())
+    val dark = t.isDark
     // 深色外壳 + 自定义背景时加重蒙版，保住顶栏与文字可读。
     val scrimAlpha = if (dark) maxOf(appearance.dimOpacity, DARK_CHROME_MIN_SCRIM) else appearance.dimOpacity
     val scrim = t.colors.paper.copy(alpha = scrimAlpha)
-    Box(Modifier.fillMaxSize()) {
-        val imageFile = appearance.imageFile
-            ?.let { ShelfBackgroundStore.backgroundFile(context, it) }
-            ?.takeIf { it.isFile }
+    Box(Modifier.fillMaxSize().background(t.colors.paper.copy(alpha = 1f))) {
+        val imageFile = remember(context, appearance.imageFile) {
+            appearance.imageFile?.let { ShelfBackgroundStore.backgroundFile(context, it) }
+        }
         if (imageFile != null) {
-            val bitmap by produceState<android.graphics.Bitmap?>(null, imageFile.lastModified()) {
+            val bitmap by produceState<android.graphics.Bitmap?>(null, imageFile, appearance.imageRevision) {
                 value = withContext(Dispatchers.IO) {
                     runCatching { decodeSampledCover(imageFile, 1080) }.getOrNull()
                 }

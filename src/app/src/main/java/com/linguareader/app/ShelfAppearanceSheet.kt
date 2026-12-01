@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +41,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.linguareader.app.components.LinguaSheet
 import com.linguareader.app.components.SecondaryButton
@@ -51,13 +55,15 @@ import com.linguareader.app.skin.SkinStore
 import com.linguareader.app.skin.LocalDesignTokens
 import com.linguareader.app.skin.LocalLanternAppearance
 import com.linguareader.shared.data.ReaderTheme
-import kotlinx.coroutines.Dispatchers
+import com.linguareader.shared.ui.skin.SkinSpec
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** 图片导入的行内结果。internal 而非 private：[ShelfAppearanceContent] 的参数类型要用到它。 */
 internal enum class ShelfImageStatus { DONE, FAILED }
+
+internal enum class SkinImportStatus { LOADING, DONE, FAILED }
 
 // ── 组件专有几何常量 ──────────────────────────────────────────────
 //
@@ -113,7 +119,7 @@ internal fun ShelfAppearanceSheet(
     // 阅读主题（审查 5-10）：在书架弹层内直接可改；未设置过时按当前系统深浅推断初值。
     val systemDark = isSystemInDarkTheme()
     var selectedTheme by remember(systemDark) {
-        mutableStateOf(storedReaderTheme(context) ?: if (systemDark) ReaderTheme.DARK else ReaderTheme.PAPER)
+        mutableStateOf(effectiveReaderTheme(storedReaderTheme(context), systemDark))
     }
     // 深色外壳下浅色预设不可读（审查 5-1），据此禁用预设并说明。
     val darkChrome = LocalDesignTokens.current.isDark
@@ -122,27 +128,48 @@ internal fun ShelfAppearanceSheet(
     // 背景只影响书架那张纸下面的图；皮肤影响所有已迁移的屏。
     // 这里的状态与持久化都走 SkinStore，选中后通过 onSkinChange 通知外壳立刻重组。
     var customSkin by remember { mutableStateOf(SkinStore.currentCustom(context)) }
-    var selectedSkinId by remember { mutableStateOf(SkinStore.selectedIdOrLight(context)) }
+    var selectedSkinId by remember { mutableStateOf(SkinStore.selected(context)?.id) }
+    var skinImportJob by remember { mutableStateOf<Job?>(null) }
+    var skinStatus by remember { mutableStateOf<SkinImportStatus?>(null) }
+    val lantern = LocalLanternAppearance.current
+    fun cancelSkinImport() {
+        skinImportJob?.cancel()
+        skinStatus = null
+    }
+    fun selectImageSkin(spec: SkinSpec) {
+        SkinStore.selectCustom(context, spec)
+        customSkin = spec
+        selectedSkinId = spec.id
+        onSkinChange(spec)
+    }
     val skinLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
-            scope.launch {
-                // 任何解码失败都会退回内置皮肤（ImageSkinImporter 内部保证不抛）
-                val spec = ImageSkinImporter.import(context, uri)
-                SkinStore.selectCustom(context, spec)
-                customSkin = spec
-                selectedSkinId = spec.id
-                onSkinChange(spec)
+            cancelSkinImport()
+            skinImportJob = scope.launch {
+                skinStatus = SkinImportStatus.LOADING
+                val spec = ImageSkinImporter.import(context, uri, context.getString(R.string.skin_custom_name))
+                if (lantern?.appearance?.mode != null) {
+                    skinStatus = null
+                } else if (spec == null) {
+                    skinStatus = SkinImportStatus.FAILED
+                } else {
+                    selectImageSkin(spec)
+                    skinStatus = SkinImportStatus.DONE
+                }
             }
         }
 
+    val latestAppearance by rememberUpdatedState(appearance)
+    var backgroundJob by remember { mutableStateOf<Job?>(null) }
     val imageLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) { ShelfBackgroundStore.importImage(context, uri) }
+            backgroundJob?.cancel()
+            backgroundJob = scope.launch {
+                val ok = ShelfBackgroundStore.importImage(context, uri)
                 if (ok) {
-                    onAppearanceChange(appearance.copy(imageFile = ShelfBackgroundStore.BACKGROUND_FILE))
+                    onAppearanceChange(latestAppearance.withImportedBackground())
                 }
                 imageStatus = if (ok) ShelfImageStatus.DONE else ShelfImageStatus.FAILED
             }
@@ -156,6 +183,11 @@ internal fun ShelfAppearanceSheet(
         ShelfAppearanceContent(
             appearance = appearance,
             onAppearanceChange = onAppearanceChange,
+            onSelectBackground = { next ->
+                backgroundJob?.cancel()
+                imageStatus = null
+                onAppearanceChange(next)
+            },
             animSpeed = animSpeed,
             onAnimSpeedChange = onAnimSpeedChange,
             selectedTheme = selectedTheme,
@@ -167,27 +199,46 @@ internal fun ShelfAppearanceSheet(
             darkChrome = darkChrome,
             imageStatus = imageStatus,
             onImageStatusShown = { imageStatus = null },
-            onPickImage = { imageLauncher.launch(arrayOf("image/*")) },
+            onPickImage = {
+                backgroundJob?.cancel()
+                imageStatus = null
+                imageLauncher.launch(arrayOf("image/*"))
+            },
             selectedSkinId = selectedSkinId,
             customSkin = customSkin,
-            onSelectSkin = { id ->
-                SkinStore.selectBuiltIn(context, id)
-                selectedSkinId = id
-                customSkin = null
-                // 传递实际选中的皮肤，null 只表示恢复自动跟随。
-                onSkinChange(SkinStore.selected(context))
-            },
-            onPickSkinImage = { skinLauncher.launch(arrayOf("image/*")) },
-            onRemoveCustomSkin = {
-                SkinStore.clearCustom(context)
-                selectedSkinId = com.linguareader.shared.ui.skin.SkinBuiltIns.light.id
-                customSkin = null
+            skinStatus = skinStatus,
+            onSelectAuto = {
+                cancelSkinImport()
+                SkinStore.selectAuto(context)
+                selectedSkinId = null
                 onSkinChange(null)
             },
+            onSelectSkin = { id ->
+                cancelSkinImport()
+                SkinStore.selectBuiltIn(context, id)
+                selectedSkinId = id
+                onSkinChange(SkinStore.selected(context))
+            },
+            onSelectCustom = {
+                cancelSkinImport()
+                customSkin?.let(::selectImageSkin)
+            },
+            onPickSkinImage = {
+                cancelSkinImport()
+                skinLauncher.launch(arrayOf("image/*"))
+            },
+            onRemoveCustomSkin = {
+                cancelSkinImport()
+                SkinStore.clearCustom(context)
+                val selected = SkinStore.selected(context)
+                selectedSkinId = selected?.id
+                customSkin = null
+                onSkinChange(selected)
+            },
             onReset = {
-                scope.launch {
-                    onAppearanceChange(withContext(Dispatchers.IO) { ShelfAppearance.reset(context) })
-                }
+                backgroundJob?.cancel()
+                imageStatus = null
+                onAppearanceChange(ShelfAppearance.reset(context))
             }
         )
     }
@@ -219,11 +270,15 @@ internal fun ShelfAppearanceContent(
     /** 皮肤选择（P9）。默认值让既有调用方与渲染夹具零改动。 */
     skinBuiltIns: List<com.linguareader.shared.ui.skin.SkinSpec> =
         com.linguareader.shared.ui.skin.SkinBuiltIns.all,
-    selectedSkinId: String = com.linguareader.shared.ui.skin.SkinBuiltIns.light.id,
+    selectedSkinId: String? = null,
     customSkin: com.linguareader.shared.ui.skin.SkinSpec? = null,
     onSelectSkin: (String) -> Unit = {},
     onPickSkinImage: () -> Unit = {},
-    onRemoveCustomSkin: () -> Unit = {}
+    onRemoveCustomSkin: () -> Unit = {},
+    onSelectAuto: () -> Unit = {},
+    onSelectCustom: () -> Unit = {},
+    skinStatus: SkinImportStatus? = null,
+    onSelectBackground: (ShelfAppearance) -> Unit = onAppearanceChange
 ) {
     val t = LocalDesignTokens.current
     val lantern = LocalLanternAppearance.current
@@ -241,10 +296,24 @@ internal fun ShelfAppearanceContent(
                 builtIns = skinBuiltIns,
                 selectedId = selectedSkinId,
                 customSkin = customSkin,
+                onSelectAuto = onSelectAuto,
+                onSelectCustom = onSelectCustom,
                 onSelectBuiltIn = onSelectSkin,
                 onPickImage = onPickSkinImage,
                 onRemoveCustom = onRemoveCustomSkin
             )
+            if (skinStatus != null) {
+                Text(
+                    text = stringResource(when (skinStatus) {
+                        SkinImportStatus.LOADING -> R.string.skin_import_loading
+                        SkinImportStatus.DONE -> R.string.skin_import_done
+                        SkinImportStatus.FAILED -> R.string.skin_import_failed
+                    }),
+                    style = t.typography.caption,
+                    color = if (skinStatus == SkinImportStatus.FAILED) t.colors.danger else t.colors.ink,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                )
+            }
 
             ExpandableSettingsSection(
                 title = stringResource(R.string.appearance_shelf_background),
@@ -261,7 +330,7 @@ internal fun ShelfAppearanceContent(
                         label = stringResource(R.string.shelf_appearance_follow_theme),
                         selected = appearance.presetId == null && appearance.imageFile == null,
                         brush = Brush.linearGradient(listOf(LightLinguaPalette.paper, DarkLinguaPalette.paper)),
-                        onClick = { onAppearanceChange(ShelfAppearance(dimOpacity = appearance.dimOpacity)) }
+                        onClick = { onSelectBackground(ShelfAppearance(dimOpacity = appearance.dimOpacity)) }
                     )
                     ShelfBackgroundPresets.all.forEach { preset ->
                         PresetSwatch(
@@ -273,7 +342,7 @@ internal fun ShelfAppearanceContent(
                             ),
                             enabled = !darkChrome,
                             onClick = {
-                                onAppearanceChange(appearance.copy(presetId = preset.id, imageFile = null))
+                                onSelectBackground(appearance.copy(presetId = preset.id, imageFile = null))
                             }
                         )
                     }
