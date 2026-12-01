@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **V3 在真实 DP 配对下的效果**（决定是否值得接入）。
@@ -14,6 +15,7 @@ import kotlin.test.Test
 class V3OnDpPairsProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun measureV3OnActualPairs() {
         val inputs = AlignmentCorpusInputs.requireCase("F17")
         val enChapters = inputs.english

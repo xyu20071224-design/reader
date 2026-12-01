@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **真实语料诊断**（Lead 要求）：直接跑魔戒英中语料，量化两个根因。
@@ -18,6 +19,7 @@ import kotlin.test.Test
 class RealCorpusDiagnosisProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun diagnoseRealCorpus() {
         val inputs = AlignmentCorpusInputs.requireCase("F12")
         val enChapters = inputs.english

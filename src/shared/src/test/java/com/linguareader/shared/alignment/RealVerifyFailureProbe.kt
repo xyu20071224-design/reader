@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **真实书 VERIFY_FAILED 归因**（7978 条占 59%，是最大的单一阻断原因）。
@@ -14,6 +15,7 @@ import kotlin.test.Test
 class RealVerifyFailureProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun whyVerifyFailedOnRealCorpus() {
         val inputs = AlignmentCorpusInputs.requireCase("F14")
         val enChapters = inputs.english

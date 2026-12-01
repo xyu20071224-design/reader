@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **两个引擎在同一批 35 条上的 ALIGNED 集合差集诊断**（Lead 要求）。
@@ -13,6 +14,7 @@ import kotlin.test.Test
 class AlignedSetDiffProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun diffAlignedSets() {
         val inputs = AlignmentCorpusInputs.requireCase("F06")
         val ecdict = inputs.requireDictionary()
