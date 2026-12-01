@@ -47,7 +47,8 @@ object ReaderScripts {
         chromeBottomPx: Int = DEFAULT_CHROME_BOTTOM_PX,
         /** 滚动模式首/尾提示文案（展示用，由 EpubPage 按当前语言传入；默认值仅供测试兜底）。 */
         scrollEndHint: String = "已到本章末尾 · 快滑或点击进入下一章",
-        scrollStartHint: String = "已到本章开头 · 快滑或点击返回上一章"
+        scrollStartHint: String = "已到本章开头 · 快滑或点击返回上一章",
+        tapEdgesToTurn: Boolean = false
     ): String {
         // 提示文案来自本地化字符串资源，可能带 ' " 反斜杠或换行：必须先转成 JS 字面量
         // 再拼进脚本。否则一条带撇号的翻译（英文里 "chapter's end" 这类极常见）会让
@@ -83,6 +84,7 @@ object ReaderScripts {
           let page = restoreTarget;
           let pageCount = 1;
           let scrollMode = $initialScrollMode;
+          const tapEdgesToTurn = $tapEdgesToTurn;
           let scrollRatio = Math.max(0, Math.min(1, Number($initialScrollRatio) || 0));
           let scrollPageCount = Math.max(1, Number($initialScrollPageCount) || 1);
           // 位置的权威表示。分页模式下每次重排都按它重新落位——页码是派生量，

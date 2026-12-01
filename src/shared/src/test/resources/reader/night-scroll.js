@@ -30,6 +30,7 @@
           let page = restoreTarget;
           let pageCount = 1;
           let scrollMode = false;
+          const tapEdgesToTurn = false;
           let scrollRatio = Math.max(0, Math.min(1, Number(0.0) || 0));
           let scrollPageCount = Math.max(1, Number(1) || 1);
           // 位置的权威表示。分页模式下每次重排都按它重新落位——页码是派生量，
@@ -595,7 +596,19 @@
             }
             if (!range || !range.startContainer || range.startContainer.nodeType !== Node.TEXT_NODE) return null;
 
-            const text = range.startContainer.textContent || '';
+            const node = range.startContainer;
+            const text = node.textContent || '';
+            if (!text.length) return null;
+            // A caret can snap to the start or end of a line from its margin.
+            // Check both adjacent characters, including when they span two lines.
+            const hit = document.createRange();
+            hit.setStart(node, Math.max(0, range.startOffset - 1));
+            hit.setEnd(node, Math.min(text.length, range.startOffset + 1));
+            if (!Array.from(hit.getClientRects()).some(function(rect) {
+              return rect.width > 0 && clientX >= rect.left && clientX <= rect.right &&
+                clientY >= rect.top && clientY <= rect.bottom;
+            })) return null;
+
             let offset = clamp(range.startOffset, 0, Math.max(0, text.length - 1));
             const wordChar = /[A-Za-zÀ-ÖØ-öø-ÿ.'’\-]/;
             if (!wordChar.test(text.charAt(offset)) && offset > 0 && wordChar.test(text.charAt(offset - 1))) offset -= 1;
@@ -807,7 +820,6 @@
               ? event.target.closest('a, #lr-scroll-hint')
               : null;
             if (target) return;
-            const ratio = event.clientX / window.innerWidth;
             const result = textAtPoint(event.clientX, event.clientY, !!window.__lrChoosingStart);
             // Only while "choose start point" is enabled does a text tap start
             // playback from the tapped sentence. The flag is consumed by the
@@ -826,15 +838,15 @@
                 result.word, result.sentence, result.paragraph,
                 Number(result.sentenceOffset), Number(result.x), Number(result.y)
               );
-            } else if (!scrollMode && ratio < 0.13) {
-              event.preventDefault();
-              window.lrTurn(-1);
-            } else if (!scrollMode && ratio > 0.87) {
-              event.preventDefault();
-              window.lrTurn(1);
-            } else {
-              ReaderBridge.onToolbarRequested();
+              return;
             }
+            const ratio = event.clientX / window.innerWidth;
+            if (tapEdgesToTurn && !scrollMode && (ratio < 0.13 || ratio > 0.87)) {
+              event.preventDefault();
+              window.lrTurn(ratio < 0.13 ? -1 : 1);
+              return;
+            }
+            ReaderBridge.onToolbarRequested();
           }, true);
 
           document.addEventListener('pointercancel', function() {

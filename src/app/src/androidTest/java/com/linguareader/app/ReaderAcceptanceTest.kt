@@ -49,7 +49,7 @@ class ReaderAcceptanceTest {
 
     @Test
     fun controlsHideTogetherWithoutChangingTextViewport() {
-        seedBook()
+        seedBook(firstParagraph = "<p id=\"short-line\" style=\"text-align:center\">Short line.</p>")
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             openBook()
             waitForPageIndicator()
@@ -73,27 +73,56 @@ class ReaderAcceptanceTest {
             val metricsScript = "JSON.stringify([getComputedStyle(document.documentElement).getPropertyValue('--lr-chrome-top'), getComputedStyle(document.documentElement).getPropertyValue('--lr-chrome-bottom'), document.getElementById('lr-scroller').clientHeight])"
             val initialViewport = js(metricsScript)
             val initialPage = pageNumber()
-            composeRule.mainClock.advanceTimeBy(4_500)
-            composeRule.waitUntil(5_000) {
-                composeRule.onAllNodesWithContentDescription(context.getString(R.string.reader_page_indicator))
-                    .fetchSemanticsNodes().isEmpty()
+            fun tapBlank(x: String, y: String) {
+                // Send the tap through the WebView pointer handlers and ReaderBridge.
+                assertEquals("true", js("window.lrLookupAt($x, $y, false) === null"))
+                assertEquals("true", js("window.lrLookupAt($x, $y, true) === null"))
+                js("""
+                    (function() {
+                      const clientX = $x, clientY = $y;
+                      const target = document.elementFromPoint(clientX, clientY);
+                      for (const type of ['pointerdown', 'pointerup']) {
+                        target.dispatchEvent(new PointerEvent(type, {clientX, clientY, bubbles: true}));
+                      }
+                    })()
+                """.trimIndent())
             }
-            composeRule.waitForIdle()
-            assertTrue(composeRule.onAllNodesWithContentDescription(context.getString(R.string.reader_back))
-                .fetchSemanticsNodes().isEmpty())
-            assertEquals(initialViewport, js(metricsScript))
-            // Send a blank-area tap through the real document pointer handlers and ReaderBridge.
-            assertEquals("true", js("window.lrLookupAt(innerWidth / 2, 4, false) === null"))
-            js("['pointerdown','pointerup'].forEach(function(type) { document.dispatchEvent(new PointerEvent(type, {clientX: innerWidth / 2, clientY: 4, bubbles: true})); })")
-            waitForPageIndicator()
-            assertEquals(initialPage, pageNumber())
+            val firstLineRect = """
+                (function() {
+                  const range = document.createRange();
+                  range.selectNodeContents(document.getElementById('short-line'));
+                  return range.getClientRects()[0];
+                })()
+            """.trimIndent()
+            val lineY = "($firstLineRect.top + $firstLineRect.bottom) / 2"
+            val blankPoints = listOf(
+                "innerWidth / 2" to "4",
+                "4" to lineY,
+                "innerWidth - 4" to lineY,
+                "$firstLineRect.left - 8" to lineY,
+                "$firstLineRect.right + 8" to lineY
+            )
+            for ((x, y) in blankPoints) {
+                composeRule.mainClock.advanceTimeBy(4_500)
+                composeRule.waitUntil(5_000) {
+                    composeRule.onAllNodesWithContentDescription(context.getString(R.string.reader_page_indicator))
+                        .fetchSemanticsNodes().isEmpty()
+                }
+                composeRule.waitForIdle()
+                assertTrue(composeRule.onAllNodesWithContentDescription(context.getString(R.string.reader_back))
+                    .fetchSemanticsNodes().isEmpty())
+                assertEquals(initialViewport, js(metricsScript))
+                tapBlank(x, y)
+                waitForPageIndicator()
+                assertEquals(initialPage, pageNumber())
+            }
             assertEquals(initialViewport, js(metricsScript))
             composeRule.onNodeWithContentDescription(context.getString(R.string.reader_next_page)).performClick()
             composeRule.waitUntil(5_000) {
                 composeRule.onAllNodesWithContentDescription(context.getString(R.string.reader_page_indicator))
                     .fetchSemanticsNodes().isEmpty()
             }
-            js("['pointerdown','pointerup'].forEach(function(type) { document.dispatchEvent(new PointerEvent(type, {clientX: innerWidth / 2, clientY: 4, bubbles: true})); })")
+            tapBlank("innerWidth / 2", "4")
             waitForPageIndicator()
             assertTrue("page turn must advance text", pageNumber() > initialPage)
             assertEquals(initialViewport, js(metricsScript))
@@ -330,12 +359,12 @@ class ReaderAcceptanceTest {
     private fun pageCount(): Int =
         pageIndicatorText().substringAfter("·").trim().substringAfter("/").trim().toInt()
 
-    private fun seedBook(repeatedWord: String? = null) {
+    private fun seedBook(repeatedWord: String? = null, firstParagraph: String = "") {
         bookRoot.mkdirs()
         val firstBody = repeatedWord?.let { word ->
             (1..40).joinToString("\n") { "<p>${List(50) { word }.joinToString(" ") }.</p>" }
         } ?: longBody(1)
-        File(bookRoot, "chapter_001.xhtml").writeText(chapterXhtml("Chapter One", firstBody))
+        File(bookRoot, "chapter_001.xhtml").writeText(chapterXhtml("Chapter One", firstParagraph + firstBody))
         File(bookRoot, "chapter_002.xhtml").writeText(chapterXhtml("Chapter Two", longBody(2)))
         val book = Book(
             id = "acceptance",
