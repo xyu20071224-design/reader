@@ -86,7 +86,7 @@ class CloudProsodyPlaybackTest {
     }
     private fun media() { ShadowMediaPlayer.setMediaInfoProvider { _ -> ShadowMediaPlayer.MediaInfo(10, 0) } }
 
-    @Test fun isolatedMiMoQuoteCompletesAndAdvancesToCachedSentence() {
+    @Test fun miMoLayoutSegmentsCompleteAndAdvanceToCachedSentence() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val voice = "Mia"
         val settings = CloudTtsSettings(mode = TtsEngineMode.MIMO, mimoApiKey = "test-key", mimoEnVoice = voice)
@@ -98,11 +98,11 @@ class CloudProsodyPlaybackTest {
         }
         val listener = Listener()
         val book = book("silent-quote").copy(chapters = listOf(Chapter("Chapter", "chapter.html")))
-        val chapter = TtsChapter(0, "Chapter", listOf("'", "Carry on."))
+        val chapter = TtsChapter(0, "Chapter", listOf("'", ".", "* * *", "Carry on."))
         val tag = VoiceLibraryLoader.engineKey(CloudTtsSettings.load(context))
-        TtsAudioCache(context).fileFor(book.id, 0, 1, 0, voice, tag).apply {
+        TtsAudioCache(context).fileFor(book.id, 0, 3, 0, voice, tag).apply {
             parentFile!!.mkdirs()
-            writeText("cached second sentence")
+            writeText("cached final sentence")
         }
         media()
         val engine = TtsPlaybackEngine(
@@ -123,9 +123,37 @@ class CloudProsodyPlaybackTest {
         )
         try {
             engine.startPlayback(book, 0, 0)
-            awaitDone(listener, 2)
-            assertEquals(listOf("silent-quote:0:0:0", "silent-quote:0:1:0"), listener.dones.map { it.substringBeforeLast(':') })
+            awaitDone(listener, 4)
+            assertEquals((0..3).map { "silent-quote:0:${it}:0" }, listener.dones.map { it.substringBeforeLast(':') })
         } finally { engine.shutdown() }
+    }
+
+    @Test fun miMoPlaybackReusesPreparedMeasurementAcrossRoleBoundary() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val mimo = MiMoTtsBackend(CloudTtsSettings(mode = TtsEngineMode.MIMO, mimoEnVoice = "Mia"), context)
+        val recorder = Backend()
+        val backend = object : CloudTtsBackend by mimo {
+            override suspend fun synthesize(text: String, voice: String, outputFile: File) =
+                recorder.synthesize(mimo.spokenText(text), voice, outputFile)
+        }
+        val listener = Listener()
+        val synth = CloudTtsSynthesizer(context, backend, listener)
+        val book = book("measured-height")
+        val chapter = TtsChapter(0, "Chapter", listOf("6' 2\""), listOf("Alice"))
+        val parts = chapter.utterances
+        assertEquals(listOf("6' 2", "\""), parts.map { it.text })
+        try {
+            media()
+            synth.prepareChapter(book, chapter, 0, 0, { _, _ -> }) { success ->
+                assertTrue(success)
+                synth.speak(parts.first().text, 1f, "measured-height:0:0:0:1")
+            }
+            awaitDone(listener, 1)
+            synth.speak(parts.last().text, 1f, "measured-height:0:0:1:2")
+            awaitDone(listener, 2)
+            // Both files were prepared once. Tapping either original fragment reuses that audio.
+            assertEquals(listOf("", "6′ 2″"), recorder.requests.map { it.first }.sorted())
+        } finally { synth.shutdown() }
     }
 
     @Test fun originalPlaybackReplacesOnlySentencesWithChangedSpokenText() = runBlocking {

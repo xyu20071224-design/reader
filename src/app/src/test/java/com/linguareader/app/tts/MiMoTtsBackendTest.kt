@@ -6,6 +6,7 @@ import com.linguareader.app.ai.BookContextProfile
 import com.linguareader.app.ai.BookGlossaryRepository
 import com.linguareader.app.ai.CharacterProfile
 import com.linguareader.app.ai.ContextTerm
+import com.linguareader.shared.tts.SentenceSplitter
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -99,9 +100,41 @@ class MiMoTtsBackendTest {
     }
 
     @Test
-    fun `quote only segments produce playable silence without contacting MiMo`() = runBlocking {
+    fun `spoken symbols retain sentence rhythm numbers units and operators`() = runBlocking {
         val backend = MiMoTtsBackend(settings(), context)
-        for ((index, text) in listOf("'", "‘", "’", "’.").withIndex()) {
+        fun content(body: String) = JSONObject(body).getJSONArray("messages").getJSONObject(0).getString("content")
+        val unchanged = listOf(
+            "Wait… really?", "先等等——我还没说完。", "Read (this aside).",
+            "3.14", "12:30", "50%", "C++", "\$20", "+", "=", "*", "50% × 2", "5′ 10″"
+        )
+        for (text in unchanged) {
+            assertEquals(text, text, content(backend.requestBodyFor(text, "Mia")))
+        }
+        assertEquals("Choose 6 or 7.", content(backend.requestBodyFor("Choose '6' or '7'.", "Mia")))
+        assertEquals("6′ 2″", content(backend.requestBodyFor("6' 2\"", "Mia")))
+        assertEquals("身高6′ 2″。", content(backend.requestBodyFor("身高6' 2\"。", "Mia")))
+    }
+
+    @Test
+    fun `measurement units survive a long sentence cut between feet and inches`() {
+        val backend = MiMoTtsBackend(settings(), context)
+        val prefix = "a".repeat(SentenceSplitter.TTS_MAX_SENTENCE_CHARS - 3)
+        val block = "$prefix 6' 2\" tall."
+        val chapter = TtsChapter(0, "Measurements", listOf(block))
+        val spoken = chapter.utterances.map { part ->
+            backend.spokenText(backend.sourceText(part.text, block, part.offset))
+        }
+        assertEquals(listOf("$prefix 6′", "2″ tall."), spoken)
+    }
+
+    @Test
+    fun `layout only segments produce playable silence without contacting MiMo`() = runBlocking {
+        val backend = MiMoTtsBackend(settings(), context)
+        val silent = listOf(
+            "'", "‘", "’", "’.", ".", "。", "\"", "“”", "＇", "＂", "「」", "『』", "«»",
+            "...", "……", "——", "* * *", "*\u00a0*\u00a0*", "-\u202f-\u202f-", "※", "()", "（）", "‘——’"
+        )
+        for ((index, text) in silent.withIndex()) {
             val output = File(context.cacheDir, "quote-silence-$index.wav")
             // A request for this unregistered clone would fail locally before opening a connection.
             backend.synthesize(text, "mimo-clone:absent-test-sample", output).getOrThrow()
@@ -234,5 +267,28 @@ class MiMoTtsBackendTest {
         // M4：音色包的克隆音色走同一个模型分支（样本来自包目录）
         assertEquals(MiMoTtsBackend.MODEL_VOICE_CLONE, MiMoTtsBackend.modelForVoice("pack:voices-1/hero"))
         assertEquals("mimo-v2.5-tts", MiMoTtsBackend.modelForVoice("Mia"))
+    }
+
+    @Test
+    fun roleSegmentedMeasurementsRetainBothUnitsAndFollowingWords() {
+        val backend = MiMoTtsBackend(settings(), context)
+        fun spokenParts(block: String): List<String> {
+            val speakers = SentenceSplitter.split(block).map { "Alice" }
+            val chapter = TtsChapter(0, "Measurements", listOf(block), speakers)
+            return chapter.utterances.map { part ->
+                assertEquals(part.text, block.substring(part.offset, part.offset + part.text.length))
+                backend.spokenText(backend.sourceText(part.text, block, part.offset))
+            }
+        }
+
+        assertEquals(listOf("He stands 6′ 2″", "tall."), spokenParts("He stands 6' 2\" tall."))
+        val height = spokenParts("He stands 6' 2\" tall. Then she said \"Go\".").joinToString("")
+        assertTrue(height, Regex("""6′\s*2″\s*tall""").containsMatchIn(height))
+        assertEquals(1, height.count { it == '′' })
+        assertEquals(1, height.count { it == '″' })
+        assertTrue(height, height.contains("Then she said"))
+        assertTrue(height, height.contains("Go"))
+        assertEquals(listOf("1′ 1″", ""), spokenParts("1' 1\""))
+        assertEquals(listOf("She said", "\"2\"", ""), spokenParts("She said \"2\"."))
     }
 }

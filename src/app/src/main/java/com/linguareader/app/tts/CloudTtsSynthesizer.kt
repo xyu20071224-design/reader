@@ -150,7 +150,8 @@ class CloudTtsSynthesizer(
         val epoch = configurationGeneration.get()
         val key = "${book.id}:${chapter.chapterIndex}"
         val active = chapterPreparation
-        if (active?.key == key && active.job.isActive && active.chapter.speakers == chapter.speakers) {
+        if (active?.key == key && active.job.isActive && active.chapter.speakers == chapter.speakers &&
+            active.chapter.blocks == chapter.blocks) {
             active.queue.prioritize(startSentenceIndex, startSegmentIndex)
             return
         }
@@ -213,15 +214,16 @@ class CloudTtsSynthesizer(
             return
         }
         val effectiveVoice = voice?.takeIf { it.isNotBlank() } ?: backend.voiceFor(text)
+        val synthesisText = preparedText(parsed, text)
         // 解析链（方案 §3）：预生成包（只读、永不淘汰）→ 缓存 → 现场合成。
         // 包命中时 file 已存在，waitForFileOrSynthesize 直接返回，不重新计费。
         val file = packFile(
             parsed.bookId, parsed.chapterIndex, parsed.sentenceIndex, parsed.segmentIndex, effectiveVoice
-        ) ?: cacheFile(
-            parsed.bookId, parsed.chapterIndex, parsed.sentenceIndex, parsed.segmentIndex, effectiveVoice, text
-        )
+        ) ?: cache.fileFor(
+            parsed.bookId, parsed.chapterIndex, parsed.sentenceIndex, parsed.segmentIndex, effectiveVoice, engineTag
+        ).forSpokenText(text, synthesisText)
         scope.launch {
-            val ready = waitForFileOrSynthesize(file, text, effectiveVoice, current)
+            val ready = waitForFileOrSynthesize(file, synthesisText, effectiveVoice, current)
             if (ready && current()) cache.markAccessed(file)
             mainHandler.post {
                 if (!current()) return@post
@@ -277,11 +279,12 @@ class CloudTtsSynthesizer(
         val current = { !shutdown && active.generation == playbackGeneration.get() && phraseRunner.isActive(childId) }
         scope.launch {
             try {
+                val synthesisText = preparedText(ref, active.request.source.text, unit.utterance)
                 val file = cache.phraseFileFor(
                     ref.bookId, ref.chapterIndex, active.request.source, active.request.units, unit.partIndex,
                     active.voice, engineTag, backend.synthesisConfiguration(active.voice)
-                ).forSpokenText(unit.utterance.text)
-                val ready = waitForFileOrSynthesize(file, unit.utterance.text, active.voice, current)
+                ).forSpokenText(unit.utterance.text, synthesisText)
+                val ready = waitForFileOrSynthesize(file, synthesisText, active.voice, current)
                 mainHandler.post {
                     if (current()) {
                         if (!ready) phraseRunner.onError(childId)
@@ -340,16 +343,20 @@ class CloudTtsSynthesizer(
                 throw cancelled
             } catch (_: Exception) { return false }
             for (unit in units) {
+                val synthesisText = sourceText(chapter, unit.utterance)
                 val part = cache.phraseFileFor(
                     book.id, chapter.chapterIndex, utterance, units, unit.partIndex, voice, engineTag, synthesisConfiguration
-                ).forSpokenText(unit.utterance.text)
-                if ((!part.exists() || part.length() == 0L) && !synthesizeOnce(part, unit.utterance.text, voice)) return false
+                ).forSpokenText(unit.utterance.text, synthesisText)
+                if ((!part.exists() || part.length() == 0L) && !synthesizeOnce(part, synthesisText, voice)) return false
             }
             return true
         }
-        val file = cacheFile(book.id, chapter.chapterIndex, utterance.sentenceIndex, utterance.segmentIndex, voice, utterance.text)
+        val synthesisText = sourceText(chapter, utterance)
+        val file = cache.fileFor(
+            book.id, chapter.chapterIndex, utterance.sentenceIndex, utterance.segmentIndex, voice, engineTag
+        ).forSpokenText(utterance.text, synthesisText)
         if (file.exists() && file.length() > 0) return true
-        return synthesizeOnce(file, utterance.text, voice, SYNTHESIS_RETRY_DELAY_MS)
+        return synthesizeOnce(file, synthesisText, voice, SYNTHESIS_RETRY_DELAY_MS)
     }
 
     /**
@@ -604,18 +611,24 @@ class CloudTtsSynthesizer(
         }
     }
 
-    private fun cacheFile(
-        bookId: String,
-        chapterIndex: Int,
-        sentenceIndex: Int,
-        segmentIndex: Int,
-        voice: String,
-        text: String
-    ): File = cache.fileFor(bookId, chapterIndex, sentenceIndex, segmentIndex, voice, engineTag).forSpokenText(text)
+    private fun preparedText(ref: UtteranceRef, original: String, unit: TtsUtterance? = null): String {
+        val fallback = unit?.text ?: original
+        val active = chapterPreparation ?: return fallback
+        if (active.key != "${ref.bookId}:${ref.chapterIndex}") return fallback
+        val parent = active.chapter.segmentsOf(ref.sentenceIndex).getOrNull(ref.segmentIndex) ?: return fallback
+        if (parent.text != original) return fallback
+        return sourceText(active.chapter, unit ?: parent)
+    }
 
-    private fun File.forSpokenText(text: String): File {
-        val spoken = backend.spokenText(text)
-        if (spoken == text) return this
+    private fun sourceText(chapter: TtsChapter, part: TtsUtterance): String {
+        val block = chapter.blocks.getOrNull(part.blockIndex) ?: return part.text
+        if (part.offset < 0 || !block.startsWith(part.text, part.offset)) return part.text
+        return backend.sourceText(part.text, block, part.offset)
+    }
+
+    private fun File.forSpokenText(original: String, synthesisText: String): File {
+        val spoken = backend.spokenText(synthesisText)
+        if (spoken == original) return this
         // Keep the existing chapter/voice quota unit and leave installed audio packs untouched.
         return resolveSibling("${nameWithoutExtension}-${CloudSynthesisIdentity.hash(spoken)}.${extension}")
     }

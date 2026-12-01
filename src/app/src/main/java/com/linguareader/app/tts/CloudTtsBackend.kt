@@ -11,6 +11,9 @@ import java.io.File
 interface CloudTtsBackend {
     fun isConfigured(): Boolean
 
+    /** Adapt this exact source span using its surrounding EPUB text without changing its playback coordinates. */
+    fun sourceText(text: String, block: String, offset: Int): String = text
+
     /** Text sent to the provider. Cache lookup must account for pronunciation-changing edits. */
     fun spokenText(text: String): String = text
 

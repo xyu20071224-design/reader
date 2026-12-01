@@ -1,3 +1,10 @@
+## 2026-12-01 MiMo 听书排版符号与计量单位
+
+- 用 MiMo 请求构造和本地合成路径复现了独立标点进入云合成、`6' 2"` 丢失英尺符号。修复后，23 个纯排版样例产生可播放的本地静音，覆盖中西引号、括号、省略号、破折号，以及用普通或不换行空格隔开的分隔线。连续播放经过三个纯符号片段后可以继续朗读正文。
+- 对照角色分段与 300 字长句断点，逐段核对 `6' 2"` 的两个单位都只出现一次。数字对白、正文中的停顿、`3.14`、`12:30`、`50%`、`C++` 和运算符均有请求文本断言。章节预生成后点播两个原文片段，二者都复用了预生成音频。
+- 在 Windows 用 `toolchain/build.ps1` 离线运行 `:app:testDebugUnitTest`（`MiMoTtsBackendTest`、`CloudProsody*Test`、`CloudTtsSynthesizerTest`、`CloudSynthesisIdentityTest`）及 `:shared:test`（`QuoteSpansTest`、`SentenceSplitterTest`、`TtsChapterUtteranceTest`）。Android 36 项、共享层 43 项全部通过，无跳过。`:app:lintDebug` 为 0 个错误、107 条警告。
+- 本机 ADB 未检测到设备，本轮未调用线上 MiMo 试听。共享的 v3 角色引号规则仍可能将英寸符号后的文字标给对白角色；本轮修正应用于合成文本和缓存选择。
+
 ## 2026-12-01 MiMo 听书单引号
 
 - 用 v2.3.3 的请求代码和模拟正文验证了两个问题：对白前后的单引号进入 assistant 消息，只有引号的片段也进入了云合成路径。用户没有保留当时的原句，本轮没有调用真实 MiMo，未验证具体音色是否发出类似 “think” 的声音。

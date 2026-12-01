@@ -45,7 +45,35 @@ class MiMoTtsBackend(
 
     override fun isConfigured(): Boolean = settings.mimoApiKey.isNotBlank()
 
-    override fun spokenText(text: String): String = withoutDialogueQuotes(text)
+    override fun spokenText(text: String): String = prepareSpokenText(text)
+
+    override fun sourceText(text: String, block: String, offset: Int): String {
+        val end = offset + text.length
+        if (text.isEmpty() || offset < 0 || end > block.length) return text
+        val endsBeforeMark = text.last().isDigit() && block.getOrNull(end) == '"'
+        val hasNumericMark = text.indices.any { i ->
+            (text[i] == '\'' || text[i] == '"') && block.getOrNull(offset + i - 1)?.isDigit() == true
+        }
+        if ((!endsBeforeMark && !hasNumericMark) || !block.regionMatches(offset, text, 0, text.length)) return text
+
+        // Sentence and role boundaries may split 6' 2" at the space or before the last quote.
+        // Only a complete measurement in the original block establishes that these marks are units.
+        val spoken = StringBuilder(text)
+        var skipLeadingInchMark = false
+        for (measurement in asciiMeasurement.findAll(block)) {
+            if (measurement.range.first >= end) break
+            val inch = measurement.range.last
+            if (inch < offset) continue
+            val foot = measurement.range.first + measurement.groupValues[1].length
+            if (foot in offset until end) spoken[foot - offset] = '′'
+            when (inch) {
+                offset -> skipLeadingInchMark = true
+                end -> spoken.append('″')
+                in offset until end -> spoken[inch - offset] = '″'
+            }
+        }
+        return if (skipLeadingInchMark) spoken.substring(1).trimStart() else spoken.toString()
+    }
 
     override suspend fun synthesisConfiguration(voice: String): String = withContext(Dispatchers.IO) {
         requirePackVoiceAvailable(voice)
@@ -93,7 +121,7 @@ class MiMoTtsBackend(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             // Keep the source utterance and its completion callback, even if its only
-            // visible character was a quote. MiMo must never be asked to voice it.
+            // visible characters are punctuation or scene dividers.
             if (spokenText(text).isBlank()) {
                 return@runCatching writeAudioAtomically(outputFile) { it.writeBytes(silentPause) }
             }
@@ -165,11 +193,27 @@ class MiMoTtsBackend(
         const val MODEL_VOICE_CLONE = "mimo-v2.5-tts-voiceclone"
 
         private const val SINGLE_QUOTES = "'‘’"
+        // Only these characters are silent when they form the whole utterance.
+        // A lone arithmetic operator or currency symbol can be meaningful.
+        private const val LAYOUT_MARKS = ".,!?…:;。！？、，：；\"“”＇＂「」『』«»‹›()（）[]【】{}《》〈〉—–―※•\u2060"
+        private val sceneBreak = Regex("""(?:\*(?:[\s\p{Z}]*\*){2,}|-(?:[\s\p{Z}]*-){2,})""")
+        // Require both numeric components and both unit marks. Preserve spacing so
+        // the notation also works for angles; do not infer units from a word or an incomplete fragment.
+        private val asciiMeasurement = Regex("""(?<![\p{IsLatin}\p{M}\p{N}_.'‘’])([0-9]+)'([ \t\u00a0]*[0-9]+(?:\.[0-9]+)?)["]""")
         private val wordApostrophe = Regex("""[\p{IsLatin}\p{M}\d]['’][\p{IsLatin}\p{M}\d]""")
         private val leadingElision = Regex(
             """['’](?:tis|twas|twere|twill|twould|em|til|cause|bout|neath|tween|\d{2}s)\b""",
             RegexOption.IGNORE_CASE
         )
+
+        private fun prepareSpokenText(text: String): String {
+            val measured = if ('\'' in text) asciiMeasurement.replace(text) { match ->
+                match.groupValues[1] + "′" + match.groupValues[2] + "″"
+            } else text
+            val spoken = withoutDialogueQuotes(measured)
+            if (spoken.all { it.isWhitespace() || it in LAYOUT_MARKS } || sceneBreak.matches(spoken.trim())) return ""
+            return spoken
+        }
 
         private fun withoutDialogueQuotes(text: String): String {
             if (text.none { it in SINGLE_QUOTES }) return text
@@ -181,8 +225,7 @@ class MiMoTtsBackend(
                     ) append(char)
                 }
             }
-            if (spoken == text) return text
-            return if (spoken.all { it.isWhitespace() || it in ".,!?…:;。！？、，：；\"“”" }) "" else spoken.trim()
+            return if (spoken == text) text else spoken.trim()
         }
 
         // A 40 ms, mono PCM WAV. Existing playback and audition paths both consume a file.
@@ -228,7 +271,7 @@ class MiMoTtsBackend(
             } else if (styleInstruction.isNotBlank()) {
                 messages.put(JSONObject().put("role", "user").put("content", styleInstruction))
             }
-            messages.put(JSONObject().put("role", "assistant").put("content", withoutDialogueQuotes(text)))
+            messages.put(JSONObject().put("role", "assistant").put("content", prepareSpokenText(text)))
             val audio = JSONObject().put("format", "wav")
             when {
                 isCloneVoice(voice) -> {
