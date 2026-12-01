@@ -70,6 +70,7 @@ compose.desktop.application {
         .get()
     nativeDistributions {
         targetFormats(*desktopFormats.toTypedArray())
+        modules("java.sql") // Required by SQLite JDBC in the packaged runtime.
         packageName = "LinguaReader"
         packageVersion = "1.0.0"
         description = "LinguaReader Desktop"

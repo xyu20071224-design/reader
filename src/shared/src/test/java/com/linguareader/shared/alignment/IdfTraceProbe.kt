@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **单句完整 trace + IDF 分布定阈值**（Lead 裁定 A 的前置数据）。
@@ -13,6 +14,7 @@ import kotlin.test.Test
 class IdfTraceProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun traceOneSentenceAndIdfDistribution() {
         val inputs = AlignmentCorpusInputs.requireCase("F09")
         val enChapters = inputs.english

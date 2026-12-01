@@ -11,6 +11,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 小米 MiMo-V2.5-TTS 云引擎后端（文档：mimo.mi.com/docs …/speech-synthesis-v2.5）。
@@ -37,6 +38,8 @@ class MiMoTtsBackend(
 ) : CloudTtsBackend {
 
     private val appContext = context.applicationContext
+    private val voiceMaps by lazy { VoiceMapRepository(appContext) }
+    private val contextPrompts = ConcurrentHashMap<String, String>()
 
     override fun isConfigured(): Boolean = settings.mimoApiKey.isNotBlank()
 
@@ -51,12 +54,15 @@ class MiMoTtsBackend(
         )
     }
 
-    private fun styleInstructionFor(voice: String): String =
-        if (voice.startsWith(MiMoVoiceStore.DESIGN_PREFIX)) MiMoVoiceStore.designPrompt(appContext, voice)
-        else settings.mimoStyleInstruction.trim()
+    private suspend fun styleInstructionFor(voice: String): String = when {
+        ContextVoiceDesign.isVoiceId(voice) -> contextPrompts[voice]
+            ?: voiceMaps.contextVoicePrompt(voice)?.also { contextPrompts[voice] = it }.orEmpty()
+        voice.startsWith(MiMoVoiceStore.DESIGN_PREFIX) -> MiMoVoiceStore.designPrompt(appContext, voice)
+        else -> settings.mimoStyleInstruction.trim()
+    }
 
     /** Shared by the actual HTTP request and its model/style regression tests. */
-    internal fun requestBody(text: String, voice: String, sampleDataUri: String? = null): String =
+    internal suspend fun requestBody(text: String, voice: String, sampleDataUri: String? = null): String =
         buildRequestBody(text, voice, styleInstructionFor(voice), sampleDataUri, modelFor(voice))
 
     /** 模型固定：预置音色用 settings 里的模型（默认 mimo-v2.5-tts），
@@ -82,8 +88,7 @@ class MiMoTtsBackend(
         outputFile: File
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            requirePackVoiceAvailable(voice)
-            val sampleUri = if (isCloneVoice(voice)) loadCloneSampleUri(voice) else null
+            val body = requestBodyFor(text, voice)
             val endpoint = CloudTtsSettings.MIMO_BASE_URL + "/chat/completions"
             val connection = URL(endpoint).openConnection() as HttpURLConnection
             try {
@@ -94,7 +99,6 @@ class MiMoTtsBackend(
                 connection.setRequestProperty("Content-Type", "application/json")
                 // MiMo 鉴权：api-key 头（非 Authorization: Bearer）。
                 connection.setRequestProperty("api-key", settings.mimoApiKey)
-                val body = requestBody(text, voice, sampleUri)
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 if (connection.responseCode != HttpURLConnection.HTTP_OK) {
                     val error = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
@@ -118,6 +122,12 @@ class MiMoTtsBackend(
             PackVoiceFallbackMonitor.reject(it)
             throw PackVoiceUnavailableException(it)
         }
+    }
+
+    internal suspend fun requestBodyFor(text: String, voice: String): String {
+        requirePackVoiceAvailable(voice)
+        val sampleDataUri = if (isCloneVoice(voice)) loadCloneSampleUri(voice) else null
+        return requestBody(text, voice, sampleDataUri)
     }
 
     /**

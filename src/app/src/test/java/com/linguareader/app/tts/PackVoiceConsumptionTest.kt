@@ -43,12 +43,13 @@ class PackVoiceConsumptionTest {
         }
         set("cachedVoiceSettings", CloudTtsSettings(mode = TtsEngineMode.MIMO, mimoApiKey = "fixture-only", narratorVoice = "Mia"))
         set("activeVoiceMap", BookVoiceMap("book", narrator = mapOf("en" to missing)))
-        val resolve = TtsPlaybackService::class.java.getDeclaredMethod("resolveVoice", String::class.java, String::class.java)
-            .apply { isAccessible = true }
-        assertEquals("Mia", resolve.invoke(service, "narrator", "A resource test."))
+        val resolve = TtsPlaybackService::class.java.getDeclaredMethod(
+            "resolveVoice", String::class.java, String::class.java, String::class.java
+        ).apply { isAccessible = true }
+        assertEquals("Mia", resolve.invoke(service, "book", "narrator", "A resource test."))
         set("cachedVoiceSettings", CloudTtsSettings(mode = TtsEngineMode.MIMO, mimoApiKey = "fixture-only", narratorVoice = missing,
             mimoEnVoice = CloudTtsSettings.DEFAULT_MIMO_EN_VOICE))
-        assertEquals(CloudTtsSettings.DEFAULT_MIMO_EN_VOICE, resolve.invoke(service, "narrator", "A resource test."))
+        assertEquals(CloudTtsSettings.DEFAULT_MIMO_EN_VOICE, resolve.invoke(service, "book", "narrator", "A resource test."))
     }
 
     @Test fun `effective resolution preserves non package choices and reports distinct missing or unsupported reasons`() {

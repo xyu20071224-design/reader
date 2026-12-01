@@ -1,4 +1,5 @@
 import java.io.File
+import org.gradle.api.tasks.testing.Test
 
 plugins {
     id("org.jetbrains.kotlin.jvm")
@@ -55,7 +56,7 @@ val alignmentCorpusDirectory = alignmentCorpusLocation.orNull?.let { value ->
     if (candidate.isAbsolute) candidate else alignmentRepositoryRoot.resolve(value)
 } ?: alignmentRepositoryRoot.resolve("artifacts/alignment-corpus")
 
-tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+tasks.withType<Test>().configureEach {
     // Same bounded worker configuration as the locally verified full suite;
     // real-book probes must not compete with multiple default-size workers.
     maxHeapSize = "2g"
@@ -65,10 +66,23 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     outputs.upToDateWhen { writeReaderGolden != "1" }
     outputs.doNotCacheIf("Reference generation must actually execute") { writeReaderGolden == "1" }
     systemProperty("linguareader.repoRoot", alignmentRepositoryRoot.absolutePath)
-    if (alignmentCorpusLocation.isPresent) {
-        systemProperty("linguareader.corpusRoot", alignmentCorpusDirectory.absolutePath)
-    }
     inputs.property("alignmentRepositoryLocation", alignmentRepositoryRoot.absolutePath)
+}
+
+val alignmentCorpusCategory = "com.linguareader.shared.alignment.RequiresAlignmentCorpus"
+
+tasks.named<Test>("test") {
+    useJUnit { excludeCategories(alignmentCorpusCategory) }
+}
+
+tasks.register<Test>("alignmentCorpusTest") {
+    group = "verification"
+    description = "Run the F01–F17 acceptance tests against external alignment corpus inputs"
+    dependsOn(tasks.named("testClasses"))
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnit { includeCategories(alignmentCorpusCategory) }
+    systemProperty("linguareader.corpusRoot", alignmentCorpusDirectory.absolutePath)
     inputs.property("alignmentCorpusLocation", alignmentCorpusDirectory.absolutePath)
     inputs.files(provider {
         // An incorrect root without the manifest must not recursively fingerprint

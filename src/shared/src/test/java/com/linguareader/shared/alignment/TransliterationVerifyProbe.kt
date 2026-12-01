@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **translit 数字的独立验证**（Lead 要求：不采信开发者的自报数字）。
@@ -14,6 +15,7 @@ import kotlin.test.Test
 class TransliterationVerifyProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun verifyTransliterationClaims() {
         val inputs = AlignmentCorpusInputs.requireCase("F16")
         val enChapters = inputs.english

@@ -73,4 +73,7 @@ object TtsPlaybackController {
     /** Settings-sheet save: one replacement action, without preparing the old backend first. */
     fun onCloudSettingsChanged(context: Context, prosodyMode: ProsodyPlanner.Mode? = null) =
         TtsPlaybackService.onCloudSettingsChanged(context, prosodyMode)
+
+    internal fun onBookContextChanged(bookId: String) =
+        TtsPlaybackService.onBookContextChanged(bookId)
 }

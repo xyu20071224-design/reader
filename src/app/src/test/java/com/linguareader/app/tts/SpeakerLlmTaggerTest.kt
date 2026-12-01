@@ -45,10 +45,38 @@ class SpeakerLlmTaggerTest {
     }
 
     @Test
+    fun rosterPrefersLiteralPunctuationBeforeCleaningAnAnswer() {
+        val roster = SpeakerRoster.of(
+            listOf(SpeakerRoster.Entry("Joseph", listOf("J.")), SpeakerRoster.Entry("J"))
+        )
+
+        assertEquals("Joseph", roster.canonical(" j. "))
+        assertEquals("Joseph", roster.canonical("\"J.\""))
+        assertEquals("J", roster.canonical("J"))
+        assertEquals("Joseph", roster.canonical("Joseph."))
+    }
+
+    @Test
     fun rosterPromptListsAliases() {
         val prompt = roster.promptLines()
         assertEquals(listOf("Gandalf（别名：Mithrandir）", "Frodo"), prompt)
         assertTrue(SpeakerRoster.EMPTY.isEmpty)
+    }
+
+    @Test
+    fun rosterRemovesSharedAliasesAndPrefersCanonicalNames() {
+        val roster = SpeakerRoster.of(
+            listOf(
+                SpeakerRoster.Entry("周明", listOf("周老师", "老周", "周青")),
+                SpeakerRoster.Entry("周青", listOf("老周", "周明"))
+            )
+        )
+
+        assertEquals("周明", roster.canonical("周明"))
+        assertEquals("周青", roster.canonical("周青"))
+        assertEquals("周明", roster.canonical("周老师"))
+        assertNull(roster.canonical("老周"))
+        assertEquals(listOf("周明（别名：周老师）", "周青"), roster.promptLines())
     }
 
     // ── alignment / validation ────────────────────────────────────────────

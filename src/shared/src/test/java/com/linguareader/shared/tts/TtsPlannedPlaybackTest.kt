@@ -30,7 +30,14 @@ class TtsPlannedPlaybackTest {
         override fun speakPlanned(request: PlannedSpeechRequest, utteranceId: String, voice: String?) {
             plans += Call(request, utteranceId, voice)
         }
-        override fun prepareChapter(book: Book, chapter: TtsChapter, onProgress: (Int, Int) -> Unit, onComplete: (Boolean) -> Unit) {
+        override fun prepareChapter(
+            book: Book,
+            chapter: TtsChapter,
+            startSentenceIndex: Int,
+            startSegmentIndex: Int,
+            onProgress: (Int, Int) -> Unit,
+            onComplete: (Boolean) -> Unit
+        ) {
             prepared += configuration
             onComplete(true)
         }
@@ -50,7 +57,7 @@ class TtsPlannedPlaybackTest {
             chapterLoader = { _, _ -> chapter }, isSystemEngine = { true }, onChapterRequest = {},
             onBookSwitched = {}, onProgressSave = { _, _, _ -> }, onState = { states += it },
             dispatcher = StandardTestDispatcher(scope.testScheduler), readerLoadedChapterFor = { 0 },
-            voiceForSpeaker = { speaker, _ -> "voice-$speaker" }
+            voiceForSpeaker = { _, speaker, _ -> "voice-$speaker" }
         )
         val planned get() = fake as Planned
         val state get() = states.last()
