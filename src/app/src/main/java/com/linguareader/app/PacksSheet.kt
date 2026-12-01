@@ -75,7 +75,7 @@ internal fun PacksSheet(
     onVerify: (String) -> Unit,
     /** 7-9：清理未登记目录 / `.tmp` 残留。 */
     onCleanResiduals: () -> Unit,
-    /** 显式获取服务器目录，或由用户选择 GitHub 备用；进入页面不发起请求。 */
+    /** 优先从 GitHub 获取目录，或由用户直接选择服务器；进入页面不发起请求。 */
     onLoadRemotePacks: (Boolean) -> Unit,
     /** Q2-c03：下载并安装选中的远端资源包。 */
     onInstallRemotePack: (RemotePack) -> Unit,
@@ -254,7 +254,7 @@ internal fun PacksContent(
             enabled = !state.remote.loading && state.remote.downloading == null && !state.installing
         )
         LinguaTextButton(
-            text = stringResource(R.string.packs_remote_github),
+            text = stringResource(R.string.packs_remote_server),
             onClick = { onLoadRemotePacks(true) },
             enabled = !state.remote.loading && state.remote.downloading == null && !state.installing
         )

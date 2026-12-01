@@ -34,6 +34,7 @@ import com.linguareader.app.skin.LocalDesignTokens
 import com.linguareader.app.update.ApkInstaller
 import com.linguareader.shared.update.AppUpdatePhase
 import com.linguareader.shared.update.AppUpdateUiState
+import com.linguareader.shared.update.UbuntuPackCatalog
 
 /** Release 页地址（与 GitHubUpdateChecker 的 repo 对应），浏览器跳转用。 */
 private const val RELEASE_PAGE_BASE = "https://github.com/xyu20071224-design/reader/releases/tag/"
@@ -56,7 +57,8 @@ internal fun UpdateSheet(
     onCancelDownload: () -> Unit,
     onRollbackPatch: () -> Unit = {},
     onSourceChange: (String?) -> Unit = {},
-    sourceChangeEnabled: Boolean = true
+    sourceChangeEnabled: Boolean = true,
+    onUbuntuMirrorChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     // 从系统「安装未知应用」授权页返回时要重查授权状态。
@@ -75,6 +77,7 @@ internal fun UpdateSheet(
             update = update,
             canInstall = canInstall,
             onAutoCheckChange = onAutoCheckChange,
+            onUbuntuMirrorChange = onUbuntuMirrorChange,
             onCheckNow = onCheckNow,
             onDownload = onDownload,
             onCancelDownload = onCancelDownload,
@@ -117,7 +120,8 @@ internal fun ColumnScope.UpdateSheetContent(
     onRollbackPatch: () -> Unit = {},
     onRestartApp: () -> Unit = {},
     onSourceChange: (String?) -> Unit = {},
-    sourceChangeEnabled: Boolean = true
+    sourceChangeEnabled: Boolean = true,
+    onUbuntuMirrorChange: (Boolean) -> Unit = {}
 ) {
     val t = LocalDesignTokens.current
 
@@ -150,6 +154,12 @@ internal fun ColumnScope.UpdateSheetContent(
         subtitle = stringResource(R.string.update_auto_check_hint),
         checked = update.autoCheckEnabled,
         onCheckedChange = onAutoCheckChange
+    )
+    SettingRow(
+        title = stringResource(R.string.update_mirror_label),
+        subtitle = stringResource(R.string.update_mirror_hint, UbuntuPackCatalog.ORIGIN),
+        checked = update.ubuntuMirrorEnabled,
+        onCheckedChange = onUbuntuMirrorChange
     )
 
     Spacer(Modifier.height(t.spacing.s))

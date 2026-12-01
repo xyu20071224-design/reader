@@ -3,6 +3,7 @@ package com.linguareader.app.update
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.linguareader.shared.update.GitHubReleaseParser
+import com.linguareader.shared.update.AppUpdateInfo
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -11,6 +12,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.net.ServerSocket
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.File
+import java.security.MessageDigest
 import kotlin.concurrent.thread
 
 /**
@@ -23,6 +28,53 @@ import kotlin.concurrent.thread
 class AppUpdateRepositoryDownloadTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    /** Logical HTTPS primary, with only its transport replaced by an actual local HTTP server. */
+    private fun localRepository(localUrl: String) = AppUpdateRepository(context) { source ->
+        localConnection(source, localUrl)
+    }
+
+    private fun localConnection(source: String, localUrl: String): HttpURLConnection {
+        val local = URL(localUrl).openConnection() as HttpURLConnection
+        return object : HttpURLConnection(URL(source)) {
+            override fun connect() = local.connect()
+            override fun disconnect() = local.disconnect()
+            override fun usingProxy() = false
+            override fun getResponseCode() = local.responseCode
+            override fun getInputStream() = local.inputStream
+            override fun getHeaderField(name: String?) = local.getHeaderField(name)
+        }
+    }
+
+    @Test
+    fun `APK repository uses explicit mirror setting and verified API metadata`() = runBlocking {
+        val payload = "complete APK test fixture".toByteArray()
+        val (server, port) = serveOnce("200 OK", payload)
+        val primary = "https://github.com/xyu20071224-design/reader/releases/download/v9.0.0/reader.apk"
+        val calls = mutableListOf<String>()
+        AppUpdateSettings.save(context, AppUpdateSettings(ubuntuMirrorEnabled = true))
+        val directory = context.getExternalFilesDir("updates")!!.apply { mkdirs() }
+        val existing = File(directory, "reader.apk").apply { writeText("previous verified download") }
+        val repo = AppUpdateRepository(context) { source ->
+            calls += source
+            if (source == primary) object : HttpURLConnection(URL(source)) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getResponseCode() = 503
+            } else localConnection(source, "http://127.0.0.1:$port/mirror.apk")
+        }
+        try {
+            val digest = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+            val info = AppUpdateInfo("v9.0.0", "9.0.0", "reader.apk", primary, "", "",
+                bytes = payload.size.toLong(), sha256 = digest)
+            val downloaded = repo.download(info) { _, _ -> }.getOrThrow()
+            assertEquals(listOf(primary, UbuntuReleaseMirror.resolve(primary)), calls)
+            assertArrayEquals(payload, downloaded.readBytes())
+            assertEquals("previous verified download", existing.readText())
+            assertEquals("updates", downloaded.parentFile!!.name)
+        } finally { server.close() }
+    }
 
     /**
      * 起一个「只应答一次」的最小 HTTP 服务器。
@@ -62,8 +114,8 @@ class AppUpdateRepositoryDownloadTest {
         val payload = ByteArray(64 * 1024) { (it % 251).toByte() }
         val (server, port) = serveOnce("200 OK", payload)
         try {
-            val url = "http://127.0.0.1:$port/pack.lrpack"
-            val repo = AppUpdateRepository(context)
+            val url = "https://github.com/xyu20071224-design/reader/releases/download/v1.0.0/test-pack.lrpack"
+            val repo = localRepository("http://127.0.0.1:$port/pack.lrpack")
             var lastReported = 0L
 
             val file = repo.downloadPack(
@@ -84,8 +136,9 @@ class AppUpdateRepositoryDownloadTest {
     fun `downloadPack fails on http error and leaves no partial file`() = runBlocking {
         val (server, port) = serveOnce("404 Not Found", ByteArray(0))
         try {
-            val url = "http://127.0.0.1:$port/missing.lrpack"
-            val repo = AppUpdateRepository(context)
+            val url = "https://github.com/xyu20071224-design/reader/releases/download/v1.0.0/missing.lrpack"
+            val repo = localRepository("http://127.0.0.1:$port/missing.lrpack")
+            val before = context.getExternalFilesDir("packs-download")?.listFiles().orEmpty().toSet()
 
             val result = repo.downloadPack(
                 GitHubReleaseParser.PackAsset("missing.lrpack", url, 0L)
@@ -95,8 +148,8 @@ class AppUpdateRepositoryDownloadTest {
             val leftovers = context.getExternalFilesDir("packs-download")
                 ?.listFiles()
                 .orEmpty()
-                .map { it.name }
-            assertTrue("失败不得留下半截文件：$leftovers", leftovers.none { it == "missing.lrpack" })
+                .toSet()
+            assertEquals("失败不得留下任何命名的半截文件", before, leftovers)
         } finally {
             server.close()
         }

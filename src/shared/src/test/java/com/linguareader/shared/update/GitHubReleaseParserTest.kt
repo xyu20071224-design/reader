@@ -95,4 +95,21 @@ class GitHubReleaseParserTest {
         assertTrue(GitHubReleaseParser.parsePackAssets(sample).isEmpty())
         assertTrue(GitHubReleaseParser.parsePackAssets("").isEmpty())
     }
+
+    @Test
+    fun `carries only a complete SHA256 API digest and exact long size`() {
+        val digest = "A1".repeat(32)
+        val body = sample.replace("\"name\": \"LinguaReader-v1.6.0.apk\",",
+            "\"name\": \"LinguaReader-v1.6.0.apk\", \"size\": 3221225472, \"digest\": \"sha256:$digest\",")
+        val parsed = GitHubReleaseParser.parse(body)!!
+        assertEquals(3221225472L, parsed.bytes)
+        assertEquals(digest.lowercase(), parsed.sha256)
+        for (invalid in listOf("sha256:abc", "sha1:${"a".repeat(64)}", "sha256:${"g".repeat(64)}", "")) {
+            assertNull(GitHubReleaseParser.parse(body.replace("sha256:$digest", invalid))!!.sha256)
+        }
+        val packs = GitHubReleaseParser.parsePackAssets(packSample.replace("\"size\": 1024",
+            "\"size\": 1024, \"digest\": \"sha256:$digest\""))
+        assertEquals(digest.lowercase(), packs.first().sha256)
+        assertNull(packs.last().sha256)
+    }
 }

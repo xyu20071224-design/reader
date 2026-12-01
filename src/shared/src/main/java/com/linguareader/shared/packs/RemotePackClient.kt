@@ -1,6 +1,7 @@
 package com.linguareader.shared.packs
 
 import com.linguareader.shared.update.ReleaseContentLength
+import com.linguareader.shared.update.UbuntuPackCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -56,9 +57,15 @@ class RemotePackClient(
         }
 
     suspend fun download(pack: RemotePack, directory: File, onProgress: (Long, Long) -> Unit = { _, _ -> }): Result<File> =
+        download(pack, directory, approvedUbuntuOnly = false, onProgress)
+
+    suspend fun downloadApprovedUbuntu(pack: RemotePack, directory: File, onProgress: (Long, Long) -> Unit): Result<File> =
+        download(pack, directory, approvedUbuntuOnly = true, onProgress)
+
+    private suspend fun download(pack: RemotePack, directory: File, approvedUbuntuOnly: Boolean, onProgress: (Long, Long) -> Unit): Result<File> =
         withContext(Dispatchers.IO) {
             result {
-                RemotePackCatalog.validate(pack)
+                if (approvedUbuntuOnly) UbuntuPackCatalog.validate(pack) else RemotePackCatalog.validate(pack)
                 check(directory.isDirectory || directory.mkdirs() || directory.isDirectory) { "无法创建资源下载目录" }
                 val root = directory.canonicalFile
                 // The digest binds the partial to exact content, independent of selected mirror/name.
@@ -77,7 +84,7 @@ class RemotePackClient(
                         for (url in listOf(pack.downloadUrl) + pack.mirrors) {
                             coroutineContext.ensureActive()
                             try {
-                                downloadFrom(pack, url, partial, onProgress)
+                                downloadFrom(pack, url, partial, !approvedUbuntuOnly, onProgress)
                                 if (!validFile(partial, pack)) throw InvalidDownload("资源包大小或 SHA-256 校验失败")
                                 verifyCatalogIdentity(partial, pack)
                                 coroutineContext.ensureActive()
@@ -98,7 +105,7 @@ class RemotePackClient(
             }
         }
 
-    private suspend fun downloadFrom(pack: RemotePack, url: String, partial: File, progress: (Long, Long) -> Unit) {
+    private suspend fun downloadFrom(pack: RemotePack, url: String, partial: File, followRedirects: Boolean, progress: (Long, Long) -> Unit) {
         if (pack.sha256 == null || partial.length() > pack.bytes) check(!partial.exists() || partial.delete()) { "无法重置下载断点" }
         var offset = if (pack.sha256 != null) partial.length() else 0L
         if (offset == pack.bytes) {
@@ -106,7 +113,7 @@ class RemotePackClient(
             check(partial.delete()) { "无法重置无效下载断点" }
             offset = 0
         }
-        val connection = open(url, offset)
+        val connection = open(url, offset, followRedirects)
         try {
             val code = connection.responseCode
             if (code != 200 && code != 206) throw IOException("下载失败（HTTP $code）")
@@ -144,7 +151,7 @@ class RemotePackClient(
         } finally { connection.disconnect() }
     }
 
-    private suspend fun open(initialUrl: String, offset: Long = 0): HttpURLConnection {
+    private suspend fun open(initialUrl: String, offset: Long = 0, followRedirects: Boolean = true): HttpURLConnection {
         var url = RemotePackCatalog.validateUrl(initialUrl)
         val initialOrigin = origin(url)
         repeat(6) { redirects ->
@@ -158,6 +165,10 @@ class RemotePackClient(
                 connection.setRequestProperty("User-Agent", "LinguaReader")
                 connection.setRequestProperty("Accept-Encoding", "identity")
                 if (offset > 0) connection.setRequestProperty("Range", "bytes=$offset-")
+                if (!followRedirects) {
+                    check(connection.url.toString() == initialUrl) { "资源下载地址已改变" }
+                    return connection // The caller accepts only 200 or a validated 206 response.
+                }
                 if (connection.responseCode !in listOf(301, 302, 303, 307, 308)) return connection
                 check(redirects < 5) { "资源地址重定向过多" }
                 val location = connection.getHeaderField("Location") ?: throw IOException("下载重定向缺少地址")

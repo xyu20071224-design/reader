@@ -36,6 +36,15 @@ class BookDeletionCascadeTest {
 
     private val context: Application = ApplicationProvider.getApplicationContext()
 
+    @Test fun corruptSyncStateDoesNotCrashStartupOrOverwriteTheOriginal() {
+        val corrupt = File(context.filesDir, "sync/state-v2.json").apply { parentFile.mkdirs(); writeText("{broken fixture") }
+        val viewModel = AppViewModel(context)
+        val prefix = context.getString(R.string.deletion_sync_state_unreadable, "")
+        pump { !viewModel.state.value.syncDetailLoading && viewModel.state.value.syncStatus?.startsWith(prefix) == true }
+        assertEquals("{broken fixture", corrupt.readText())
+        assertFalse(viewModel.state.value.syncDetailLoading)
+    }
+
     /** 生产形态：extractedDir 就是 books/<id> 本身（EpubImporter.kt:19-20），metadata.json 在其中。 */
     private fun book(id: String, translationId: String = "trans-$id"): Book = Book(
         id = id,
@@ -279,5 +288,25 @@ class BookDeletionCascadeTest {
             root.canonicalPath.startsWith(context.filesDir.canonicalPath + File.separator)
         }
         assertTrue("这些存储的根不在 filesDir 下：$outside", outside.isEmpty())
+    }
+
+    @Test
+    fun failedBookOwnerIsReportedWithoutPretendingFullSuccessOrTouchingAnotherBook() {
+        val target = book("cascade-partial-target")
+        val other = book("cascade-partial-other")
+        seed(target)
+        seed(other)
+        val viewModel = AppViewModel(context)
+        pump { !viewModel.state.value.loading }
+        val expected = context.getString(
+            R.string.notice_book_delete_partial,
+            target.title,
+            context.getString(R.string.deletion_store_books)
+        )
+        viewModel.deleteBook(target.copy(extractedDir = other.extractedDir))
+        pump { viewModel.state.value.notice == expected }
+        assertEquals(expected, viewModel.state.value.notice)
+        assertTrue(File(other.extractedDir, "chapter1.xhtml").isFile)
+        assertTrue(File(target.extractedDir, "chapter1.xhtml").isFile)
     }
 }

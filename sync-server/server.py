@@ -30,7 +30,32 @@ PBKDF2_ITERATIONS = 210_000
 TOKEN_BYTES = 32
 READ_CHUNK = 256 * 1024
 MAX_JSON_BYTES = 8 * 1024 * 1024
-COLLECTIONS = ("progress", "vocabulary", "glossary", "preference")
+COLLECTIONS = ("progress", "vocabulary", "glossary", "preference", "deletion")
+CAPABILITIES = ["scoped-deletion-v1"]
+
+
+def deletion_id(collection: str, rid: str, book_id: str) -> str:
+    return hashlib.sha256((collection + "/" + rid + "\0" + book_id).encode("utf-8")).hexdigest()
+
+
+def validates_deletion(rid: str, updated_at: int, deleted_at: int, payload: dict) -> bool:
+    target = payload.get("collection")
+    target_id = payload.get("id")
+    book_id = payload.get("bookId")
+    wide = payload.get("bookWide", False)
+    return (target in ("progress", "vocabulary") and isinstance(target_id, str) and bool(target_id)
+            and isinstance(book_id, str) and bool(book_id) and isinstance(wide, bool)
+            and (not wide or (target == "vocabulary" and target_id == "*"))
+            and updated_at > 0 and deleted_at == updated_at
+            and rid == deletion_id(target, target_id, book_id))
+
+
+def fact_blocks(fact: dict, collection: str, rid: str, updated_at: int, payload: dict) -> bool:
+    p = fact["payload"]
+    book_id = payload.get("bookId", rid if collection == "progress" else "")
+    return (p.get("collection") == collection and p.get("bookId") == book_id
+            and (p.get("id") == rid or p.get("bookWide") is True)
+            and fact["updatedAt"] >= updated_at)
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -210,7 +235,7 @@ class Store:
 
     def apply_changes(self, user_id: str, incoming: list) -> dict:
         applied, conflicts = [], []
-        with self._lock:
+        with self._lock, self.db:
             for raw in incoming:
                 collection = raw.get("collection")
                 rid = raw.get("id")
@@ -223,6 +248,19 @@ class Store:
                 payload = raw.get("payload")
                 if not isinstance(payload, dict):
                     raise SyncError(400, "bad_payload", "payload must be a JSON object")
+                if collection == "vocabulary" and deleted_at > 0:
+                    raise SyncError(400, "unsafe_global_delete", "use source-scoped deletion facts")
+                if collection == "deletion" and not validates_deletion(rid, updated_at, deleted_at, payload):
+                    raise SyncError(400, "invalid_deletion", "invalid scoped deletion identity or payload")
+                if collection in ("progress", "vocabulary") and deleted_at == 0:
+                    barriers = self.db.execute(
+                        "SELECT * FROM records WHERE user_id = ? AND collection = 'deletion'", (user_id,)
+                    ).fetchall()
+                    blocked = [self._record(r) for r in barriers
+                               if fact_blocks(self._record(r), collection, rid, updated_at, payload)]
+                    if blocked:
+                        conflicts.append(max(blocked, key=lambda f: f["updatedAt"]))
+                        continue
                 existing = self.db.execute(
                     "SELECT * FROM records WHERE user_id = ? AND collection = ? AND id = ?",
                     (user_id, collection, rid),
@@ -243,6 +281,17 @@ class Store:
                     "collection": collection, "id": rid, "updatedAt": updated_at,
                     "deletedAt": deleted_at, "payload": payload, "serverSeq": seq,
                 })
+                if collection == "deletion":
+                    # Facts remain forever. Remove only covered user records, never book bodies/blobs.
+                    candidates = self.db.execute(
+                        "SELECT * FROM records WHERE user_id = ? AND collection = ?",
+                        (user_id, payload["collection"]),
+                    ).fetchall()
+                    fact = {"updatedAt": updated_at, "payload": payload}
+                    for row in candidates:
+                        if fact_blocks(fact, row["collection"], row["id"], row["updated_at"], json.loads(row["payload"])):
+                            self.db.execute("DELETE FROM records WHERE user_id = ? AND collection = ? AND id = ?",
+                                            (user_id, row["collection"], row["id"]))
             self.db.commit()
             top = self.db.execute("SELECT seq_counter FROM users WHERE id = ?", (user_id,)).fetchone()
         return {"applied": applied, "conflicts": conflicts, "nextSeq": int(top["seq_counter"])}
@@ -436,7 +485,7 @@ class Handler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query)
         try:
             if path == "/api/v1/health" and method in ("GET", "HEAD"):
-                return self._send_json(200, {"status": "ok", "version": PROTOCOL_VERSION})
+                return self._send_json(200, {"status": "ok", "version": PROTOCOL_VERSION, "capabilities": CAPABILITIES})
             if path == "/api/v1/auth/register" and method == "POST":
                 return self._register()
             if path == "/api/v1/auth/login" and method == "POST":

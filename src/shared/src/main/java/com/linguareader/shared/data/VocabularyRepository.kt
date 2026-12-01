@@ -3,7 +3,6 @@ package com.linguareader.shared.data
 import com.linguareader.shared.app.AppContext
 import com.linguareader.shared.ai.AiLookupResult
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -12,12 +11,31 @@ import java.util.Locale
 
 data class VocabularySurfaceFormsUpdate(val savedWords: List<SavedWord>, val changed: Boolean)
 
-class VocabularyRepository(private val appContext: AppContext) : BookScopedStore {
+class VocabularyRepository(
+    private val appContext: AppContext,
+    private val replaceDeletionFile: (File, File) -> Unit = BookDeletionPaths::replaceFileAtomically
+) : BookScopedStore {
     private val vocabularyFile = File(appContext.filesDir, "vocabulary.json")
-    private val mutex = Mutex()
+    private val mutex = RepositoryFileLocks.forFile(vocabularyFile)
 
     suspend fun load(): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock { read() }
+    }
+
+    internal suspend fun loadForSync(): List<SavedWord> = withContext(Dispatchers.IO) { mutex.withLock { readForDeletion() } }
+
+    /** Version/owner predicate and write use one path-wide critical section. */
+    internal suspend fun updateFromSync(id: String, transform: (SavedWord?) -> SavedWord?) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = readForDeletion(); val old = current.firstOrNull { it.id == id }; val next = transform(old)
+            if (old == next) return@withLock
+            writeForDeletion(current.filterNot { it.id == id } + listOfNotNull(next))
+        }
+    }
+
+    /** Destructive confirmation must not mistake an unreadable vocabulary file for zero words. */
+    suspend fun countForBook(bookId: String): Int = withContext(Dispatchers.IO) {
+        mutex.withLock { readForDeletion().count { it.bookId == bookId } }
     }
 
     suspend fun save(
@@ -135,12 +153,12 @@ class VocabularyRepository(private val appContext: AppContext) : BookScopedStore
      */
     override fun orphans(books: List<Book>): List<File> = emptyList()
 
-    suspend fun removeByBook(bookId: String): List<SavedWord> = withContext(Dispatchers.IO) {
+    suspend fun removeByBook(bookId: String, through: Long = Long.MAX_VALUE): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val current = read()
+            val current = readForDeletion()
             if (bookId.isBlank()) return@withLock sorted(current)
-            val remaining = current.filterNot { it.bookId == bookId }
-            if (remaining.size != current.size) write(remaining)
+            val remaining = current.filterNot { it.bookId == bookId && maxOf(it.updatedAt, it.addedAt) <= through }
+            if (remaining.size != current.size) writeForDeletion(remaining)
             sorted(remaining)
         }
     }
@@ -183,6 +201,22 @@ class VocabularyRepository(private val appContext: AppContext) : BookScopedStore
             val array = JSONArray(vocabularyFile.readText())
             (0 until array.length()).map { SavedWord.fromJson(array.getJSONObject(it)) }
         }.getOrElse { emptyList() }
+    }
+
+    private fun readForDeletion(): List<SavedWord> {
+        if (!vocabularyFile.exists()) return emptyList()
+        val array = JSONArray(vocabularyFile.readText())
+        return (0 until array.length()).map { SavedWord.fromJson(array.getJSONObject(it)) }
+    }
+
+    private fun writeForDeletion(words: List<SavedWord>) {
+        val temp = File.createTempFile("vocabulary-deletion-", ".tmp", vocabularyFile.parentFile)
+        try {
+            temp.writeText(JSONArray().apply { words.forEach { put(it.toJson()) } }.toString())
+            replaceDeletionFile(temp, vocabularyFile)
+        } finally {
+            temp.delete()
+        }
     }
 
     private fun write(words: List<SavedWord>) {

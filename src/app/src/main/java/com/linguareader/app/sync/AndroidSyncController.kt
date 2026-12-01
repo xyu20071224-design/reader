@@ -10,6 +10,7 @@ import com.linguareader.shared.sync.BookSourceFile
 import com.linguareader.shared.sync.FileSyncStateStore
 import com.linguareader.shared.sync.HttpSyncApi
 import com.linguareader.shared.sync.LocalSyncSource
+import com.linguareader.shared.sync.BookDeletionSync
 import com.linguareader.shared.sync.SyncCollections
 import com.linguareader.shared.sync.SyncCoordinator
 import com.linguareader.shared.sync.SyncErrorKind
@@ -34,7 +35,9 @@ class AndroidSyncController(context: Context) {
     /** 与书库/生词本 facade 共用同一批文件（都落在 filesDir）。 */
     val library = LibraryRepository(appContext)
     val vocabulary = VocabularyRepository(appContext)
-    private val source = LocalSyncSource(library, vocabulary)
+    private val source = LocalSyncSource(library, vocabulary, stateStore)
+    /** Durable deletion capture uses the same repositories/state; never invokes the network. */
+    val deletions = BookDeletionSync(library, vocabulary, stateStore)
 
     fun settings(): SyncSettings = SyncSettings.load(prefs)
 

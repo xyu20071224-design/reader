@@ -1,5 +1,6 @@
 package com.linguareader.app.packs
 
+import com.linguareader.app.update.downloadReleaseAssetWithFallback
 import com.linguareader.shared.packs.RemotePack
 import com.linguareader.shared.packs.RemotePackCatalog
 import com.linguareader.shared.packs.RemotePackClient
@@ -8,6 +9,10 @@ import com.linguareader.shared.update.HttpReleaseTransport
 import com.linguareader.shared.update.ReleaseAsset
 import com.linguareader.shared.update.ReleaseHttpTransport
 import com.linguareader.shared.update.ReleaseSource
+import com.linguareader.shared.update.ReleaseTransportException
+import com.linguareader.shared.update.ReleaseUrlPolicy
+import com.linguareader.shared.update.ReleaseUrls
+import com.linguareader.shared.update.UbuntuPackCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -16,31 +21,43 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
 
-/** Resource discovery is independent from APK releases, update preferences and release history. */
+/** A manual discovery authorizes downloads only for its selected catalog and fallback policy. */
 internal class RemotePacksRepository(
     private val directory: File,
     private val server: Server,
     private val github: ReleaseSource = GitHubReleaseSource(),
-    private val githubTransport: ReleaseHttpTransport = HttpReleaseTransport()
+    private val githubTransport: ReleaseHttpTransport = HttpReleaseTransport(),
+    private val ubuntuTransport: ReleaseHttpTransport = HttpReleaseTransport(followRedirects = false)
 ) {
     interface Server {
-        suspend fun catalog(): List<RemotePack>
-        suspend fun download(pack: RemotePack, directory: File, progress: (Long, Long) -> Unit): File
+        suspend fun catalog(approvedUbuntuOnly: Boolean): List<RemotePack>
+        suspend fun download(pack: RemotePack, directory: File, approvedUbuntuOnly: Boolean, progress: (Long, Long) -> Unit): File
     }
 
     class CatalogServer(
         private val appVersion: Int,
         private val url: String = RemotePackCatalog.DEFAULT_URL,
-        private val client: RemotePackClient = RemotePackClient()
+        private val client: RemotePackClient = RemotePackClient(),
+        private val approvedTransport: ReleaseHttpTransport = HttpReleaseTransport(followRedirects = false)
     ) : Server {
-        override suspend fun catalog(): List<RemotePack> = client.fetchCatalog(appVersion, url).getOrThrow()
-        override suspend fun download(pack: RemotePack, directory: File, progress: (Long, Long) -> Unit): File =
-            client.download(pack, directory, progress).getOrThrow()
+        override suspend fun catalog(approvedUbuntuOnly: Boolean): List<RemotePack> {
+            if (!approvedUbuntuOnly) return client.fetchCatalog(appVersion, url).getOrThrow()
+            val endpoint = UbuntuPackCatalog.ENDPOINT
+            val response = approvedTransport.text(endpoint, ReleaseUrlPolicy { it == endpoint },
+                UbuntuPackCatalog.MAX_CATALOG_BYTES.toLong())
+            require(response.finalUrl == endpoint) { "Ubuntu 资源目录地址已改变" }
+            return UbuntuPackCatalog.parsePacks(response.body, appVersion)
+        }
+
+        override suspend fun download(pack: RemotePack, directory: File, approvedUbuntuOnly: Boolean, progress: (Long, Long) -> Unit): File =
+            if (approvedUbuntuOnly) client.downloadApprovedUbuntu(pack, directory, progress).getOrThrow()
+            else client.download(pack, directory, progress).getOrThrow()
     }
 
     private class Selection(
         val origin: RemotePackOrigin,
         val packs: List<RemotePack>,
+        val allowUbuntu: Boolean,
         val releaseAssets: Map<RemotePack, ReleaseAsset> = emptyMap()
     )
     private class State(val generation: Long, val selection: Selection? = null)
@@ -65,29 +82,63 @@ internal class RemotePacksRepository(
         }
     }
 
-    suspend fun load(origin: RemotePackOrigin): Result<List<RemotePack>> {
+    suspend fun load(origin: RemotePackOrigin): Result<List<RemotePack>> = discover {
+        if (origin == RemotePackOrigin.SERVER) serverSelection(false) else githubSelection(false)
+    }.map { it.second }
+
+    suspend fun loadPreferred(allowUbuntu: Boolean): Result<Pair<RemotePackOrigin, List<RemotePack>>> = discover { request ->
+        val primary = try {
+            githubSelection(allowUbuntu)
+        } catch (failure: ReleaseTransportException) {
+            if (!allowUbuntu) throw failure
+            null
+        }
+        if (primary != null && (!allowUbuntu || primary.packs.isNotEmpty())) primary else {
+            coroutineContext.ensureActive()
+            check(state.get() === request) { "Resource source changed; refresh the list" }
+            serverSelection(true)
+        }
+    }
+
+    private suspend fun serverSelection(approvedUbuntuOnly: Boolean): Selection {
+        val packs = server.catalog(approvedUbuntuOnly).map { it.copy(mirrors = it.mirrors.toList()) }
+        if (approvedUbuntuOnly) packs.forEach(UbuntuPackCatalog::validate)
+        return Selection(RemotePackOrigin.SERVER, packs, approvedUbuntuOnly)
+    }
+
+    private suspend fun githubSelection(allowUbuntu: Boolean): Selection {
+        require(github.id == "github:${ReleaseUrls.REPOSITORY}") { "Unexpected GitHub release source" }
+        val release = github.latestRelease()
+        require(!allowUbuntu || release == null || (!release.draft && !release.prerelease)) {
+            "GitHub latest release is not a published stable release"
+        }
+        val assets = if (release == null || release.draft || release.prerelease) emptyList() else
+            release.assets.filter { it.name.endsWith(".lrpack", ignoreCase = true) }
+        val pairs = assets.mapNotNull { asset ->
+            require(asset.sourceId == github.id && asset.transportUrl == asset.canonicalUrl &&
+                ReleaseUrls.canonicalAsset(asset.canonicalUrl, release?.tag, asset.name)) {
+                "Resource belongs to another source"
+            }
+            val bytes = asset.bytes?.takeIf { it > 0 } ?: return@mapNotNull null
+            val pack = RemotePack(asset.name, asset.canonicalUrl, bytes, asset.sha256)
+            RemotePackCatalog.validate(pack)
+            pack to asset
+        }
+        require(!allowUbuntu || assets.isEmpty() || pairs.isNotEmpty()) { "GitHub resource size is missing" }
+        require(pairs.map { it.first.name }.distinct().size == pairs.size) { "Duplicate resource names" }
+        return Selection(RemotePackOrigin.GITHUB, pairs.map { it.first }, allowUbuntu, pairs.toMap())
+    }
+
+    private suspend fun discover(select: suspend (State) -> Selection): Result<Pair<RemotePackOrigin, List<RemotePack>>> {
         val request = begin()
         return try {
-            val selected = if (origin == RemotePackOrigin.SERVER) {
-                Selection(origin, server.catalog().map { it.copy(mirrors = it.mirrors.toList()) })
-            } else {
-                val release = github.latestRelease()
-                val assets = if (release == null || release.draft || release.prerelease) emptyList() else
-                    release.assets.filter { it.name.endsWith(".lrpack", ignoreCase = true) && (it.bytes ?: 0) > 0 }
-                val pairs = assets.map { asset ->
-                    require(asset.sourceId == github.id) { "Resource belongs to another source" }
-                    val pack = RemotePack(asset.name, asset.canonicalUrl, requireNotNull(asset.bytes), asset.sha256)
-                    RemotePackCatalog.validate(pack)
-                    pack to asset
-                }
-                require(pairs.map { it.first.name }.distinct().size == pairs.size) { "Duplicate resource names" }
-                Selection(origin, pairs.map { it.first }, pairs.toMap())
-            }
+            coroutineContext.ensureActive()
+            val selected = select(request)
             coroutineContext.ensureActive()
             check(state.compareAndSet(request, State(request.generation, selected))) {
                 "Resource source changed; refresh the list"
             }
-            Result.success(selected.packs.map { it.copy(mirrors = it.mirrors.toList()) })
+            Result.success(selected.origin to selected.packs.map { it.copy(mirrors = it.mirrors.toList()) })
         } catch (cancelled: CancellationException) {
             clear(request.generation)
             throw cancelled
@@ -97,11 +148,10 @@ internal class RemotePacksRepository(
         }
     }
 
-    suspend fun download(pack: RemotePack, onProgress: (Long, Long) -> Unit): Result<File> =
-        withContext(Dispatchers.IO) {
-            var completed: File? = null
-            var ownsTemporary = false
-            try {
+    suspend fun download(pack: RemotePack, onProgress: (Long, Long) -> Unit): Result<File> {
+        var temporary: File? = null
+        return try {
+            val file = withContext(Dispatchers.IO) {
                 val snapshot = state.get()
                 val selected = requireNotNull(snapshot.selection) { "Refresh the resource list before downloading" }
                 val owned = requireNotNull(selected.packs.firstOrNull { it == pack }) {
@@ -112,23 +162,25 @@ internal class RemotePacksRepository(
                     if (state.get() !== snapshot) throw CancellationException("Resource source changed")
                     onProgress(done, total)
                 }
-                completed = if (selected.origin == RemotePackOrigin.SERVER) {
-                    server.download(owned, File(directory, "server"), progress)
+                val completed = if (selected.origin == RemotePackOrigin.SERVER) {
+                    server.download(owned, File(directory, "server"), selected.allowUbuntu, progress)
                 } else {
-                    ownsTemporary = true
-                    githubTransport.download(requireNotNull(selected.releaseAssets[owned]), File(directory, "github"),
-                        github.assetPolicy, RemotePackCatalog.MAX_PACK_BYTES, progress)
+                    downloadReleaseAssetWithFallback(githubTransport, ubuntuTransport, github,
+                        requireNotNull(selected.releaseAssets[owned]), File(directory, "github"), RemotePackCatalog.MAX_PACK_BYTES,
+                        { selected.allowUbuntu && state.get() === snapshot }, progress).also { temporary = it }
                 }
                 coroutineContext.ensureActive()
                 check(state.get() === snapshot) { "Resource source changed; refresh the list" }
-                Result.success(requireNotNull(completed))
-            } catch (cancelled: CancellationException) {
-                // Server files are content-addressed caches shared by later requests.
-                if (ownsTemporary) completed?.delete()
-                throw cancelled
-            } catch (error: Exception) {
-                if (ownsTemporary) completed?.delete()
-                Result.failure(error)
+                completed
             }
+            Result.success(file)
+        } catch (cancelled: CancellationException) {
+            // Only release transports return request-owned files. The server cache is shared.
+            temporary?.delete()
+            throw cancelled
+        } catch (error: Exception) {
+            temporary?.delete()
+            Result.failure(error)
         }
+    }
 }

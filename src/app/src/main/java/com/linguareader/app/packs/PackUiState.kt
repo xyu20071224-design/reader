@@ -152,7 +152,7 @@ enum class RemotePackOrigin { SERVER, GITHUB }
 
 /** Resource discovery is explicit; merely opening this page never starts a request. */
 data class RemotePacksState(
-    val origin: RemotePackOrigin = RemotePackOrigin.SERVER,
+    val origin: RemotePackOrigin = RemotePackOrigin.GITHUB,
     val downloadPercent: Int? = null,
     val loading: Boolean = false,
     val assets: List<RemotePack> = emptyList(),

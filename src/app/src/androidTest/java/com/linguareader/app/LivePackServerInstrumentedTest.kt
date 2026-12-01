@@ -187,7 +187,7 @@ class LivePackServerInstrumentedTest {
                     assertUntouchedRemoteState(viewModel)
                     openResourcePage()
                     compose.onNodeWithText(context.getString(R.string.packs_remote_none_yet)).assertExists()
-                    compose.onNodeWithText(context.getString(R.string.packs_remote_load)).performScrollTo().performClick()
+                    compose.onNodeWithText(context.getString(R.string.packs_remote_server)).performScrollTo().performClick()
                     compose.waitUntil(30_000) {
                         val remote = viewModel.state.value.packs.remote
                         if (!remote.loading && remote.error != null) throw AssertionError(remote.error)

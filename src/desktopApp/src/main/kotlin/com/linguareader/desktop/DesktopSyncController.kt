@@ -76,7 +76,7 @@ class DesktopSyncController(
     private fun coordinator(): SyncCoordinator {
         val current = settings
         val api = HttpSyncApi(current.serverUrl, pinnedCertSha256 = current.pinnedCertSha256)
-        return SyncCoordinator(api, LocalSyncSource(library, vocabulary), stateStore, secrets)
+        return SyncCoordinator(api, LocalSyncSource(library, vocabulary, stateStore), stateStore, secrets)
     }
 
     private fun run(busyText: String, block: suspend (SyncCoordinator) -> String) {

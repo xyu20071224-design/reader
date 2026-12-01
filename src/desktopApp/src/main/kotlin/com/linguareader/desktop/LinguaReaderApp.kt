@@ -2,6 +2,7 @@ package com.linguareader.desktop
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.darkColorScheme
@@ -13,6 +14,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +33,10 @@ import com.linguareader.shared.tts.TtsPlaybackEngine
 import com.linguareader.shared.tts.TtsPlaybackState
 import com.linguareader.shared.data.VocabularyRepository
 import java.io.File
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
  * 桌面版壳（M2 起）。数据目录：`-Dlr.home=<路径>` 优先，否则
@@ -79,6 +85,12 @@ fun main(args: Array<String>) {
         kotlin.system.exitProcess(runSelfTest(args.getOrNull(1)?.let { File(it) }))
     }
     val guiSmoke = args.isNotEmpty() && args[0] == "--guismoke"
+    val readerAcceptanceAuto = args.firstOrNull() == "--reader-acceptance-auto"
+    val readerAcceptance = args.firstOrNull() == "--reader-acceptance" || readerAcceptanceAuto
+    if (readerAcceptance && args.size != 3) {
+        System.err.println("用法：--reader-acceptance[-auto] <固定EPUB绝对路径> <全新隔离数据目录>")
+        kotlin.system.exitProcess(2)
+    }
     if (guiSmoke) {
         // 看门狗：没有显示会话时窗口起不来，别把 CI 挂死。
         Thread {
@@ -87,22 +99,83 @@ fun main(args: Array<String>) {
             kotlin.system.exitProcess(1)
         }.apply { isDaemon = true }.start()
     }
-    val home = resolveHomeDir().apply { mkdirs() }
+    val home = if (readerAcceptance) File(args[2]) else resolveHomeDir()
+    if (readerAcceptance) DesktopReaderAcceptance.prepareDirectory(File(args[1]), home)
+    home.mkdirs()
     val context: AppContext = DesktopAppContext(home)
     val vocabulary = VocabularyRepository(context)
     val library = LibraryRepository(context)
+    val acceptance = if (readerAcceptance) DesktopReaderAcceptance.prepare(File(args[1]), home, library, readerAcceptanceAuto) else null
+    val initialBook = acceptance?.second
     val ttsState = mutableStateOf(TtsPlaybackState())
-    val engine = createDesktopTtsEngine(context, library) { ttsState.value = it }
+    val ttsProgressSaveFailureBookId = mutableStateOf<String?>(null)
+    val ttsProgressNoticeLock = Any()
+    val engine = createDesktopTtsEngine(context, library,
+        onProgressSaveResult = { bookId, failed ->
+            // A late save from the previous book must not replace this book's status.
+            synchronized(ttsProgressNoticeLock) {
+                if (ttsState.value.bookId == bookId) {
+                    ttsProgressSaveFailureBookId.value = if (failed) bookId else null
+                }
+            }
+        },
+        onState = { state ->
+            synchronized(ttsProgressNoticeLock) {
+                if (ttsState.value.bookId != state.bookId) ttsProgressSaveFailureBookId.value = null
+                ttsState.value = state
+            }
+        })
 
-    application {
-        Window(onCloseRequest = ::exitApplication, title = "语境阅读 · 桌面版") {
+    var automaticExitCode = 1
+    application(exitProcessOnExit = !readerAcceptanceAuto) {
+        val closingScope = rememberCoroutineScope()
+        var closing by remember { mutableStateOf(false) }
+        val requestClose: (Boolean?) -> Unit = { runtimeResult ->
+            if (!closing) {
+                closing = true
+                closingScope.launch {
+                    if (readerAcceptanceAuto) {
+                        try {
+                            val session = checkNotNull(acceptance).first
+                            val result = closeDesktopReaderAcceptance(
+                                runtimeResult ?: session.passed,
+                                DesktopReaderLifecycle.flushBeforeExit,
+                                dispose = { withContext(NonCancellable + Dispatchers.IO) { DesktopCefRuntime.dispose() } }
+                            )
+                            val closePassed = session.recordAutomaticClose(result)
+                            automaticExitCode = if (closePassed) 0 else 1
+                        } catch (failure: Exception) {
+                            automaticExitCode = 1
+                            System.err.println("自动验收关闭失败：${failure.message}")
+                        } finally {
+                            exitApplication()
+                        }
+                    } else {
+                        try {
+                            DesktopReaderLifecycle.flushBeforeExit?.invoke()
+                            withContext(Dispatchers.IO) { DesktopCefRuntime.dispose() }
+                            exitApplication()
+                        } catch (failure: Exception) {
+                            closing = false
+                            System.err.println("退出前保存失败：${failure.message}")
+                        }
+                    }
+                }
+            }
+        }
+        LaunchedEffect(readerAcceptanceAuto, acceptance?.first) {
+            if (readerAcceptanceAuto) requestClose(checkNotNull(acceptance).first.awaitRuntimeResult())
+        }
+        Window(onCloseRequest = { requestClose(null) }, title = if (readerAcceptance) "语境阅读 · 真实阅读器验收" else "语境阅读 · 桌面版") {
             LinguaReaderTheme {
                 AppScaffold(
                     context, vocabulary, library, engine, ttsState, home,
+                    initialBook = initialBook,
+                    ttsProgressSaveFailureBookId = ttsProgressSaveFailureBookId.value,
                     onReady = if (guiSmoke) {
                         {
                             println(
-                                "GUISMOKE OK os=" + System.getProperty("os.name") +
+                                "GUISMOKE OK scope=bookshelf-first-frame readerE2E=false os=" + System.getProperty("os.name") +
                                     " java=" + System.getProperty("java.version")
                             )
                             kotlin.system.exitProcess(0)
@@ -114,6 +187,7 @@ fun main(args: Array<String>) {
             }
         }
     }
+    if (readerAcceptanceAuto) kotlin.system.exitProcess(automaticExitCode)
 }
 
 private enum class Pane(val label: String) {
@@ -142,6 +216,8 @@ fun AppScaffold(
     engine: TtsPlaybackEngine,
     ttsState: androidx.compose.runtime.MutableState<TtsPlaybackState>,
     home: File,
+    initialBook: Book? = null,
+    ttsProgressSaveFailureBookId: String? = null,
     /** 首帧就绪回调（--guismoke 用）：窗口真正渲染出来后执行。 */
     onReady: (() -> Unit)? = null
 ) {
@@ -152,7 +228,7 @@ fun AppScaffold(
         }
     }
     var pane by remember { mutableStateOf(Pane.Library) }
-    var reading by remember { mutableStateOf<Book?>(null) }
+    var reading by remember { mutableStateOf(initialBook) }
     val reviewPrefs = remember { context.prefs("review_settings") }
     val syncScope = rememberCoroutineScope()
     val sync = remember { DesktopSyncController(context, library, vocabulary, home, syncScope) }
@@ -164,6 +240,11 @@ fun AppScaffold(
     val packDictionary = remember(packRepository) { DesktopPackDictionary(packRepository) }
     val dictionary: DictionaryDatabase? = remember(packState.registry) {
         packDictionary.takeIf { it.available() }
+    }
+    val deletion = remember(library, vocabulary, engine) {
+        DesktopBookDeletionController(library, vocabulary, beforeDeletion = { book ->
+            if (ttsState.value.bookId == book.id) engine.stop()
+        })
     }
 
     Scaffold { padding ->
@@ -177,16 +258,21 @@ fun AppScaffold(
                         vocabulary = vocabulary,
                         reviewPrefs = reviewPrefs,
                         library = library,
+                        progressScope = syncScope,
                         onBack = { reading = null; pane = Pane.Library }
                     )
                 } else {
-                    ReadingPane(
+                    Column {
+                        Text("纯文本降级 · 不计入真实JCEF验收：${DesktopCefRuntime.failureMessage}",
+                            modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.labelMedium)
+                        ReadingPane(
                         book = reading!!,
                         dictionary = dictionary,
                         vocabulary = vocabulary,
                         reviewPrefs = reviewPrefs,
                         onBack = { reading = null; pane = Pane.Library }
-                    )
+                        )
+                    }
                 }
             }
         } else {
@@ -203,9 +289,9 @@ fun AppScaffold(
                 }
                 Surface(Modifier.fillMaxSize().weight(1f)) {
                     when (pane) {
-                        Pane.Library -> LibraryPane(library) { reading = it }
+                        Pane.Library -> LibraryPane(library, deletion) { reading = it }
                         Pane.Review -> ReviewPane(vocabulary, reviewPrefs)
-                        Pane.Listening -> ListeningPane(context, library, engine, ttsState)
+                        Pane.Listening -> ListeningPane(context, library, engine, ttsState, ttsProgressSaveFailureBookId)
                         Pane.Vocabulary -> VocabularyPane(vocabulary)
                         Pane.Packs -> PacksPane(packs)
                         Pane.Settings -> SettingsPane(reviewPrefs, home, sync)

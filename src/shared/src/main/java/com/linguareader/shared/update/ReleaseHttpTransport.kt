@@ -5,6 +5,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
@@ -13,6 +14,9 @@ import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 data class ReleaseHttpResponse(val body: String, val headers: Map<String, List<String>>, val finalUrl: String)
+
+/** Only remote connection, HTTP status and response stream failures are eligible for fallback. */
+class ReleaseTransportException(message: String, cause: IOException? = null) : IOException(message, cause)
 
 interface ReleaseHttpTransport {
     suspend fun text(url: String, policy: ReleaseUrlPolicy, maxBytes: Long): ReleaseHttpResponse
@@ -27,8 +31,11 @@ interface ReleaseHttpTransport {
 
 /** Bounded, cancellable transfers. A failed validation never exposes a completed asset file. */
 class HttpReleaseTransport(
-    private val connectionFactory: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection }
+    private val connectionFactory: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection },
+    private val followRedirects: Boolean = true
 ) : ReleaseHttpTransport {
+    constructor(connectionFactory: (String) -> HttpURLConnection) : this(connectionFactory, followRedirects = true)
+
     override suspend fun text(url: String, policy: ReleaseUrlPolicy, maxBytes: Long): ReleaseHttpResponse =
         withContext(Dispatchers.IO) {
             require(maxBytes in 1..MAX_METADATA_BYTES)
@@ -37,11 +44,11 @@ class HttpReleaseTransport(
                 val declared = ReleaseContentLength.read(connection).takeIf { it >= 0 }
                 check(declared == null || declared <= maxBytes) { "Release response is too large" }
                 val output = ByteArrayOutputStream()
-                connection.inputStream.use { input ->
+                network { connection.inputStream }.use { input ->
                     val buffer = ByteArray(8192)
                     while (true) {
                         coroutineContext.ensureActive()
-                        val count = input.read(buffer)
+                        val count = network { input.read(buffer) }
                         if (count < 0) break
                         check(output.size().toLong() + count <= maxBytes) { "Release response is too large" }
                         output.write(buffer, 0, count)
@@ -76,11 +83,11 @@ class HttpReleaseTransport(
                 check(asset.bytes == null || declared == null || declared == asset.bytes) { "Asset size mismatch" }
                 val digest = MessageDigest.getInstance("SHA-256")
                 var written = 0L
-                connection.inputStream.use { input -> target.outputStream().use { output ->
+                network { connection.inputStream }.use { input -> target.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         coroutineContext.ensureActive()
-                        val count = input.read(buffer)
+                        val count = network { input.read(buffer) }
                         if (count < 0) break
                         written += count
                         check(written <= maxBytes && (asset.bytes == null || written <= asset.bytes)) { "Asset exceeds declared size" }
@@ -104,7 +111,7 @@ class HttpReleaseTransport(
         repeat(MAX_REDIRECTS + 1) { redirects ->
             coroutineContext.ensureActive()
             require(policy.allows(url)) { "Download URL is outside the selected source" }
-            val connection = connectionFactory(url)
+            val connection = network { connectionFactory(url) }
             try {
                 connection.requestMethod = "GET"
                 connection.instanceFollowRedirects = false
@@ -112,20 +119,27 @@ class HttpReleaseTransport(
                 connection.readTimeout = 30_000
                 connection.setRequestProperty("User-Agent", "LinguaReader")
                 connection.setRequestProperty("Accept", "application/vnd.github+json, application/json, application/octet-stream")
-                val status = connection.responseCode
+                val status = network { connection.responseCode }
                 if (status in setOf(301, 302, 303, 307, 308)) {
+                    check(followRedirects) { "Release source does not allow redirects" }
                     check(redirects < MAX_REDIRECTS) { "Too many release redirects" }
                     val location = requireNotNull(connection.getHeaderField("Location")) { "Release redirect has no location" }
                     url = URL(URL(url), location).toString()
                     connection.disconnect()
                 } else {
-                    check(status == HttpURLConnection.HTTP_OK) { "Release request failed (HTTP $status)" }
+                    if (status != HttpURLConnection.HTTP_OK) throw ReleaseTransportException("Release request failed (HTTP $status)")
                     check(policy.allows(connection.url.toString())) { "Unexpected release response source" }
                     return connection
                 }
             } catch (t: Throwable) { connection.disconnect(); throw t }
         }
         error("Too many release redirects")
+    }
+
+    private inline fun <T> network(block: () -> T): T = try {
+        block()
+    } catch (failure: IOException) {
+        throw ReleaseTransportException(failure.message ?: "Release connection failed", failure)
     }
 
     companion object {

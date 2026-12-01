@@ -8,7 +8,9 @@ import com.linguareader.shared.update.GitHubReleaseSource
 import com.linguareader.shared.update.HttpReleaseTransport
 import com.linguareader.shared.update.ReleaseHttpTransport
 import com.linguareader.shared.update.ReleaseAsset
-import com.linguareader.shared.update.ReleaseContentLength
+import com.linguareader.shared.update.ReleaseTransportException
+import com.linguareader.shared.update.ReleaseUrlPolicy
+import com.linguareader.shared.update.UbuntuPackCatalog
 import com.linguareader.shared.update.ReleaseRecord
 import com.linguareader.shared.update.ReleaseSource
 import com.linguareader.shared.update.ReleaseUrls
@@ -22,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URI
@@ -55,7 +58,11 @@ class AppUpdateRepository(
     private val appContext = context.applicationContext
     private val transport = HttpReleaseTransport(connectionFactory)
     private data class Selection(val source: ReleaseSource, val release: ReleaseRecord, val epoch: Long)
+    private val ubuntuTransport = HttpReleaseTransport(connectionFactory, followRedirects = false)
     private val sourceEpoch = AtomicLong()
+    private val catalogEpoch = AtomicLong()
+    private data class UbuntuSelection(val epoch: Long, val assets: List<GitHubReleaseParser.PackAsset>)
+    @Volatile private var ubuntuSelection: UbuntuSelection? = null
     /** Legacy callers are supported only before this initial GitHub instance starts discovery. */
     @Volatile private var legacyDownloadsAllowed = AppUpdateSettings.load(appContext).catalogUrl == null
     @Volatile private var updateSelection: Selection? = null
@@ -71,7 +78,7 @@ class AppUpdateRepository(
     fun currentSource(): ReleaseSource = sourceFactory(loadSettings(), transport)
 
     /** Changes even when the user switches away and back to the same catalog URL. */
-    fun sourceGeneration(): Long = sourceEpoch.get()
+    fun sourceGeneration(): Long = catalogEpoch.get()
 
     fun setAutoCheck(enabled: Boolean) {
         AppUpdateSettings.save(appContext, loadSettings().copy(autoCheckEnabled = enabled))
@@ -81,9 +88,22 @@ class AppUpdateRepository(
     fun setCatalogUrl(value: String?) {
         val catalog = value?.trim()?.takeIf { it.isNotEmpty() }?.let { URI(it).toASCIIString() }
         catalog?.let { ReleaseUrls.mirror(it) }
-        legacyDownloadsAllowed = false
-        sourceEpoch.incrementAndGet()
         AppUpdateSettings.save(appContext, loadSettings().copy(catalogUrl = catalog))
+        catalogEpoch.incrementAndGet()
+        invalidateDownloads()
+    }
+
+    fun setUbuntuMirror(enabled: Boolean) {
+        val settings = loadSettings()
+        if (settings.ubuntuMirrorEnabled == enabled) return
+        AppUpdateSettings.save(appContext, settings.copy(ubuntuMirrorEnabled = enabled))
+        invalidateDownloads()
+    }
+
+    private fun invalidateDownloads() {
+        sourceEpoch.incrementAndGet()
+        legacyDownloadsAllowed = false
+        ubuntuSelection = null
         updateSelection = null
         packSelection = null
     }
@@ -188,183 +208,148 @@ class AppUpdateRepository(
             } catch (e: Throwable) { file.delete(); throw e }
         }
 
-    /**
-     * 下载 [info] 的 APK 到应用专属外部目录（免存储权限）。已存在的旧文件先删，
-     * 避免半截文件被误安装。进度按百分比回调；协程取消时立刻停止并删掉半截文件。
-     */
     suspend fun download(
         info: AppUpdateInfo,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        info.nativePatch?.let { patch ->
-            return@withContext try { Result.success(downloadNativePatch(patch, onProgress)) }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Result.failure(e) }
-        }
-        updateSelection?.let { selection ->
-            return@withContext try {
-                Result.success(downloadDiscovered(selection, info.downloadUrl,
-                    appContext.getExternalFilesDir("updates") ?: error("外部存储不可用"), MAX_APK_BYTES, onProgress))
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Result.failure(e) }
-        }
-        val epoch = sourceEpoch.get()
-        if (!legacyDownloadAllowed(epoch)) return@withContext Result.failure(
-            IllegalStateException("Refresh the selected source before downloading"))
-        // runCatching/use 的 lambda 不是 suspend，取不到 coroutineContext，
-        // 在 withContext 的 suspend 作用域先捕获再往里传。
-        val activeContext = coroutineContext
-        runCatching {
-            val dir = appContext.getExternalFilesDir("updates")
-                ?: error("外部存储不可用")
-            val target = File(dir, info.apkName)
-            if (target.exists()) target.delete()
-
-            val connection = connectionFactory(info.downloadUrl)
-            try {
-                connection.requestMethod = "GET"
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 30_000
-                connection.instanceFollowRedirects = true
-                if (connection.responseCode !in 200..299) {
-                    error("下载失败（HTTP ${connection.responseCode}）")
-                }
-                val total = ReleaseContentLength.read(connection)
-                val buffer = ByteArray(BUFFER_SIZE)
-                var written = 0L
-                var lastReported = -1
-                connection.inputStream.use { input ->
-                    target.outputStream().use { output ->
-                        while (true) {
-                            activeContext.ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            written += read
-                            if (total > 0) {
-                                val percent = (written * 100 / total).toInt()
-                                if (percent != lastReported) {
-                                    lastReported = percent
-                                    onProgress(written, total)
-                                }
-                            }
-                        }
-                    }
-                }
-                activeContext.ensureActive()
-                check(written > 0) { "下载内容为空" }
-                requireLegacyDownload(epoch)
-                target
-            } catch (t: Throwable) {
-                // 半截 APK 留着只会误导下一次安装，无论失败还是取消都清掉。
-                if (target.exists()) target.delete()
-                throw t
-            } finally {
-                connection.disconnect()
+        try {
+            val patch = info.nativePatch
+            if (patch != null) {
+                Result.success(downloadNativePatch(patch, onProgress))
+            } else {
+                val directory = appContext.getExternalFilesDir("updates") ?: error("外部存储不可用")
+                Result.success(downloadReleaseAsset(updateSelection, info.apkName, info.downloadUrl,
+                    info.bytes, info.sha256, directory, MAX_APK_BYTES, onProgress))
             }
-        }.also { result ->
-            // runCatching 会把取消吞成 failure；取消不是失败，原样抛回结构化并发。
-            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-        }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { Result.failure(failure) }
     }
 
-    /** Q2-c03：列出远端 Release 里的资源包资产。只在用户显式点击「从 GitHub 获取」时调用。 */
-    suspend fun fetchPackAssets(): Result<List<GitHubReleaseParser.PackAsset>> = try {
+    private suspend fun downloadReleaseAsset(selection: Selection?, name: String, url: String,
+        bytes: Long, sha256: String?, directory: File, limit: Long, onProgress: (Long, Long) -> Unit): File {
+        val epoch = selection?.epoch ?: sourceEpoch.get()
+        val source = selection?.source ?: currentSource()
+        fun verify() {
+            if (selection != null) requireCurrent(selection) else requireLegacyDownload(epoch)
+        }
+        verify()
+        val asset = selection?.release?.asset(url) ?: run {
+            require(ReleaseUrls.canonicalAsset(url, name = name)) { "Invalid canonical release asset" }
+            ReleaseAsset(source.id, name, url, bytes = bytes.takeIf { it > 0 }, sha256 = sha256)
+        }
+        val file = downloadReleaseAssetWithFallback(transport, ubuntuTransport, source, asset, directory, limit,
+            allowUbuntu = { verify(); loadSettings().ubuntuMirrorEnabled }, onProgress = onProgress)
+        return verifyFile(file, ::verify)
+    }
+
+    /** Only explicit pack discovery may fall back to the approved Ubuntu pack index. */
+    suspend fun fetchPackAssets(): Result<List<GitHubReleaseParser.PackAsset>> = withContext(Dispatchers.IO) {
         legacyDownloadsAllowed = false
         packSelection = null
+        ubuntuSelection = null
         val epoch = sourceEpoch.get()
         val source = currentSource()
-        val release = source.latestRelease()
-        requireCurrent(source, epoch)
-        if (release == null) { packSelection = null; Result.success(emptyList()) }
-        else {
-            val selection = Selection(source, release, epoch)
-            requireCurrent(selection)
-            val assets = GitHubReleaseParser.parsePackAssets(release.canonicalBody())
-            requireCurrent(selection)
-            packSelection = selection
-            Result.success(assets)
-        }
-    } catch (e: CancellationException) { throw e }
-    catch (e: Exception) { Result.failure(e) }
+        fun ubuntuAllowed() = source.id == GITHUB_SOURCE && loadSettings().ubuntuMirrorEnabled
+        try {
+            val release = try {
+                source.latestRelease()
+            } catch (failure: ReleaseTransportException) {
+                requireCurrent(source, epoch)
+                if (!ubuntuAllowed()) throw failure
+                null
+            }
+            requireCurrent(source, epoch)
+            val assets = release?.let { GitHubReleaseParser.parsePackAssets(it.canonicalBody()) }.orEmpty()
+            if (assets.isNotEmpty() || !ubuntuAllowed()) {
+                packSelection = release?.let { Selection(source, it, epoch) }
+                return@withContext Result.success(assets)
+            }
+            coroutineContext.ensureActive()
+            val endpoint = UbuntuPackCatalog.ENDPOINT
+            val response = ubuntuTransport.text(endpoint, ReleaseUrlPolicy { it == endpoint },
+                UbuntuPackCatalog.MAX_CATALOG_BYTES.toLong())
+            val packs = UbuntuPackCatalog.parse(response.body, BuildConfig.VERSION_CODE)
+            requireCurrent(source, epoch)
+            check(ubuntuAllowed()) { "Ubuntu 资源源已关闭，请重新选择下载来源" }
+            ubuntuSelection = UbuntuSelection(epoch, packs.toList())
+            Result.success(packs)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { Result.failure(failure) }
+    }
 
-    /**
-     * Q2-c03：把资源包资产下载到应用专属目录，随后交给
-     * `PackRepository.install(Uri.fromFile(file))`。与 APK 下载同纪律：进度回调，
-     * 失败/取消都删掉半截文件（半截包解压只会误导）。
-     */
     suspend fun downloadPack(
         asset: GitHubReleaseParser.PackAsset,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        packSelection?.let { selection ->
-            return@withContext try {
-                Result.success(downloadDiscovered(selection, asset.downloadUrl,
-                    appContext.getExternalFilesDir("packs-download") ?: error("外部存储不可用"), MAX_PACK_BYTES, onProgress))
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Result.failure(e) }
-        }
-        val epoch = sourceEpoch.get()
-        if (!legacyDownloadAllowed(epoch)) return@withContext Result.failure(
-            IllegalStateException("Refresh the selected source before downloading"))
-        val activeContext = coroutineContext
-        runCatching {
-            val dir = appContext.getExternalFilesDir("packs-download")
-                ?: error("外部存储不可用")
-            dir.mkdirs()
-            val target = File(dir, asset.name)
-            if (target.exists()) target.delete()
-
-            val connection = connectionFactory(asset.downloadUrl)
-            try {
-                connection.requestMethod = "GET"
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 30_000
-                connection.instanceFollowRedirects = true
-                connection.setRequestProperty("User-Agent", "LinguaReader")
-                if (connection.responseCode !in 200..299) {
-                    error("下载失败（HTTP ${connection.responseCode}）")
-                }
-                val total = ReleaseContentLength.read(connection)
-                val buffer = ByteArray(BUFFER_SIZE)
-                var written = 0L
-                var lastReported = -1
-                connection.inputStream.use { input ->
-                    target.outputStream().use { output ->
-                        while (true) {
-                            activeContext.ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            written += read
-                            if (total > 0) {
-                                val percent = (written * 100 / total).toInt()
-                                if (percent != lastReported) {
-                                    lastReported = percent
-                                    onProgress(written, total)
-                                }
-                            }
-                        }
+        try {
+            val directory = appContext.getExternalFilesDir("packs-download") ?: error("外部存储不可用")
+            val file = if (asset.source == GitHubReleaseParser.PackSource.APPROVED_UBUNTU_CATALOG) {
+                val selected = ubuntuSelection
+                val epoch = selected?.epoch ?: sourceEpoch.get()
+                fun verify() {
+                    check(loadSettings().ubuntuMirrorEnabled) { "Ubuntu 资源源已关闭，请重新选择下载来源" }
+                    if (selected == null) requireLegacyDownload(epoch)
+                    else check(ubuntuSelection === selected && sourceEpoch.get() == epoch && asset in selected.assets) {
+                        "Resource source changed; refresh the list"
                     }
                 }
-                activeContext.ensureActive()
-                check(written > 0) { "下载内容为空" }
-                requireLegacyDownload(epoch)
-                target
-            } catch (t: Throwable) {
-                if (target.exists()) target.delete()
-                throw t
-            } finally {
-                connection.disconnect()
+                verify()
+                val downloaded = ReleaseAssetDownloader(connectionFactory).downloadCatalogAsset(directory,
+                    asset.name, asset.downloadUrl, asset.bytes, asset.sha256 ?: error("资源缺少可信 SHA-256"), onProgress)
+                verifyFile(downloaded, ::verify)
+            } else {
+                downloadReleaseAsset(packSelection, asset.name, asset.downloadUrl, asset.bytes, asset.sha256,
+                    directory, MAX_PACK_BYTES, onProgress)
             }
-        }.also { result ->
-            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-        }
+            Result.success(file)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { Result.failure(failure) }
     }
 
     private companion object {
-        const val BUFFER_SIZE = 64 * 1024
         const val MAX_APK_BYTES = 512L * 1024 * 1024
         const val MAX_PACK_BYTES = 2L * 1024 * 1024 * 1024
     }
+}
+
+private const val GITHUB_SOURCE = "github:${ReleaseUrls.REPOSITORY}"
+
+/** A fallback can transport only the exact bytes identified by the selected GitHub release. */
+internal suspend fun downloadReleaseAssetWithFallback(
+    transport: ReleaseHttpTransport,
+    ubuntuTransport: ReleaseHttpTransport,
+    source: ReleaseSource,
+    asset: ReleaseAsset,
+    directory: File,
+    limit: Long,
+    allowUbuntu: () -> Boolean,
+    onProgress: (Long, Long) -> Unit
+): File {
+    require(asset.sourceId == source.id) { "Asset belongs to another release source" }
+    try {
+        return transport.download(asset, directory, source.assetPolicy, limit, onProgress)
+    } catch (primary: ReleaseTransportException) {
+        kotlin.coroutines.coroutineContext.ensureActive()
+        if (source.id != GITHUB_SOURCE || !allowUbuntu()) throw primary
+        check(asset.sha256 != null && (asset.bytes ?: 0L) > 0L) {
+            "GitHub 下载失败；缺少可信 SHA-256 或文件大小，无法安全降级到 Ubuntu 镜像"
+        }
+        val url = UbuntuReleaseMirror.resolve(asset.canonicalUrl)
+            ?: throw IOException("GitHub 下载失败；Ubuntu 镜像未配置该资产", primary)
+        val file = try {
+            ubuntuTransport.download(asset.copy(transportUrl = url), directory, ReleaseUrlPolicy { it == url }, limit, onProgress)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            throw IOException("GitHub 下载失败，Ubuntu 镜像也未完成下载：${failure.message}", failure)
+        }
+        return verifyFile(file) { check(allowUbuntu()) { "Ubuntu 资源源已关闭，请重新选择下载来源" } }
+    }
+}
+
+private inline fun verifyFile(file: File, verify: () -> Unit): File = try {
+    verify()
+    file
+} catch (failure: Throwable) {
+    file.delete()
+    throw failure
 }

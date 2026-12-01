@@ -1,3 +1,29 @@
+## 2026-11-25 桌面自定义复习设置
+
+**修复内容**
+
+- `src/desktopApp/src/main/kotlin/com/linguareader/desktop/SettingsPane.kt` 接入自定义复习设置，并支持纵向滚动。
+- `src/desktopApp/src/main/kotlin/com/linguareader/desktop/ReviewSettingsSection.kt` 将当前模式与自定义参数分别持久化。选择预设只更新 `review_mode`，已有 `review_mode_custom` JSON 保留。读取 `CUSTOM` 时显示自定义选项。
+- 自定义编辑支持目标保留率、首次延迟四档和每日提醒上限 1–10 次。草稿通过“保存并启用”写入，提供恢复默认与保存结果反馈。正常编辑保留原有最小间隔和提示驻留时长。
+
+**自动验证**
+
+- Windows JDK 17，使用仓库内工具链与缓存，Gradle 属性使用 `'-Pkotlin.compiler.execution.strategy=in-process'`。
+- `:desktopApp:test` 通过，共 10 项。其中新增 `src/desktopApp/src/test/kotlin/com/linguareader/desktop/ReviewSettingsTest.kt` 的 5 项覆盖自定义识别、遍历三种预设后保留原 JSON、跨实例重读、保存后调度生效以及缺失或损坏配置回退。
+- `:shared:test --tests com.linguareader.shared.data.ReviewModeTest --tests com.linguareader.shared.data.VocabularyTest` 通过，共 18 项。
+- Android 定向回归中，`com.linguareader.app.data.ReviewReminderPolicyTest` 4 项和 `com.linguareader.app.VocabularyScreenStateTest` 5 项通过。以上通过项均由测试 XML 核实，失败、错误和跳过均为 0。
+
+**桌面交互验证**
+
+- 使用 `toolchain/tmp/review-settings-smoke-20261125` 作为独立数据目录，启动 `:desktopApp:run` 两次。
+- 保存次日首次复习、每日 3 次、倍率约 0.6843，界面显示成功反馈。切到勤学预设后，自定义 JSON 与保存时逐字一致。
+- 返回自定义后参数恢复。复习页实际显示自定义倍率和 1440 分钟首次延迟。关闭应用并重启后，设置页仍选中自定义并恢复全部已编辑参数。
+
+**补充回归的限制**
+
+- Android 全量 `:app:testDebugUnitTest` 未完成。两次线程快照均位于 `src/app/src/test/java/com/linguareader/app/uirender/SheetMigrationRenderTest.kt:201` 的 `everyUpdatePhaseRenders`，停留在 `src/app/src/test/java/com/linguareader/app/uirender/ComposeRenderHarness.kt:50` 的 `ShadowLooper.idleMainLooper()`。终止本次测试进程前，Gradle 报告已执行 652 项、1 项失败、3 项跳过。
+- `com.linguareader.app.tts.CloudTtsSynthesizerTest.audioPackIsResolvedWithoutSynthesizing` 单独重跑仍失败，XML 定位到 `src/app/src/test/java/com/linguareader/app/tts/CloudTtsSynthesizerTest.kt:159` 的路径后缀断言。定向 Android 命令包含该用例，共 10 项、1 项失败。完整 XML 位于 `src/app/build/test-results/testDebugUnitTest/TEST-com.linguareader.app.tts.CloudTtsSynthesizerTest.xml`。
+
 ## 2026-10-04 译本对齐 V8：段级位置先验 + L3 护栏版本闸门 + 英方 2:1 拆单句落盘（五轮人工判定已完成）
 
 **背景**：用户主诉「句级对照准确率不是 100%」。基线体检（本机 XML 实测）：泛化集同节精度 0.766–0.857、残差几乎全是整节平移 Δ±1；魔戒 94 条金标准句级正确率约 70%；benchmark 点词命中 96.9%，其中 **29.3% 只能给整段兜底**。
@@ -3865,3 +3891,18 @@ Q2-c03 的资源服务部分已有真实部署证据，仍保留 APK/原生补�
 原 21 个失败方法本轮 14 项对应修复/实跑通过、7 项待独立真值；不是 21 项全部解决或原 issue 全部关闭。AI 译文另做覆盖 22 章及序章/卷首的 24 处定性抽样，具体对照只留本地报告，不外推整书准确率或替代金标准。本轮没有新增设备、真实听感、正式签名或整书外部服务验收，也未重新部署资源服务。
 
 完整记录及逐项状态：`deliveries/失败并发修复/执行记录.md`、`验收状态.json`。本地原始证据：`artifacts/failure-repair-20261125/final-local/`。CI：[Android](https://github.com/xyu20071224-design/reader/actions/runs/45609619779)、[三平台完整门禁](https://github.com/xyu20071224-design/reader/actions/runs/45609619784)、[三平台验收设施](https://github.com/xyu20071224-design/reader/actions/runs/45609619686)。
+
+
+## 2026-11-29 跨平台删除、续读与资源分发验收摘要
+
+- 验证基线：77项源码的冻结指纹为 6b6a2d6cb26786602749a9d53479941eda395281e28f0dc5efb572e25be1840b；本次发布源码与该基线规范化内容一致。
+- 共享删除事实与持久化队列复用统一清理接口；支持取消、部分失败反馈与重试、重新同步、新于删除屏障的合法编辑。
+- Windows正常JCEF阅读器完成章节渲染与桥接验收；固定延时书架启动仅算冒烟，纯文本降级不得作为完整验收成功。真实GUI补验确认数量、取消保护、文件锁失败和重试、返回书架后重开。
+- Android16/API36隔离应用与Windows生产同步接口经默认TLS公网服务完成双向删除、正文/blob保留、不同本地导入generation下较新编辑保留及双方含9条删除事实重启复验。Windows跨设备部分由生产接口无界面驱动，不等同GUI同步入口验收。
+- Ubuntu HTTPS备用源默认关闭。实机从备用目录完整安装ECDICT1.0.0；Wi-Fi和移动数据同时关闭时，在线请求明确失败而本地查词正常。约22秒后恢复原网络状态，并重新获取在线列表成功。
+- 尺寸正确但SHA-256错误的候选资源包被真实安装器拒绝；原活动词典登记、数据库和许可证文件的大小与哈希均保持。未公开原始手机日志、账号、凭据或本机路径。
+- 本轮实机门禁：删除6/6、续读6/6、资源4/4；轻量启动仍仅为冒烟通过。API23/31、macOS/Linux、弱网、跨设备离线积压、Android清理失败注入和长期证书续期等范围保留未验证。
+
+冻结源码回归（2026-11-26）：shared 836项、0失败、2跳过；desktop 59通过；Android定向75通过；Lint 0错误/113警告。2026-11-29补充上述真实GUI、手机与公网协议验收。本轮实机通过不代表既往Android全量测试已全部通过。
+
+可复现命令：从仓库根使用 toolchain/build.ps1 assembleDebug；从 src 运行 gradlew.bat :shared:test :desktopApp:test、testDebugUnitTest和:app:lintDebug。实机与桌面验收均需独立数据目录、固定EPUB和独立测试账号；不得连接真实用户书库进行破坏性测试。

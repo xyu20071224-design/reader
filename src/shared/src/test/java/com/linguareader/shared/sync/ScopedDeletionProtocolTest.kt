@@ -1,0 +1,238 @@
+package com.linguareader.shared.sync
+
+import com.linguareader.shared.app.AppContext
+import com.linguareader.shared.app.PreferencesStore
+import com.linguareader.shared.data.Book
+import com.linguareader.shared.data.BookScopedStore
+import com.linguareader.shared.data.Chapter
+import com.linguareader.shared.data.LibraryRepository
+import com.linguareader.shared.data.SavedWord
+import com.linguareader.shared.data.VocabularyRepository
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+
+class ScopedDeletionProtocolTest {
+    @get:Rule val temporary = TemporaryFolder()
+    private class Server : SyncApi {
+        val records = linkedMapOf<String, SyncRecord>()
+        val batches = mutableListOf<List<SyncRecord>>()
+        var capable = true
+        var afterPush: (suspend () -> Unit)? = null
+        private var seq = 0L
+        override suspend fun supportsScopedDeletions() = capable
+        override suspend fun login(username: String, password: String) = "fixture"
+        override suspend fun fullState() = PullPage(records.values.toList(), seq, false)
+        override suspend fun pull(since: Long, limit: Int) = PullPage(records.values.filter { it.serverSeq > since }, seq, false)
+        override suspend fun push(records: List<SyncRecord>): PushResult {
+            batches += records
+            val applied = mutableListOf<SyncRecord>(); val conflicts = mutableListOf<SyncRecord>()
+            for (r in records) {
+                val barrier = this.records.values.filter { DeletionFacts.blocks(it, r) }.maxByOrNull { it.updatedAt }
+                if (barrier != null) { conflicts += barrier; continue }
+                val old = this.records[r.key]
+                if (old != null && old.updatedAt >= r.updatedAt) { conflicts += old; continue }
+                val stored = r.copy(serverSeq = ++seq); this.records[r.key] = stored; applied += stored
+                if (DeletionFacts.isFact(r)) this.records.entries.removeAll { DeletionFacts.blocks(r, it.value) }
+            }
+            val hook = afterPush; afterPush = null; hook?.invoke()
+            return PushResult(applied, conflicts, seq)
+        }
+    }
+    private inner class Device(val root: File = temporary.newFolder()) {
+        val context = object : AppContext {
+            override val filesDir = root
+            override fun prefs(name: String): PreferencesStore = error("No preferences in fixture")
+        }
+        val library = LibraryRepository(context)
+        val vocabulary = VocabularyRepository(context)
+        val state = FileSyncStateStore(File(root, "sync"))
+        val source = LocalSyncSource(library, vocabulary, state)
+        fun coordinator(api: SyncApi) = SyncCoordinator(api, source, state, InMemorySecretStore(), clock = { 5000 })
+        fun deletion(clock: Long = 299) = BookDeletionSync(library, vocabulary, state) { clock }
+        suspend fun book(id: String = "a", addedAt: Long = 1, at: Long = 100): Book {
+            val dir = File(library.booksDir, id).apply { mkdirs() }; File(dir, "one.xhtml").writeText("Isolated $id")
+            return library.registerImportedBook(Book(id, id, "", dir.absolutePath, null,
+                listOf(Chapter("One", "one.xhtml")), addedAt, chapterIndex = 1, progress = .5f, progressUpdatedAt = at))
+        }
+        suspend fun word(book: Book, at: Long = 100, id: String = "study") = SavedWord(id, id, "", "meaning-$at",
+            sentence = "Fixture", bookId = book.id, bookTitle = book.title, chapterTitle = "One", addedAt = 1,
+            updatedAt = at).also { vocabulary.upsert(it) }
+        fun owners(): List<BookScopedStore> = listOf(library, vocabulary)
+    }
+
+    @Test fun threeDevicesKeepOtherBooksSameWordAndRemoteBodiesAndPacks() = runBlocking {
+        val server = Server(); val a = Device(); val b = Device(); val c = Device()
+        val aBook = a.book(); a.word(aBook, 100)
+        val bA = b.book(addedAt = 77); val bBook = b.book("b"); b.word(bBook, 200)
+        val pack = File(b.root, "packs/keep").apply { parentFile.mkdirs(); writeText("pack sentinel") }
+        b.coordinator(server).sync()
+        assertTrue(a.deletion().delete(aBook, a.owners()).isComplete)
+        assertEquals(3, a.state.readDeletionFacts().size)
+        // A's pending delete survives a new state/repository instance (process restart).
+        val restarted = Device(a.root); restarted.coordinator(server).sync()
+        b.coordinator(server).sync()
+        assertEquals("b", b.vocabulary.load().single().bookId)
+        assertTrue(File(bA.extractedDir, "one.xhtml").isFile)
+        assertEquals(0f, b.library.loadBooks().first { it.id == "a" }.progress, 0f)
+        assertEquals("pack sentinel", pack.readText())
+        c.book(addedAt = 99); c.book("b"); c.coordinator(server).sync()
+        assertEquals("b", c.vocabulary.load().single().bookId)
+        // A250 outranks B200 but is still older than A's deletion300: server must reject it.
+        val blocked = server.push(listOf(SyncPayloadCodec.savedWordRecord(a.word(aBook, 250))))
+        assertTrue(blocked.conflicts.any { DeletionFacts.isFact(it) })
+        assertEquals("b", server.records["vocabulary/study"]!!.payload.getString("bookId"))
+        restarted.source.apply(listOf(SyncPayloadCodec.savedWordRecord(a.vocabulary.load().single())))
+        assertTrue(restarted.vocabulary.load().isEmpty())
+    }
+
+    @Test fun equalTimeDeleteWinsButStrictlyNewerLegitimateEditSurvives() = runBlocking {
+        val d = Device(); val book = d.book(at = 300); d.word(book, 300)
+        val other = d.book("other"); d.word(other, 1, "keep")
+        val fact = DeletionFacts.create("vocabulary", "*", book.id, 999, 300, true)
+        val progress = DeletionFacts.create("progress", book.id, book.id, 999, 300)
+        val equal = d.vocabulary.load().first { it.id == "study" }
+        d.source.apply(listOf(SyncPayloadCodec.savedWordRecord(equal), fact, progress))
+        assertEquals(listOf("keep"), d.vocabulary.load().map { it.id })
+        assertEquals(0f, d.library.loadBooks().first { it.id == book.id }.progress, 0f)
+        val newer = equal.copy(updatedAt = 301, meaning = "intentional new edit")
+        d.source.apply(listOf(SyncPayloadCodec.savedWordRecord(newer)))
+        d.source.apply(listOf(fact))
+        assertEquals("intentional new edit", d.vocabulary.load().first { it.id == "study" }.meaning)
+        assertEquals(2, d.state.readDeletionFacts().size)
+        assertTrue(File(book.extractedDir, "one.xhtml").exists())
+    }
+
+    @Test fun atomicCaptureFailureKeepsAllDomainDataAndPriorOutboxBytes() = runBlocking {
+        val d = Device(); val book = d.book(); val word = d.word(book)
+        d.state.enqueue(listOf(SyncPayloadCodec.savedWordRecord(word)))
+        val stateFile = File(d.root, "sync/state-v2.json"); val before = stateFile.readBytes()
+        val failing = FileSyncStateStore(File(d.root, "sync")) { _, _ -> throw IOException("replace fixture") }
+        assertThrows(IOException::class.java) { runBlocking { BookDeletionSync(d.library, d.vocabulary, failing) { 299 }.delete(book, d.owners()) } }
+        assertArrayEquals(before, stateFile.readBytes())
+        assertTrue(File(book.extractedDir, "one.xhtml").isFile)
+        assertEquals(listOf(word), d.vocabulary.load())
+        assertTrue(d.state.readDeletionFacts().isEmpty())
+    }
+
+    @Test fun corruptSyncBundleFailsClosedAndIsNotOverwritten() = runBlocking {
+        val d = Device(); val book = d.book(); d.word(book)
+        val file = File(d.root, "sync/state-v2.json").apply { parentFile.mkdirs(); writeText("{broken") }
+        assertThrows(Exception::class.java) { runBlocking { d.deletion().delete(book, d.owners()) } }
+        assertEquals("{broken", file.readText()); assertTrue(File(book.extractedDir).isDirectory)
+    }
+
+    @Test fun legacyServerDoesNotReceiveDeleteAndDurableRetryIsKept() = runBlocking {
+        val d = Device(); val book = d.book(); d.word(book)
+        d.deletion().delete(book, d.owners())
+        val server = Server().apply { capable = false }
+        assertThrows(SyncException::class.java) { runBlocking { d.coordinator(server).sync() } }
+        assertTrue(server.batches.isEmpty()); assertEquals(0L, d.state.readCursor())
+        assertEquals(3, FileSyncStateStore(File(d.root, "sync")).readOutbox().size)
+    }
+
+    @Test fun editWhilePushIsSuspendedDoesNotBecomeSyncedWithoutUploading() = runBlocking {
+        val d = Device(); val b = d.book(); val word = d.word(b, 100); val server = Server()
+        server.afterPush = { d.vocabulary.upsert(word.copy(updatedAt = 200, meaning = "new edit")) }
+        val coord = d.coordinator(server); coord.sync()
+        assertEquals(100L, d.state.readSynced()["vocabulary/study"])
+        coord.sync()
+        assertTrue(server.batches.drop(1).flatten().any { it.key == "vocabulary/study" && it.updatedAt == 200L })
+        assertEquals("new edit", server.records["vocabulary/study"]!!.payload.getString("meaning"))
+    }
+
+    @Test fun deleteDuringOldPushCannotBeLostByItsLateAcknowledgement() = runBlocking {
+        val d = Device(); val book = d.book(); d.word(book); val server = Server()
+        server.afterPush = { d.deletion().delete(book, d.owners()) }
+        val coord = d.coordinator(server); coord.sync()
+        assertTrue(d.state.readOutbox().all { DeletionFacts.isFact(it) })
+        assertTrue(d.state.readOutbox().isNotEmpty()); assertTrue(d.vocabulary.load().isEmpty())
+        coord.sync(); assertTrue(d.state.readOutbox().isEmpty())
+        assertTrue(server.records.values.none { it.collection == "vocabulary" })
+    }
+
+    @Test fun conflictWhilePushIsSuspendedMergesTheCurrentRepositoryNotTheOldOutbox() = runBlocking {
+        val d = Device(); val book = d.book(); val word = d.word(book, 100); val server = Server()
+        server.push(listOf(SyncPayloadCodec.savedWordRecord(word.copy(updatedAt = 200, meaning = "server old"))))
+        server.afterPush = { d.vocabulary.upsert(word.copy(updatedAt = 300, meaning = "user newest")) }
+        d.coordinator(server).sync()
+        assertEquals("user newest", d.vocabulary.load().single().meaning)
+        assertEquals("user newest", server.records["vocabulary/study"]!!.payload.getString("meaning"))
+    }
+
+    @Test fun reimportDoesNotRestoreOldDataAndOldRetryCannotDeleteNewIncarnation() = runBlocking {
+        val d = Device(); val old = d.book(); val oldWord = d.word(old)
+        val fail = object : BookScopedStore {
+            override val storeId = "fixture"
+            override fun storageRoots() = emptyList<File>()
+            override suspend fun deleteBookData(book: Book) { throw IOException("partial fixture") }
+        }
+        val result = d.deletion().delete(old, d.owners() + fail); assertFalse(result.isComplete)
+        val fresh = d.book(addedAt = 1000, at = 0).copy(chapterIndex = 0, progress = 0f).also { d.library.registerImportedBook(it) }
+        d.source.apply(listOf(SyncPayloadCodec.savedWordRecord(oldWord), SyncPayloadCodec.progressRecord(old)))
+        assertTrue(d.vocabulary.load().isEmpty()); assertEquals(0f, d.library.loadBooks().single().progress, 0f)
+        val newWord = d.word(fresh, 400)
+        assertThrows(IOException::class.java) { runBlocking { d.deletion().delete(old, d.owners() + fail, result) } }
+        assertEquals(listOf(newWord), d.vocabulary.load()); assertTrue(File(fresh.extractedDir, "one.xhtml").isFile)
+    }
+
+    @Test fun clockRollbackAndForeignIncarnationDoNotLowerBarrierOrChangeLocalRetryCutoff() = runBlocking {
+        val d = Device(); val book = d.book(); d.word(book)
+        assertEquals(300L, d.deletion().prepare(book))
+        d.state.retainDeletionFacts(listOf(DeletionFacts.create("vocabulary", "*", book.id, 999, 500, true)))
+        assertEquals(300L, d.deletion(1).prepare(book, retry = true))
+        assertEquals(501L, d.deletion(1).prepare(book))
+        assertEquals(501L, d.state.readDeletionFacts().maxOf { it.updatedAt })
+        assertTrue(d.state.readOutbox().filter { DeletionFacts.isFact(it) }.all { it.updatedAt == 501L })
+    }
+
+    @Test fun lateProgressCallbackCannotRecreateDeletedDirectoryOrModifyReimport() = runBlocking {
+        val d = Device(); val old = d.book()
+        d.library.deleteBook(old)
+        val saved = d.library.saveProgressFromRemote(old, 1, 2, .7f, 3, 0, Book.ANCHOR_EXACT, 0, 0, 999)
+        assertFalse(saved); assertFalse(File(old.extractedDir).exists())
+        assertThrows(IOException::class.java) { runBlocking { d.library.saveProgress(old, 1, 2, .7f) } }
+        assertThrows(IOException::class.java) { runBlocking { d.library.saveListeningProgress(old, 1, 2) } }
+        assertFalse(File(old.extractedDir).exists())
+        val fresh = d.book(addedAt = 2, at = 0)
+        assertFalse(d.library.saveProgressFromRemote(old, 1, 2, .7f, 3, 0, Book.ANCHOR_EXACT, 0, 0, 999))
+        assertFalse(d.library.clearProgressFromRemote(old, 1000))
+        assertThrows(IOException::class.java) { runBlocking { d.library.saveProgress(old, 1, 2, .7f) } }
+        assertThrows(IOException::class.java) { runBlocking { d.library.saveListeningProgress(old, 1, 2) } }
+        assertEquals(fresh, d.library.loadBooks().single())
+    }
+
+    @Test fun equalTimeDifferentPayloadConvergesToServerWithoutInventingAReadingEdit() = runBlocking {
+        val d = Device(); val book = d.book(at = 100); val word = d.word(book, 100); val server = Server()
+        server.push(listOf(SyncPayloadCodec.progressRecord(book.copy(chapterIndex = 0, progress = .1f)),
+            SyncPayloadCodec.savedWordRecord(word.copy(meaning = "server tie"))))
+        d.coordinator(server).sync()
+        assertTrue(d.state.readOutbox().isEmpty())
+        assertEquals(100L, d.library.loadBooks().single().progressUpdatedAt)
+        assertEquals(.1f, d.library.loadBooks().single().progress, .000001f)
+        assertEquals("server tie", d.vocabulary.load().single().meaning)
+    }
+
+    @Test fun partialCleanupRestartRetriesOnlyFailedOwnerWithOriginalCutoffAndIsIdempotent() = runBlocking {
+        val d = Device(); val book = d.book(); d.word(book)
+        var attempts = 0
+        val flaky = object : BookScopedStore {
+            override val storeId = "fixture-owner"
+            override fun storageRoots() = emptyList<File>()
+            override suspend fun deleteBookData(book: Book) { if (++attempts == 1) throw IOException("one failure") }
+        }
+        val partial = d.deletion().delete(book, d.owners() + flaky)
+        assertEquals(setOf("fixture-owner"), partial.failedStoreIds)
+        val restarted = Device(d.root)
+        val complete = restarted.deletion(9999).delete(book, restarted.owners() + flaky, partial)
+        assertTrue(complete.isComplete); assertEquals(2, attempts)
+        assertTrue(restarted.state.readDeletionFacts().all { it.updatedAt == 300L })
+        assertEquals(300L, restarted.state.deletionCutoff(book.id, book.addedAt))
+        assertTrue(restarted.deletion(20000).delete(book, restarted.owners() + flaky, complete).isComplete)
+        assertEquals(2, attempts); assertTrue(restarted.vocabulary.load().isEmpty())
+    }
+}

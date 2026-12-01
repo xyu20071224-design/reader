@@ -31,11 +31,15 @@ class GitHubReleaseSource(
         return ReleasePage(id, records, next)
     }
 
-    override suspend fun latestRelease(): ReleaseRecord = parse(JSONObject(transport.text(
-        "${ReleaseUrls.GITHUB_API}/latest", ReleaseUrls.gitHubApi,
-        HttpReleaseTransport.MAX_METADATA_BYTES).body))
+    override suspend fun latestRelease(): ReleaseRecord {
+        val body = transport.text("${ReleaseUrls.GITHUB_API}/latest", ReleaseUrls.gitHubApi,
+            HttpReleaseTransport.MAX_METADATA_BYTES).body
+        val json = JSONObject(body)
+        require(json.optJSONArray("assets") != null) { "GitHub release has no asset list" }
+        return parse(json, latest = true)
+    }
 
-    private fun parse(json: JSONObject): ReleaseRecord {
+    private fun parse(json: JSONObject, latest: Boolean = false): ReleaseRecord {
         val tag = json.getString("tag_name").also { require(it.isNotBlank()) }
         val assets = json.optJSONArray("assets") ?: JSONArray()
         require(assets.length() <= 500)
@@ -43,10 +47,20 @@ class GitHubReleaseSource(
             val a = assets.getJSONObject(index)
             val name = a.optString("name")
             val canonical = a.optString("browser_download_url")
-            if (!ReleaseUrls.canonicalAsset(canonical, tag, name)) return@mapNotNull null
-            val bytes = a.opt("size")?.takeIf { it != JSONObject.NULL }?.toString()?.toLongOrNull()?.takeIf { it >= 0 }
-            val digest = a.optString("digest").takeIf { it.startsWith("sha256:") }
-                ?.removePrefix("sha256:")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+            val validatePack = latest && name.endsWith(".lrpack", ignoreCase = true)
+            if (!ReleaseUrls.canonicalAsset(canonical, tag, name)) {
+                require(!validatePack) { "Invalid GitHub resource URL" }
+                return@mapNotNull null
+            }
+            val size = a.opt("size")?.takeUnless { it == JSONObject.NULL }
+            val bytes = size?.toString()?.toLongOrNull()?.takeIf { it >= 0 }
+            val rawDigest = a.opt("digest")?.takeUnless { it == JSONObject.NULL }?.toString()
+            val digest = rawDigest?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")
+                ?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+            if (validatePack) {
+                require(size == null || bytes != null) { "Invalid GitHub resource size" }
+                require(rawDigest == null || digest != null) { "Invalid GitHub resource digest" }
+            }
             ReleaseAsset(id, name, canonical, bytes = bytes, sha256 = digest)
         }
         require(parsed.map { it.name }.distinct().size == parsed.size) { "Duplicate release assets" }
