@@ -58,9 +58,9 @@ android {
         applicationId = "com.linguareader.app"
         minSdk = 23
         targetSdk = 35
-        // 画境资源随新基础 APK 发布；同一基础包的 DEX 补丁使用独立 revision。
-        versionCode = 26
-        versionName = "2.3.1"
+        // 同一基础 APK 的 DEX 补丁使用独立 revision。
+        versionCode = 27
+        versionName = "2.3.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["tinkerId"] = "reader-$versionCode"
