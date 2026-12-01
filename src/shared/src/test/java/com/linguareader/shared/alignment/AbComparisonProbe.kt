@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **修复 A 的并排对照 trace**（Lead 要求的最有说服力证据）。
@@ -14,6 +15,7 @@ import kotlin.test.Test
 class AbComparisonProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun sideBySideTermsComparison() {
         val inputs = AlignmentCorpusInputs.requireCase("F01")
         val enChapters = inputs.english

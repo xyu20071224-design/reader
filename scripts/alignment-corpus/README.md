@@ -6,12 +6,24 @@ F01–F17 是必须执行的真实材料验收，缺材料时失败。加载器�
 
 - JVM `linguareader.repoRoot`：仓库根。显式错误值直接失败；未指定时向上寻找 `src/settings.gradle.kts` 与共享层 `AlignmentModels.kt`，不依赖 `.git` 或书籍目录。
 - JVM `linguareader.corpusRoot`：外部材料目录，默认 `<repo>/artifacts/alignment-corpus`。构建入口由 Gradle 透传 `-PalignmentCorpusRoot`（优先）或 `-Dlinguareader.corpusRoot`；相对值的构建解析规则见 shared Gradle 配置。
-- 固定入口为 `<corpusRoot>/corpus-manifest.json`。加载测试只读取该目录，诊断写 stdout，JUnit XML 写 `shared/build/test-results/test`。不要把输出目录设在 corpusRoot 内。
+- 固定入口为 `<corpusRoot>/corpus-manifest.json`。加载测试只读取该目录，诊断写 stdout，JUnit XML 写 `src/shared/build/test-results/alignmentCorpusTest`。请将输出目录放在语料目录之外。
 - `AlignmentCorpusPreflight` 是 test runtime classpath 上可选的离线主类。参数 `--corpus-root <目录>` 检查全部 17 项；追加 `--case F02` 检查单项；追加 `--dictionary-only` 仅核对词典。预检不执行算法、不等同于验收通过。失败退出 1；各项依赖详见 JSON 汇总。
 
-在 `src/` 中可用 `./gradlew :shared:alignmentCorpusPreflight -PalignmentCorpusRoot=<目录>` 调用；追加 `-PalignmentCorpusCase=F02` 检查单项，或追加 `-PalignmentDictionaryOnly=true` 只检查词典。该可选任务不替代 `check` 中的真实验收。仓库根、语料根显式传空值会直接报错，不能悄悄采用默认目录。
+在 `src/` 中可用 `./gradlew :shared:alignmentCorpusPreflight -PalignmentCorpusRoot=<目录>` 调用；追加 `-PalignmentCorpusCase=F02` 检查单项，或追加 `-PalignmentDictionaryOnly=true` 只检查词典。仓库根、语料根显式传空值会直接报错。
 
-运行真实验收仍用 `:shared:test --tests <类名>`，不得改成 Assume、排除用例或先 return。默认本地及 CI 在没有真实材料时会保留 17 个明确的输入失败。
+## 执行 F01–F17
+
+真实语料验收由 `:shared:alignmentCorpusTest` 执行。常规 `:shared:test` 和 `:shared:check` 运行无需外部语料的测试。在有权访问语料的环境中，从 `src/` 运行以下命令，并将路径换成包含清单的目录。
+
+```bash
+./gradlew :shared:alignmentCorpusTest "-Dlinguareader.corpusRoot=/path/to/corpus"
+```
+
+Windows PowerShell 使用 `.\gradlew.bat :shared:alignmentCorpusTest "-Dlinguareader.corpusRoot=C:\path\to\corpus"`。
+
+已获准在该仓库分发的语料可以通过 [Alignment Corpus Acceptance](../../.github/workflows/alignment-corpus.yml) 手动验收。在 GitHub Actions 中选择运行该工作流，填写同一仓库中已有产物的运行 ID 和完整名称。产物的顶层须包含 `corpus-manifest.json`，并按清单中的相对路径存放材料。工作流只报告通过或失败，不上传语料、探针日志或测试报告。
+
+受限或仅获本地使用授权的语料应留在授权的本地环境，使用上面的 Gradle 命令。具有仓库读取权限的 GitHub 用户可以下载现有工作流产物。 [GitHub 产物访问说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
 ### 从本地 EPUB 准备完整材料
 

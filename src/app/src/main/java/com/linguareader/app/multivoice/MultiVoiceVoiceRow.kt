@@ -76,6 +76,7 @@ internal fun characterSubtitle(character: VoiceCharacter): String {
 internal fun statusText(status: MultiVoiceStatus): String = when (status.kind) {
     MultiVoiceStatusKind.NO_LIBRARY -> stringResource(R.string.multivoice_status_no_library)
     MultiVoiceStatusKind.NO_ROSTER -> stringResource(R.string.multivoice_status_no_roster)
+    MultiVoiceStatusKind.MIMO_LOCAL -> stringResource(R.string.multivoice_mimo_local_status)
     MultiVoiceStatusKind.RULE_MODE -> stringResource(R.string.multivoice_status_rule_mode)
     MultiVoiceStatusKind.NO_MAP -> stringResource(R.string.multivoice_status_no_map)
     MultiVoiceStatusKind.SHARED_VOICES -> pluralStringResource(

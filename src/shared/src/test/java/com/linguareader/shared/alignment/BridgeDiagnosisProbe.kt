@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **词典桥内部诊断**（真实语料）：桥建起来了（1507 词条），为什么 `recall` 恒 0？
@@ -16,6 +17,7 @@ import kotlin.test.Test
 class BridgeDiagnosisProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun traceBridgeOnRealCorpus() {
         val inputs = AlignmentCorpusInputs.requireCase("F08")
         val enChapters = inputs.english

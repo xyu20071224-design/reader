@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **词义桥的覆盖死因量化**（真实语料）：为什么 recall 恒 0？
@@ -11,6 +12,7 @@ import kotlin.test.Test
 class BridgeCoverageProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun measureGlossCoverageInTranslation() {
         val inputs = AlignmentCorpusInputs.requireCase("F07")
         val zhChapters = inputs.chinese

@@ -2,6 +2,7 @@ package com.linguareader.shared.alignment
 
 import com.linguareader.shared.tts.SentenceSplitter
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **中文句数 9336 vs 9300 的差异溯源**（Lead 要求，数字必须能解释）。
@@ -14,6 +15,7 @@ import kotlin.test.Test
 class SentenceCountProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun reconcileSentenceCount() {
         val inputs = AlignmentCorpusInputs.requireCase("F15")
         val zhChapters = inputs.chinese

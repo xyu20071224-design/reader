@@ -2,8 +2,10 @@ package com.linguareader.app.ai
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.linguareader.shared.ai.matchesIn
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -125,6 +127,132 @@ class BookGlossaryRepositoryTest {
 
         val afterRemove = repository.removeAlias(bookId, "Harry", "potter")!!
         assertEquals(listOf("The Boy Who Lived"), afterRemove.entries.single().aliases)
+    }
+
+    @Test
+    fun contextVoiceDesignSurvivesGlossaryReloadAndManualEdit() = runBlocking {
+        val repository = BookGlossaryRepository(context)
+        val design = "中音，语速偏慢，停顿清晰。"
+        val profile = BookContextProfile(
+            bookId = bookId,
+            bookTitle = "Test",
+            characters = listOf(ContextTerm("林舟")),
+            characterProfiles = listOf(CharacterProfile(name = "林舟", language = "zh", voiceDesign = design))
+        )
+        repository.importFromProfile(bookId, profile)
+        val reloaded = BookGlossaryRepository(context)
+        assertEquals(design, reloaded.load(bookId).entries.single().characterProfile()?.voiceDesign)
+        assertEquals("zh", reloaded.load(bookId).entries.single().characterProfile()?.language)
+
+        reloaded.addOrUpdate(bookId, "林舟", "Lin Zhou", GlossaryEntry.KIND_CHARACTER)
+        assertEquals(design, reloaded.load(bookId).entries.single().voiceDesign)
+    }
+
+    @Test
+    fun refreshedProfileConsolidatesLegacyCharactersAndKeepsAliasTranslation() = runBlocking {
+        val repository = BookGlossaryRepository(context)
+        val legacyDesign = "语速缓慢，语气平稳。"
+        repository.importFromProfile(
+            bookId,
+            BookContextProfile(
+                bookId,
+                "Test",
+                characters = listOf(ContextTerm("Gandalf", "甘道夫"), ContextTerm("Mithrandir", "米斯兰迪尔"), ContextTerm("Grey Wanderer")),
+                characterProfiles = listOf(
+                    CharacterProfile("Gandalf"),
+                    CharacterProfile("Mithrandir", aliases = listOf("Grey Pilgrim"), voiceDesign = legacyDesign)
+                )
+            )
+        )
+
+        val updated = BookContextProfile(
+            bookId,
+            "Test",
+            characters = listOf(ContextTerm("Gandalf", "甘道夫")),
+            characterProfiles = listOf(
+                CharacterProfile("Gandalf", aliases = listOf("mithrandir", "Grey Wanderer"))
+            )
+        )
+        assertTrue(repository.importFromProfile(bookId, updated))
+
+        val stored = repository.load(bookId)
+        val character = stored.entries.single { it.kind == GlossaryEntry.KIND_CHARACTER }
+        assertEquals("Gandalf", character.term)
+        assertEquals(setOf("mithrandir", "Grey Pilgrim", "Grey Wanderer"), character.aliases.toSet())
+        assertEquals(legacyDesign, character.voiceDesign)
+        assertEquals("米斯兰迪尔", stored.matchesIn("Mithrandir returned.").single().entry.translation)
+        val roster = SpeakerTagRepository(context, AiSettingsStore(context), repository).roster(bookId)
+        assertEquals(listOf("Gandalf"), roster.names)
+        assertEquals("Gandalf", roster.canonical("Mithrandir"))
+        assertEquals("Gandalf", roster.canonical("Grey Pilgrim"))
+        assertFalse(repository.importFromProfile(bookId, updated))
+    }
+
+    @Test
+    fun correctedProfileRestoresAnIndependentlyNamedRole() = runBlocking {
+        val repository = BookGlossaryRepository(context)
+        val separate = BookContextProfile(
+            bookId,
+            "Test",
+            characters = listOf(ContextTerm("Frank"), ContextTerm("Frankie", "弗兰基")),
+            characterProfiles = listOf(CharacterProfile("Frank"), CharacterProfile("Frankie"))
+        )
+        val merged = separate.copy(
+            characters = listOf(ContextTerm("Frank")),
+            characterProfiles = listOf(CharacterProfile("Frank", aliases = listOf("Frankie")))
+        )
+        repository.importFromProfile(bookId, separate)
+        repository.importFromProfile(bookId, merged)
+        val reloaded = BookGlossaryRepository(context)
+        val alias = reloaded.load(bookId).entries.single { it.term == "Frankie" }
+        assertNull(alias.characterProfile())
+        assertEquals("弗兰基", alias.translation)
+
+        assertTrue(reloaded.importFromProfile(bookId, separate))
+        val restored = reloaded.load(bookId).entries.single { it.term == "Frankie" }
+        assertEquals(GlossaryEntry.KIND_CHARACTER, restored.kind)
+        assertEquals("弗兰基", restored.translation)
+        val roster = SpeakerTagRepository(context, AiSettingsStore(context), reloaded).roster(bookId)
+        assertEquals(listOf("Frank", "Frankie"), roster.names)
+        assertEquals("Frankie", roster.canonical("Frankie"))
+    }
+
+    @Test
+    fun refreshedProfileKeepsManualDisabledAndAmbiguousCharacters() = runBlocking {
+        val repository = BookGlossaryRepository(context)
+        repository.addManualCharacter(bookId, "Bessie")
+        repository.addOrUpdate(bookId, "Haven", "避风港", kind = "place")
+        repository.importFromProfile(
+            bookId,
+            BookContextProfile(
+                bookId,
+                "Test",
+                characters = listOf(ContextTerm("Coach"), ContextTerm("Pine"), ContextTerm("Sage"))
+            )
+        )
+        val sage = repository.load(bookId).entries.single { it.term == "Sage" }
+        repository.update(bookId, sage.copy(enabled = false))
+
+        repository.importFromProfile(
+            bookId,
+            BookContextProfile(
+                bookId,
+                "Test",
+                characters = listOf(ContextTerm("Shen Han"), ContextTerm("Aunt Qian"), ContextTerm("Pine")),
+                characterProfiles = listOf(
+                    CharacterProfile("Shen Han", aliases = listOf("Coach", "Bessie", "Haven", "Pine", "Sage")),
+                    CharacterProfile("Aunt Qian", aliases = listOf("Coach")),
+                    CharacterProfile("Pine")
+                )
+            )
+        )
+        val entries = repository.load(bookId).entries.associateBy { it.term }
+        assertEquals("manual", entries.getValue("Bessie").origin)
+        assertEquals("place", entries.getValue("Haven").kind)
+        assertEquals(GlossaryEntry.KIND_CHARACTER, entries.getValue("Coach").kind)
+        assertEquals(GlossaryEntry.KIND_CHARACTER, entries.getValue("Pine").kind)
+        assertFalse(entries.getValue("Sage").enabled)
+        assertEquals(6, entries.values.count { it.kind == GlossaryEntry.KIND_CHARACTER })
     }
 
     @Test

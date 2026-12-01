@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **决定性实验**：用**真值配对**（golden-samples）检验 V1 的 `recall` 上限。
@@ -17,6 +18,7 @@ import kotlin.test.Test
 class OraclePairRecallProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun recallOnGoldenTruePairs() {
         val inputs = AlignmentCorpusInputs.requireCase("F10")
         val enChapters = inputs.english

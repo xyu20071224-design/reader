@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **AI 译本「纯段内对齐能力」测量**（选项 A：绕过 `SentenceSplitter`）。
@@ -32,6 +33,7 @@ import kotlin.test.Test
 class AiPureSentenceAlignProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun measurePureSentenceAlignment() {
         val inputs = AlignmentCorpusInputs.requireCase("F03")
         val json = inputs.requireMemory()

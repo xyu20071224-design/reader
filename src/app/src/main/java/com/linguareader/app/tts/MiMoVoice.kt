@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import com.linguareader.app.packs.PackRepository
 import com.linguareader.shared.packs.VoicePackSource
+import com.linguareader.shared.tts.TtsCacheKey
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -304,6 +305,32 @@ object MiMoVoiceStore {
             "female" -> "female"
             else -> ""
         }
+}
+
+/** A book-specific MiMo design. The prompt revision is part of the audio cache key. */
+internal data class ContextVoiceDesign private constructor(val voiceId: String, val prompt: String) {
+    companion object {
+        private const val PREFIX = MiMoVoiceStore.DESIGN_PREFIX + "context-v1."
+        private val bookKey = Regex("[A-Za-z0-9_-]{1,100}")
+        private val revisionKey = Regex("[a-f0-9]{24}")
+
+        fun forCharacter(bookId: String, character: VoiceCharacter): ContextVoiceDesign? {
+            val prompt = character.voiceDesign.trim()
+            if (!bookKey.matches(bookId) || character.key.isBlank() || prompt.isBlank()) return null
+            val revision = TtsCacheKey.sha256Hex(character.key + "\u0000" + prompt).take(24)
+            return ContextVoiceDesign(PREFIX + bookId + "." + revision, prompt)
+        }
+
+        fun isVoiceId(voiceId: String): Boolean = bookId(voiceId) != null
+
+        fun bookId(voiceId: String): String? {
+            if (!voiceId.startsWith(PREFIX)) return null
+            val suffix = voiceId.removePrefix(PREFIX)
+            val bookId = suffix.substringBefore('.')
+            val revision = suffix.substringAfter('.', "")
+            return bookId.takeIf { bookKey.matches(it) && revisionKey.matches(revision) }
+        }
+    }
 }
 
 /** MiMo 引擎的音色库：预置 + 自定义（设计/克隆）+ 音色包的克隆音色（M4）。 */

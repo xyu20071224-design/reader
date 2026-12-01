@@ -1,8 +1,9 @@
 package com.linguareader.app.tts
 
+import android.content.Context
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.BookScopedStore
-import android.content.Context
+import com.linguareader.shared.packs.VoicePackSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,17 +27,21 @@ import java.io.File
  */
 class VoiceMapRepository(
     context: Context,
-    private val charactersProvider: suspend (String) -> List<VoiceCharacter>,
+    private val charactersProvider: suspend (String) -> List<VoiceCharacter> = { emptyList() },
     private val cooccurrenceProvider: suspend (String) -> Map<Pair<String, String>, Int> =
         { emptyMap() }
 ) : BookScopedStore {
     private val appContext = context.applicationContext
     private val mapsDir = File(appContext.filesDir, "voice_maps")
-    private val mutex = Mutex()
 
     suspend fun load(bookId: String): BookVoiceMap? = withContext(Dispatchers.IO) {
         if (bookId.isBlank()) return@withContext null
         mutex.withLock { read(bookId) }
+    }
+
+    suspend fun contextVoicePrompt(voiceId: String): String? {
+        val bookId = ContextVoiceDesign.bookId(voiceId) ?: return null
+        return load(bookId)?.contextVoicePrompts?.get(voiceId)
     }
 
     /**
@@ -48,65 +53,148 @@ class VoiceMapRepository(
         bookId: String,
         library: VoiceLibrary,
         narratorLanguages: List<String> = listOf(TtsLanguage.ENGLISH, TtsLanguage.CHINESE),
-        reserved: Set<String> = emptySet()
+        reserved: Set<String> = emptySet(),
+        observedCharacters: List<VoiceCharacter> = emptyList(),
+        preferredNarrators: Map<String, String> = emptyMap()
     ): BookVoiceMap? {
         if (bookId.isBlank()) return null
-        val existing = load(bookId)
         val available = library.voices.filter { it.available }.map { it.id }.toSet()
-        if (library.isEmpty) return PackVoiceSelectionPolicy.effectiveMap(existing, available)
+        if (library.isEmpty) return PackVoiceSelectionPolicy.effectiveMap(load(bookId), available)
         val characters = charactersProvider(bookId)
         val cooccurrence = if (characters.isEmpty()) emptyMap() else cooccurrenceProvider(bookId)
-        val assigned = VoiceAssigner.assign(
-            bookId = bookId,
-            characters = characters,
-            library = library,
-            cooccurrence = cooccurrence,
-            existing = existing,
-            narratorLanguages = narratorLanguages,
-            reserved = reserved
-        )
-        val persistent = PackVoiceSelectionPolicy.preserveUnavailableIntent(assigned, existing, available)
-        if (persistent != existing) store(persistent)
-        return assigned
+        val isMiMo = library.engine == "mimo" || library.engine.startsWith("mimo@")
+        val designs = if (isMiMo) {
+            characters.mapNotNull { character ->
+                ContextVoiceDesign.forCharacter(bookId, character)?.let { character.key to it }
+            }.toMap()
+        } else {
+            emptyMap()
+        }
+        val canonicalKeys = characters.mapTo(mutableSetOf()) { it.key }
+        val aliasCandidates = characters
+            .flatMap { character -> character.aliases.map { BookVoiceMap.keyOf(it) to character.name } }
+            .filter { (key, _) -> key !in canonicalKeys && isNamedSpeaker(key) }
+            .groupBy({ it.first }, { it.second })
+        val aliases = aliasCandidates
+            .mapNotNull { (key, names) -> names.distinct().singleOrNull()?.let { key to it } }
+            .toMap()
+        val registeredKeys = canonicalKeys + aliasCandidates.keys
+        return withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existing = read(bookId)
+                val knownObserved = existing?.observedCharacters.orEmpty()
+                val observed = if (isMiMo) {
+                    val previous = knownObserved.map { (name, language) -> VoiceCharacter(name, language = language) }
+                    (previous + observedCharacters)
+                        .filter { it.key !in registeredKeys && isNamedSpeaker(it.key) }
+                        .distinctBy { it.key }
+                } else {
+                    emptyList()
+                }
+                val previous = existing?.moveAliasLocks(available, characters, aliasCandidates.keys, aliases)
+                val assigned = VoiceAssigner.assign(
+                    bookId = bookId,
+                    characters = characters + observed,
+                    library = library,
+                    cooccurrence = cooccurrence,
+                    existing = previous,
+                    narratorLanguages = narratorLanguages,
+                    reserved = reserved,
+                    preferredNarrators = preferredNarrators,
+                    designedVoices = designs.mapValues { it.value.voiceId }
+                ).copy(
+                    observedCharacters = if (isMiMo) observed.associate { it.name to it.language } else knownObserved,
+                    characterAliases = aliases,
+                    // An already queued request may still refer to an older revision.
+                    contextVoicePrompts = existing?.contextVoicePrompts.orEmpty() +
+                        designs.values.associate { it.voiceId to it.prompt },
+                    inactiveAliasLocks = previous?.inactiveAliasLocks.orEmpty()
+                )
+                val persistent = PackVoiceSelectionPolicy.preserveUnavailableIntent(assigned, previous, available)
+                if (persistent != existing) store(persistent)
+                assigned
+            }
+        }
     }
+
+    private fun BookVoiceMap.moveAliasLocks(
+        available: Set<String>,
+        characters: List<VoiceCharacter>,
+        aliasCandidates: Set<String>,
+        aliases: Map<String, String>
+    ): BookVoiceMap {
+        val inactive = inactiveAliasLocks.toMutableMap()
+        for ((name, voice) in characterVoice) {
+            val key = BookVoiceMap.keyOf(name)
+            if (key in aliasCandidates && isLocked(key)) inactive[key] = voice
+        }
+        var updated = copy(
+            characterVoice = characterVoice.filterKeys { BookVoiceMap.keyOf(it) !in aliasCandidates },
+            userLocked = userLocked.filterNot { BookVoiceMap.keyOf(it) in aliasCandidates }.toSet()
+        )
+        val previousAssignments = characterVoice.entries.associate { BookVoiceMap.keyOf(it.key) to it.value }
+        val aliasesByCharacter = aliases.entries.groupBy({ BookVoiceMap.keyOf(it.value) }, { it.key })
+        for (character in characters) {
+            val key = character.key
+            val previousVoice = previousAssignments[key]
+            if (previousVoice != null && updated.isLocked(key) &&
+                (previousVoice in available || VoicePackSource.isPackVoice(previousVoice))
+            ) continue
+            val aliasKeys = aliasesByCharacter[key].orEmpty()
+            // A returning canonical name recovers its own pin first. Otherwise
+            // a merge transfers only a single available voice agreed by its aliases.
+            val ownVoice = inactive[key]?.takeIf { it in available }
+            val voice = ownVoice ?: aliasKeys.mapNotNull(inactive::get)
+                .distinct()
+                .singleOrNull()
+                ?.takeIf { it in available }
+                ?: continue
+            updated = updated.lock(character.name, voice)
+            inactive.remove(key)
+            if (ownVoice == null) aliasKeys.filter { inactive[it] == voice }.forEach { inactive.remove(it) }
+        }
+        return updated.copy(inactiveAliasLocks = inactive)
+    }
+
+    private fun isNamedSpeaker(key: String): Boolean =
+        key.isNotBlank() && key != SpeakerRuleTagger.NARRATOR && key != SpeakerRuleTagger.DIALOGUE
 
     /** Pins one speaker to a voice (user override, never auto-reassigned). */
-    suspend fun lock(bookId: String, speaker: String, voiceId: String): BookVoiceMap {
-        val current = load(bookId) ?: BookVoiceMap(bookId)
-        val updated = current.copy(bookId = bookId).lock(speaker, voiceId)
-        if (updated != current) store(updated)
-        return updated
-    }
+    suspend fun lock(bookId: String, speaker: String, voiceId: String): BookVoiceMap =
+        update(bookId) { (it ?: BookVoiceMap(bookId)).lock(speaker, voiceId) }
 
     /** Pins the narration voice of one language. */
-    suspend fun lockNarrator(bookId: String, language: String, voiceId: String): BookVoiceMap {
-        val current = load(bookId) ?: BookVoiceMap(bookId)
-        val updated = current.copy(bookId = bookId).lockNarrator(language, voiceId)
-        if (updated != current) store(updated)
-        return updated
-    }
+    suspend fun lockNarrator(bookId: String, language: String, voiceId: String): BookVoiceMap =
+        update(bookId) { (it ?: BookVoiceMap(bookId)).lockNarrator(language, voiceId) }
 
     /** Releases a pin so automatic assignment may move that speaker again. */
-    suspend fun unlock(bookId: String, speaker: String): BookVoiceMap {
-        val current = load(bookId) ?: BookVoiceMap(bookId)
-        val updated = current.unlock(speaker)
-        if (updated != current) store(updated)
-        return updated
-    }
+    suspend fun unlock(bookId: String, speaker: String): BookVoiceMap =
+        update(bookId) { (it ?: BookVoiceMap(bookId)).unlock(speaker) }
 
     /** Removes a character's pin/mapping (roster entry was deleted). */
-    suspend fun removeCharacter(bookId: String, speaker: String): BookVoiceMap {
-        val current = load(bookId) ?: BookVoiceMap(bookId)
-        val updated = current.copy(bookId = bookId).removeCharacter(speaker)
-        if (updated != current) store(updated)
-        return updated
+    suspend fun removeCharacter(bookId: String, speaker: String): BookVoiceMap =
+        update(bookId) { (it ?: BookVoiceMap(bookId)).removeCharacter(speaker) }
+
+    private suspend fun update(
+        bookId: String,
+        transform: (BookVoiceMap?) -> BookVoiceMap
+    ): BookVoiceMap = withContext(Dispatchers.IO) {
+        if (bookId.isBlank()) return@withContext transform(null)
+        mutex.withLock {
+            val existing = read(bookId)
+            transform(existing).also { changed ->
+                if (changed != (existing ?: BookVoiceMap(bookId))) store(changed)
+            }
+        }
     }
 
     override val storeId: String = "voice_maps"
 
     override fun storageRoots(): List<File> = listOf(mapsDir)
 
-    override suspend fun deleteBookData(book: Book) { delete(book.id) }
+    override suspend fun deleteBookData(book: Book) {
+        withContext(Dispatchers.IO) { mutex.withLock { delete(book.id) } }
+    }
 
     fun delete(bookId: String) {
         if (bookId.isBlank()) return
@@ -121,20 +209,21 @@ class VoiceMapRepository(
             ?.copy(bookId = bookId)
     }
 
-    private suspend fun store(map: BookVoiceMap) {
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                val file = mapFile(map.bookId)
-                file.parentFile?.mkdirs()
-                val temp = File(file.parentFile, file.name + ".tmp")
-                temp.writeText(map.toJson().toString())
-                if (!temp.renameTo(file)) {
-                    file.writeText(temp.readText())
-                    temp.delete()
-                }
-            }
+    private fun store(map: BookVoiceMap) {
+        val file = mapFile(map.bookId)
+        file.parentFile?.mkdirs()
+        val temp = File(file.parentFile, file.name + ".tmp")
+        temp.writeText(map.toJson().toString())
+        if (!temp.renameTo(file)) {
+            file.writeText(temp.readText())
+            temp.delete()
         }
     }
 
     private fun mapFile(bookId: String): File = File(mapsDir, bookId + ".json")
+
+    private companion object {
+        // The settings sheet and playback service use separate repository instances.
+        val mutex = Mutex()
+    }
 }

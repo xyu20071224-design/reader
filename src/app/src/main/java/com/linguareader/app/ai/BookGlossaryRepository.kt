@@ -19,7 +19,6 @@ import java.io.File
  */
 class BookGlossaryRepository(private val context: Context) : BookScopedStore {
     private val glossaryDir = File(context.filesDir, "ai/glossary").apply { mkdirs() }
-    private val mutex = Mutex()
 
     suspend fun load(bookId: String): BookGlossary = withContext(Dispatchers.IO) {
         mutex.withLock { read(bookId) }
@@ -36,15 +35,14 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
             val cleanTerm = term.trim()
             if (cleanTerm.isBlank()) return@withLock current
             val existing = current.entries.firstOrNull { it.key == cleanTerm.lowercase() }
-            val updated = current.entries.filterNot { it.key == cleanTerm.lowercase() } + GlossaryEntry(
+            val entry = (existing ?: GlossaryEntry(term = cleanTerm)).copy(
                 term = cleanTerm,
                 translation = translation.trim(),
                 kind = kind,
-                note = existing?.note.orEmpty(),
-                enabled = existing?.enabled ?: true,
                 origin = "manual",
                 updatedAt = System.currentTimeMillis()
             )
+            val updated = current.entries.filterNot { it.key == entry.key } + entry
             val glossary = BookGlossary(bookId, updated)
             write(bookId, glossary)
             glossary
@@ -191,10 +189,11 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
      * Imports auto-generated profile terms. Existing manual entries keep their
      * translation; existing auto/local entries gain a translation only when
      * they had none and the profile now provides one.
+     * Returns whether the enabled character roster or its profiles changed.
      */
-    suspend fun importFromProfile(bookId: String, profile: BookContextProfile) {
-        if (bookId.isBlank()) return
-        withContext(Dispatchers.IO) {
+    suspend fun importFromProfile(bookId: String, profile: BookContextProfile): Boolean {
+        if (bookId.isBlank()) return false
+        return withContext(Dispatchers.IO) {
             mutex.withLock {
                 val current = read(bookId)
                 val merged = linkedMapOf<String, GlossaryEntry>()
@@ -215,6 +214,12 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
                     when {
                         existing == null -> merged[entry.key] = entry
                         existing.origin == "manual" -> Unit
+                        existing.kind == KIND_CHARACTER_ALIAS && kind == GlossaryEntry.KIND_CHARACTER ->
+                            merged[entry.key] = existing.copy(
+                                kind = kind,
+                                translation = existing.translation.ifBlank { entry.translation },
+                                updatedAt = entry.updatedAt
+                            )
                         existing.translation.isBlank() && entry.translation.isNotBlank() ->
                             merged[entry.key] = existing.copy(
                                 translation = entry.translation,
@@ -240,7 +245,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
 
                 // Multi-voice M2 (PLAN-MULTI-VOICE §7): the profile also carries
                 // voice-facing character attributes (aliases / gender / age /
-                // style / importance). They are merged onto the very same
+                // style / importance / spoken language / voice design). They are merged onto the very same
                 // character entries, so the roster the speaker tagger validates
                 // against is the glossary the user can edit - and manual values
                 // are never overwritten.
@@ -268,8 +273,67 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
                         merged[key] = updated.copy(updatedAt = System.currentTimeMillis())
                     }
                 }
-                write(bookId, BookGlossary(bookId, merged.values.toList()))
+                mergeLegacyCharacters(merged, profile, characterTerms, nonCharacterTerms)
+                val updated = BookGlossary(bookId, merged.values.toList())
+                if (updated != current) write(bookId, updated)
+                enabledCharacters(current) != enabledCharacters(updated)
             }
+        }
+    }
+
+    private fun enabledCharacters(glossary: BookGlossary): Map<String, CharacterProfile> =
+        glossary.entries.asSequence()
+            .filter { it.enabled }
+            .mapNotNull { it.characterProfile() }
+            .associateBy { it.key }
+
+    /**
+     * A previous profile may have imported a spelling that is now explicitly
+     * recognized as an alias. Keep any translation under its original spelling
+     * for dictionary lookups, without treating it as another speaker.
+     */
+    private fun mergeLegacyCharacters(
+        entries: MutableMap<String, GlossaryEntry>,
+        profile: BookContextProfile,
+        characterTerms: Set<String>,
+        nonCharacterTerms: Set<String>
+    ) {
+        val canonicalKeys = profile.characterProfiles.map { it.key }.toSet() + characterTerms
+        val currentAliasOwners = profile.characterProfiles
+            .filter { it.key !in nonCharacterTerms && it.key.isNotBlank() }
+            .flatMap { character -> character.aliases.map { it.trim().lowercase() to character.key } }
+            .groupBy({ it.first }, { it.second })
+        val storedAliasOwners = entries.values
+            .filter { it.kind == GlossaryEntry.KIND_CHARACTER }
+            .flatMap { entry -> entry.aliases.map { it.trim().lowercase() to entry.key } }
+            .groupBy({ it.first }, { it.second })
+
+        currentAliasOwners.forEach { (alias, owners) ->
+            if (alias.isBlank() || alias in canonicalKeys || alias in nonCharacterTerms) return@forEach
+            val owner = owners.distinct().singleOrNull() ?: return@forEach
+            if (storedAliasOwners[alias].orEmpty().any { it != owner && it != alias }) return@forEach
+            val canonical = entries[owner]
+                ?.takeIf { it.enabled && it.kind == GlossaryEntry.KIND_CHARACTER } ?: return@forEach
+            val legacy = entries[alias]?.takeIf {
+                it.enabled && it.kind == GlossaryEntry.KIND_CHARACTER &&
+                    (it.origin == "auto" || it.origin == "local")
+            } ?: return@forEach
+
+            entries[owner] = canonical.copy(
+                aliases = (canonical.aliases + legacy.term + legacy.aliases)
+                    .filter { it.isNotBlank() && !it.equals(canonical.term, ignoreCase = true) }
+                    .distinctBy { it.trim().lowercase() },
+                note = canonical.note.ifBlank { legacy.note },
+                gender = canonical.gender.ifBlank { legacy.gender },
+                ageGroup = canonical.ageGroup.ifBlank { legacy.ageGroup },
+                style = canonical.style.ifEmpty { legacy.style },
+                importance = canonical.importance.ifBlank { legacy.importance },
+                language = canonical.language.ifBlank { legacy.language },
+                voiceDesign = canonical.voiceDesign.ifBlank { legacy.voiceDesign },
+                updatedAt = System.currentTimeMillis()
+            )
+            if (legacy.translation.isBlank()) entries.remove(alias)
+            else entries[alias] = legacy.copy(kind = KIND_CHARACTER_ALIAS)
         }
     }
 
@@ -302,4 +366,9 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
     }
 
     private fun glossaryFile(bookId: String): File = File(glossaryDir, "$bookId.json")
+
+    private companion object {
+        const val KIND_CHARACTER_ALIAS = "character_alias"
+        val mutex = Mutex()
+    }
 }

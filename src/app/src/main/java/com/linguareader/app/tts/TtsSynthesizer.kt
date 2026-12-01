@@ -185,13 +185,13 @@ object TtsSynthesizerFactory {
         listener: TtsSynthesizerListener,
         /** Voice resolver shared with the playback engine (multi-voice M1/M3).
          *  Null falls back to the settings-only M1 resolver. */
-        voiceResolver: ((String, String) -> String?)? = null
+        voiceResolver: ((String, String, String) -> String?)? = null
     ): TtsSynthesizer {
         val settings = CloudTtsSettings.load(context)
         // Multi-voice M1 fallback: narrator / dialogue voices from settings.
         // Both empty keeps the engine single-voice, identical to pre-M1.
         val packs = com.linguareader.app.packs.PackRepository(context)
-        val voiceForSpeaker: (String, String) -> String? = voiceResolver ?: { speaker, text ->
+        val voiceForSpeaker: (String, String, String) -> String? = voiceResolver ?: { _, speaker, text ->
             val result = PackVoiceSelectionPolicy.resolve(speaker, text, null, settings) { packs.packVoiceSample(it) != null }
             PackVoiceFallbackMonitor.report(result)
             result.voiceId

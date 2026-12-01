@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **真实书上的合并跨度分布与覆盖率分子口径验证**（Lead 裁定前的必备数据）。
@@ -13,6 +14,7 @@ import kotlin.test.Test
 class RealSpanDistributionProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun measureSpanDistributionAndNumerals() {
         val inputs = AlignmentCorpusInputs.requireCase("F13")
         val enChapters = inputs.english

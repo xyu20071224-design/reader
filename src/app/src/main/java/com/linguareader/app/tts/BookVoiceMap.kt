@@ -23,7 +23,15 @@ data class BookVoiceMap(
     val narrator: Map<String, String> = emptyMap(),
     val characterVoice: Map<String, String> = emptyMap(),
     val userLocked: Set<String> = emptySet(),
-    val engine: String = ""
+    val engine: String = "",
+    /** Locally detected character names and their languages, separate from the glossary. */
+    val observedCharacters: Map<String, String> = emptyMap(),
+    /** Normalized aliases pointing to the canonical names in the glossary. */
+    val characterAliases: Map<String, String> = emptyMap(),
+    /** Immutable designs by audio-cache identity, scoped to this book. */
+    val contextVoicePrompts: Map<String, String> = emptyMap(),
+    /** Previous alias pins that cannot safely be applied to one canonical role. */
+    val inactiveAliasLocks: Map<String, String> = emptyMap()
 ) {
     val isEmpty: Boolean get() = narrator.isEmpty() && characterVoice.isEmpty()
 
@@ -35,10 +43,10 @@ data class BookVoiceMap(
         val name = speaker.trim()
         if (name.isEmpty()) return null
         if (name.equals(SpeakerRuleTagger.NARRATOR, ignoreCase = true)) return narratorFor(language)
-        return characterVoice.entries
-            .firstOrNull { it.key.equals(name, ignoreCase = true) }
-            ?.value
-            ?.takeIf { it.isNotBlank() }
+        return characterVoice.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }
+            ?.value?.takeIf { it.isNotBlank() }
+            ?: characterAliases[keyOf(name)]?.let(characterVoice::get)
+                ?.takeIf { it.isNotBlank() }
     }
 
     /** Narration voice for [language], degrading to any configured narrator. */
@@ -80,7 +88,10 @@ data class BookVoiceMap(
         } else {
             keyOf(name)
         }
-        return copy(userLocked = userLocked.filterNot { it.equals(key, ignoreCase = true) }.toSet())
+        return copy(
+            userLocked = userLocked.filterNot { it.equals(key, ignoreCase = true) }.toSet(),
+            inactiveAliasLocks = inactiveAliasLocks.filterKeys { !isNameOrAlias(it, key) }
+        )
     }
 
     /** Removes a character's pin and mapping (roster entry was deleted). */
@@ -90,9 +101,15 @@ data class BookVoiceMap(
         val cleaned = characterVoice.filterKeys { !it.equals(name, ignoreCase = true) }
         return copy(
             characterVoice = cleaned,
-            userLocked = userLocked.filterNot { it.equals(keyOf(name), ignoreCase = true) }.toSet()
+            userLocked = userLocked.filterNot { it.equals(keyOf(name), ignoreCase = true) }.toSet(),
+            observedCharacters = observedCharacters.filterKeys { !it.equals(name, ignoreCase = true) },
+            characterAliases = characterAliases.filterValues { !it.equals(name, ignoreCase = true) },
+            inactiveAliasLocks = inactiveAliasLocks.filterKeys { !isNameOrAlias(it, keyOf(name)) }
         )
     }
+
+    private fun isNameOrAlias(alias: String, name: String): Boolean =
+        alias == name || characterAliases[alias]?.let(::keyOf) == name
 
     fun toJson(): JSONObject = JSONObject()
         .put("bookId", bookId)
@@ -100,6 +117,10 @@ data class BookVoiceMap(
         .put("characterVoice", JSONObject().apply { characterVoice.forEach { (k, v) -> put(k, v) } })
         .put("userLocked", JSONArray().apply { userLocked.forEach { put(it) } })
         .put("engine", engine)
+        .put("observedCharacters", JSONObject(observedCharacters))
+        .put("characterAliases", JSONObject(characterAliases))
+        .put("contextVoicePrompts", JSONObject(contextVoicePrompts))
+        .put("inactiveAliasLocks", JSONObject(inactiveAliasLocks))
 
     companion object {
         /** Lock/lookup key of a character. */
@@ -129,7 +150,11 @@ data class BookVoiceMap(
                 userLocked = if (locked == null) emptySet() else (0 until locked.length())
                     .mapNotNull { locked.optString(it).trim().takeIf(String::isNotBlank) }
                     .toSet(),
-                engine = json.optString("engine")
+                engine = json.optString("engine"),
+                observedCharacters = stringMap("observedCharacters"),
+                characterAliases = stringMap("characterAliases"),
+                contextVoicePrompts = stringMap("contextVoicePrompts"),
+                inactiveAliasLocks = stringMap("inactiveAliasLocks")
             )
         }
     }

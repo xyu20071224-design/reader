@@ -18,6 +18,9 @@ enum class MultiVoiceStatusKind {
     /** 本书还没有角色表（语境档案未生成）。 */
     NO_ROSTER,
 
+    /** MiMo can discover named speakers locally as chapters are played. */
+    MIMO_LOCAL,
+
     /** 没有 DeepSeek Key，说话人识别只能走规则层。 */
     RULE_MODE,
 
@@ -63,6 +66,36 @@ object MultiVoiceSupport {
         settings.multiVoiceEnabled &&
             engineSupportsMultiVoice(settings, systemUsableVoices) &&
             settings.networkAiEnabled
+
+    fun mimoNarrators(settings: CloudTtsSettings): Map<String, String> =
+        if (settings.mode != TtsEngineMode.MIMO) emptyMap() else mapOf(
+            TtsLanguage.CHINESE to settings.mimoZhVoice.ifBlank { CloudTtsSettings.DEFAULT_MIMO_ZH_VOICE },
+            TtsLanguage.ENGLISH to settings.mimoEnVoice.ifBlank { CloudTtsSettings.DEFAULT_MIMO_EN_VOICE }
+        )
+
+    internal fun observedCharacters(chapter: TtsChapter): List<VoiceCharacter> =
+        chapter.utterances.asSequence()
+            .filter {
+                it.speaker.isNotBlank() &&
+                    !it.speaker.equals(SpeakerRuleTagger.NARRATOR, ignoreCase = true) &&
+                    !it.speaker.equals(SpeakerRuleTagger.DIALOGUE, ignoreCase = true)
+            }
+            .map { VoiceCharacter(it.speaker, language = TtsLanguage.of(it.text)) }
+            .distinctBy { it.key }
+            .toList()
+
+    internal fun mimoDialogueVoice(language: String, narrator: String): String? {
+        val excluded = setOf(narrator) + mimoDefaultAliases(narrator)
+        return MiMoVoiceCatalog.presets.firstOrNull {
+            it.language == language && it.id !in excluded && it.id != "mimo_default"
+        }?.id
+    }
+
+    private fun mimoDefaultAliases(voice: String): Set<String> = when (voice) {
+        "mimo_default" -> setOf("冰糖", "Mia")
+        "冰糖", "Mia" -> setOf("mimo_default")
+        else -> emptySet()
+    }
 
     /**
      * Annotated system voices usable for assignment, for callers that hold a
@@ -112,7 +145,8 @@ object MultiVoiceSupport {
                     style = profile.style,
                     importance = profile.importance,
                     language = profile.language,
-                    aliases = profile.aliases
+                    aliases = profile.aliases,
+                    voiceDesign = profile.voiceDesign
                 )
             }
 
@@ -143,7 +177,11 @@ object MultiVoiceSupport {
             }
         )
             .filter { it.isNotBlank() }
-            .toSet()
+            .toSet() + if (settings.mode == TtsEngineMode.MIMO) {
+                setOf("mimo_default") + mimoNarrators(settings).values.flatMap { mimoDefaultAliases(it) }
+            } else {
+                emptySet()
+            }
 
     /** Refreshes the engine voice list when needed and returns the library. */
     suspend fun library(context: Context, settings: CloudTtsSettings): VoiceLibrary {
@@ -191,9 +229,12 @@ object MultiVoiceSupport {
         taggingReady: Boolean,
         rosterSize: Int,
         library: VoiceLibrary,
-        map: BookVoiceMap?
+        map: BookVoiceMap?,
+        mimo: Boolean = false
     ): MultiVoiceStatus = when {
         library.isEmpty -> MultiVoiceStatus(MultiVoiceStatusKind.NO_LIBRARY)
+        mimo && (!taggingReady || rosterSize == 0) ->
+            MultiVoiceStatus(MultiVoiceStatusKind.MIMO_LOCAL, characters = map?.characterVoice?.size ?: 0)
         rosterSize == 0 -> MultiVoiceStatus(MultiVoiceStatusKind.NO_ROSTER)
         !taggingReady -> MultiVoiceStatus(MultiVoiceStatusKind.RULE_MODE)
         map == null -> MultiVoiceStatus(MultiVoiceStatusKind.NO_MAP)

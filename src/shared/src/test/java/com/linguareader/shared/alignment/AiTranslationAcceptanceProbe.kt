@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **AI 译本验收探针**（只测量，不改引擎）。
@@ -24,6 +25,7 @@ import kotlin.test.Test
 class AiTranslationAcceptanceProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun measureOnAiTranslation() {
         val inputs = AlignmentCorpusInputs.requireCase("F04")
         val json = inputs.requireMemory()

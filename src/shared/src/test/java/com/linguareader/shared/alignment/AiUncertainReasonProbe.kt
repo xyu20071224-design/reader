@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **诊断：A 实验里 8 条 UNCERTAIN 为什么不敢给 ALIGNED**（Lead 要求）。
@@ -11,6 +12,7 @@ import kotlin.test.Test
 class AiUncertainReasonProbe {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun whyUncertainOnPureAiCorpus() {
         val inputs = AlignmentCorpusInputs.requireCase("F05")
         val json = inputs.requireMemory()

@@ -243,7 +243,13 @@ class PackLifecycleInstrumentedTest {
             allowFixtureSynthesis.set(true)
             val prepared = CountDownLatch(1)
             val success = AtomicBoolean(false)
-            player.prepareChapter(book, TtsChapter(0, "Fixture", listOf("A resource test.")), { _, _ -> }) {
+            player.prepareChapter(
+                book,
+                TtsChapter(0, "Fixture", listOf("A resource test.")),
+                startSentenceIndex = 0,
+                startSegmentIndex = 0,
+                onProgress = { _, _ -> }
+            ) {
                 success.set(it); prepared.countDown()
             }
             assertTrue("Cloud fallback did not complete", prepared.await(15, TimeUnit.SECONDS))

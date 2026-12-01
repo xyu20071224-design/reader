@@ -71,7 +71,8 @@ internal fun VoicePickerDialog(
     onAudition: (String) -> Unit,
     onPick: (String) -> Unit,
     onRelease: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    contextVoiceDesign: String? = null
 ) {
     val t = LocalDesignTokens.current
     var query by remember { mutableStateOf("") }
@@ -95,10 +96,28 @@ internal fun VoicePickerDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(t.spacing.s))
-                if (groups.isEmpty()) {
-                    Text(stringResource(R.string.multivoice_no_match), color = t.colors.inkSoft)
-                } else {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = VoicePickerMaxHeight)) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = VoicePickerMaxHeight)) {
+                    if (!contextVoiceDesign.isNullOrBlank()) {
+                        item(key = "context-design") {
+                            Column(Modifier.padding(bottom = t.spacing.s)) {
+                                Text(
+                                    stringResource(R.string.multivoice_context_design),
+                                    style = t.typography.label,
+                                    color = t.colors.accentDeep
+                                )
+                                Text(
+                                    contextVoiceDesign,
+                                    style = t.typography.caption,
+                                    color = t.colors.inkSoft
+                                )
+                            }
+                        }
+                    }
+                    if (groups.isEmpty()) {
+                        item(key = "no-match") {
+                            Text(stringResource(R.string.multivoice_no_match), color = t.colors.inkSoft)
+                        }
+                    } else {
                         groups.forEach { group ->
                             item(key = "header-" + group.title) {
                                 Text(

@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **真实语料验收台**：在魔戒英中语料上跑本引擎，报覆盖率与金标准召回。
@@ -24,6 +25,7 @@ import kotlin.test.Test
 class RealCorpusAcceptanceTest {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun measureOnLordsOfTheRings() {
         val inputs = AlignmentCorpusInputs.requireCase("F11")
         val enChapters = inputs.english

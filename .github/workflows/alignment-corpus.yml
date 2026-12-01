@@ -1,0 +1,92 @@
+name: Alignment Corpus Acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: 同一仓库中已获授权的语料产物所属的运行 ID
+        required: true
+        type: string
+      artifact_name:
+        description: 语料产物的完整名称
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  alignment-corpus:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 校验输入并创建临时目录
+        id: scratch
+        shell: bash
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          ARTIFACT_NAME: ${{ inputs.artifact_name }}
+        run: |
+          if [[ ! "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::运行 ID 必须为正整数。"
+            exit 1
+          fi
+          case "$ARTIFACT_NAME" in
+            ''|.|..|*/*|*\\*|*[[:cntrl:]]*)
+              echo "::error::请填写产物名称。"
+              exit 1
+              ;;
+          esac
+          umask 077
+          workspace="$(mktemp -d -- "$RUNNER_TEMP/linguareader-alignment.XXXXXXXX")"
+          printf 'directory=%s\n' "$workspace" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 下载已授权的语料产物
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.source_run_id }}
+          name: ${{ inputs.artifact_name }}
+          path: ${{ steps.scratch.outputs.directory }}/corpus
+
+      - name: 验收 F01–F17
+        shell: bash
+        working-directory: src
+        env:
+          ALIGNMENT_TEMP: ${{ steps.scratch.outputs.directory }}
+        run: |
+          corpus="$ALIGNMENT_TEMP/corpus"
+          manifest="$corpus/corpus-manifest.json"
+          if [[ -L "$corpus" || -L "$manifest" || ! -f "$manifest" ]]; then
+            echo "::error::产物根目录缺少可用的 corpus-manifest.json。"
+            exit 1
+          fi
+          if bash ./gradlew :shared:alignmentCorpusTest "-Dlinguareader.corpusRoot=$corpus" \
+            --no-daemon --no-build-cache > "$ALIGNMENT_TEMP/gradle.log" 2>&1; then
+            echo "真实语料验收 F01–F17 通过。"
+          else
+            echo "::error::真实语料验收失败。请在授予语料访问权限的本地环境复现。"
+            exit 1
+          fi
+
+      - name: 清理临时语料和日志
+        if: always() && steps.scratch.outputs.directory != ''
+        shell: bash
+        env:
+          ALIGNMENT_TEMP: ${{ steps.scratch.outputs.directory }}
+        run: |
+          if [[ "$(dirname -- "$ALIGNMENT_TEMP")" == "$RUNNER_TEMP" &&
+                "$(basename -- "$ALIGNMENT_TEMP")" == linguareader-alignment.* &&
+                -d "$ALIGNMENT_TEMP" && ! -L "$ALIGNMENT_TEMP" ]]; then
+            rm -rf -- "$ALIGNMENT_TEMP"
+          fi

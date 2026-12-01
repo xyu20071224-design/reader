@@ -1,3 +1,20 @@
+## 2026-12-01 共享 JVM CI 与真实语料验收
+
+- 普通 `:shared:test` 执行无需外部语料的回归。17 个 F01–F17 方法由 `:shared:alignmentCorpusTest` 执行，原有真实语料输入校验与断言全部保留。手动工作流从同一仓库已获授权的现有产物读取输入，运行方式见 [真实语料验收说明](scripts/alignment-corpus/README.md)。
+- Windows 隔离工作树运行了 `:shared:test :shared:alignmentCorpusTest :desktopApp:test`。普通共享套件执行 1,044 项，其中 1,030 项通过、10 项跳过。4 项本机环境失败分别是无符号链接创建权限的 3 项和临时目录位于仓库树内的 1 项。桌面套件 101 项全部通过。
+- 当前环境没有外部语料。专用套件实际选中 17 项，并全部因缺少 `corpus-manifest.json` 明确失败，0 项跳过。真实语料验收的通过结果需用已授权材料运行后取得。
+- CI 分流后，GitHub JVM、Lint 和资源工具检查通过。Ubuntu 和 macOS 安装包的 `--selftest` 发现定制运行时缺少 SQLite JDBC 所需的 `java.sql`。桌面打包显式加入该模块后，本地 `:desktopApp:createRuntimeImage` 生成的运行时已包含 `java.sql`，Windows 本机的 `jpackage` 另报输出目录不可写。
+
+## 2026-12-01 Android MiMo 多角色听书
+
+- 从明确署名的中英文对白识别角色，按书保存音色。语境档案生成角色音色描述，合并明确归属的别名并保留可迁移的手动锁定。MiMo 播放与试听使用同一音色 ID。云音频队列优先合成点播位置，后台更新的角色标注从下一句生效。
+- 合并前用 PKB110（Android 16）和 2.3.1-verify 验证。一份新 TXT 从书架打开角色面板后成功添加首个角色 Avery，关闭并重开仍可见，且只保存一条角色记录。另一份虚构短章使用 MiMo 实网冷点播，确认 Eleanor 与别名 Nell 均使用 Chloe。连续播放的七个片段均有真机启动和停止事件，覆盖 Mia、Chloe、Dean 三种音色。
+- 同一独立包用固定角色标注、1× 语速测了 1 轮冷缓存首播和 3 轮热缓存重播。四轮共 24 个相邻片段边界。依据 `adb shell dumpsys audio` 计算前段播放器停止到后段启动。句内对白切旁白分别为 68–72 ms、50–66 ms。跨句旁白切对白分别为 327–344 ms、299–326 ms。跨句角色直接交接分别为 330–338 ms、305–331 ms，含代码固定的 250 ms 句间停顿。
+- 冷缓存首段约 1.92 s 启动，后六段在首段结束前已生成。录入的间隔来自播放器事件。音频首尾静音、合成跟不上播放的场景与主线合并后的真机时序仍待验证。
+- [随机点播设备测试](src/app/src/androidTest/java/com/linguareader/app/tts/RandomClickPlaybackInstrumentedTest.kt) 使用固定延迟的模拟合成，覆盖命中句内片段、旁白与角色分轨及旧档案别名锁定。MiMo 实网另验证预置与描述生成音色均可返回 WAV。
+- 合并版在隔离工作树用 Windows JDK 17、SDK 35 和 `-PverifyBuild` 离线运行 Android 与共享层定向测试、`:app:lintDebug`、`:app:assembleDebug`、`:app:assembleDebugAndroidTest` 和 `:desktopApp:compileKotlin`。应用和测试 APK 构建成功，桌面 Kotlin 编译通过，Lint 为 0 个错误、108 条警告。共享层 139 项通过、2 项因本机 Python 不可用跳过。Android 272 项通过，`PackVoiceConsumptionTest` 仍有 1 项在 Windows 主机上因 `File.renameTo` 无法替换现有资源包注册表而失败。该生产路径沿用主线。
+- 在 PKB110 安装合并版独立验证 APK 和测试 APK，用 `adb shell am instrument -w -r -e class com.linguareader.app.tts.RandomClickPlaybackInstrumentedTest com.linguareader.app.verify.test/androidx.test.runner.AndroidJUnitRunner` 验证，3 项通过。固定 140 ms 模拟合成下，16 个冷缓存随机点播到播放器启动的均值为 272.2 ms。
+
 ## 2026-11-25 桌面自定义复习设置
 
 **修复内容**

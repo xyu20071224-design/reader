@@ -1,6 +1,7 @@
 package com.linguareader.shared.alignment
 
 import kotlin.test.Test
+import org.junit.experimental.categories.Category
 
 /**
  * **`ai-pair-v1` 验收台**：在 35 句 AI 译本真值上跑新引擎，并与 `independent-v1` 对照。
@@ -29,6 +30,7 @@ import kotlin.test.Test
 class AiAlignerAcceptanceTest {
 
     @Test
+    @Category(RequiresAlignmentCorpus::class)
     fun measureBothEnginesOnBothInputForms() {
         val inputs = AlignmentCorpusInputs.requireCase("F02")
         val ecdict = inputs.requireDictionary()
