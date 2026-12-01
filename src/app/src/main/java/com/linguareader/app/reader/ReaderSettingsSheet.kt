@@ -90,6 +90,7 @@ internal fun ReaderSettingsSheet(
     onOpenReviewSettings: () -> Unit,
     onOpenListeningSettings: () -> Unit,
     onChange: (ReaderPreferences) -> Unit,
+    onSelectTheme: (ReaderTheme) -> Unit = { onChange(preferences.copy(theme = it)) },
     onDismiss: () -> Unit
 ) {
     LinguaSheet(
@@ -102,7 +103,8 @@ internal fun ReaderSettingsSheet(
             reviewPace = reviewPace,
             onOpenReviewSettings = onOpenReviewSettings,
             onOpenListeningSettings = onOpenListeningSettings,
-            onChange = onChange
+            onChange = onChange,
+            onSelectTheme = onSelectTheme
         )
     }
 }
@@ -141,7 +143,8 @@ internal fun ReaderSettingsBody(
     onOpenReviewSettings: () -> Unit,
     onOpenListeningSettings: () -> Unit,
     onChange: (ReaderPreferences) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSelectTheme: (ReaderTheme) -> Unit = { onChange(preferences.copy(theme = it)) }
 ) {
     val t = LocalDesignTokens.current
     val lantern = LocalLanternAppearance.current
@@ -221,7 +224,7 @@ internal fun ReaderSettingsBody(
                     // 点文字落空还容易误触相邻选项，clickable 必须放在外层容器。
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable { onChange(preferences.copy(theme = theme)) }
+                        modifier = Modifier.clickable { onSelectTheme(theme) }
                     ) {
                         Box(
                             Modifier

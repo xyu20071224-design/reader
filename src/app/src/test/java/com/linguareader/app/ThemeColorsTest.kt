@@ -29,6 +29,15 @@ class ThemeColorsTest {
     }
 
     @Test
+    fun `reading page uses the current system appearance until a theme is chosen`() {
+        assertEquals(ReaderTheme.DARK, effectiveReaderTheme(null, systemDark = true))
+        assertEquals(ReaderTheme.PAPER, effectiveReaderTheme(null, systemDark = false))
+        assertEquals(ReaderTheme.PAPER, effectiveReaderTheme(ReaderTheme.PAPER, systemDark = true))
+        assertEquals(ReaderTheme.DARK, effectiveReaderTheme(ReaderTheme.DARK, systemDark = false))
+        assertEquals(ReaderTheme.SEPIA, effectiveReaderTheme(ReaderTheme.SEPIA, systemDark = true))
+    }
+
+    @Test
     fun `palette matches the decision`() {
         assertEquals(DarkLinguaPalette, paletteFor(ReaderTheme.DARK, systemDark = false))
         assertEquals(LightLinguaPalette, paletteFor(ReaderTheme.PAPER, systemDark = true))

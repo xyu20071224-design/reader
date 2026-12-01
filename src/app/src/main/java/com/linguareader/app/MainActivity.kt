@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity() {
 private fun ApplySystemBars(palette: LinguaPalette) {
     val view = LocalView.current
     if (view.isInEditMode) return
-    LaunchedEffect(palette.isDark) {
+    LaunchedEffect(view, palette.isDark, palette.paper) {
         val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
         @Suppress("DEPRECATION") // 见上：仅旧系统生效，新系统由 edge-to-edge + Compose 垫底
         window.statusBarColor = palette.paper.toArgb()

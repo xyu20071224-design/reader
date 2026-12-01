@@ -366,6 +366,9 @@
     <string name="multivoice_status_no_library">This engine has no voice list yet: fetch or fill in voices above (Azure fetches them; a self-hosted server exposes /voices).</string>
     <string name="multivoice_status_no_roster">This book has no character list yet: build the AI context profile and the characters will show up here.</string>
     <string name="multivoice_status_rule_mode">No DeepSeek key: speaker detection runs in rule mode (narration vs dialogue only), so character voices stay inactive.</string>
+    <string name="multivoice_mimo_local_hint">Separates narration from character dialogue. The context profile can guide each character’s voice design.</string>
+    <string name="multivoice_context_design">Context-designed voice</string>
+    <string name="multivoice_mimo_local_status">Detected characters appear here after you start listening.</string>
     <string name="multivoice_status_no_map">No voice mapping yet.</string>
     <string name="multi_voice_annotate_empty">No offline system voices detected: the engine may still be loading, please reopen later.</string>
     <string name="multi_voice_annotate_entry">Annotate system voices</string>
@@ -885,8 +888,14 @@
     <string name="sync_detail_not_logged_in">Cloud sync is off or you are not signed in. Open "Cloud sync", enter the server and account, and sign in — synced, pending, and local-only items will be listed here.</string>
     <string name="sync_detail_empty_books">No books yet.</string>
     <string name="sync_detail_empty_words">No vocabulary yet.</string>
-    <!-- Skin (P9): image-based theming. 7 entries, keys must match values/. -->
+    <!-- App colors and image palettes -->
     <string name="skin_section_title">App colors</string>
+    <string name="skin_follow_auto">Auto</string>
+    <string name="skin_follow_hint">App colors follow your reading theme’s light or dark mode. Until you choose a reading theme, they follow your system.</string>
+    <string name="skin_day">Day</string>
+    <string name="skin_custom_name">Image palette</string>
+    <string name="skin_replace_image">Replace palette image</string>
+    <string name="skin_import_loading">Extracting colors…</string>
     <string name="skin_custom_hint">Pick a photo to generate a palette. Best results: soft-toned photos with large areas of one colour.</string>
     <string name="skin_custom_active">Using image skin: %1$s</string>
     <string name="skin_pick_image">Extract colors from image</string>

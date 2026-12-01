@@ -1,11 +1,13 @@
 package com.linguareader.app
 
+import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -203,6 +205,14 @@ private fun highlightCurrentTts(controller: ReaderController, ttsState: TtsPlayb
     }
 }
 
+internal fun SharedPreferences.saveReaderTypography(value: ReaderPreferences) {
+    edit()
+        .putInt("fontPercent", value.fontPercent)
+        .putFloat("lineHeight", value.lineHeight)
+        .putString("font", value.fontFamily.name)
+        .apply()
+}
+
 /**
  * 阅读页外壳（顶栏 / 底栏 / 目录 / 设置 / 查词面板）+ WebView 宿主装配。
  *
@@ -322,14 +332,13 @@ internal fun ReaderScreen(
     val preferenceStore = remember {
         context.getSharedPreferences("reader_preferences", android.content.Context.MODE_PRIVATE)
     }
-    var savedPreferences by remember {
+    val systemDark = isSystemInDarkTheme()
+    var savedPreferences by remember(preferenceStore, systemDark) {
         mutableStateOf(
             ReaderPreferences(
                 fontPercent = preferenceStore.getInt("fontPercent", 100),
                 lineHeight = preferenceStore.getFloat("lineHeight", 1.65f),
-                theme = runCatching {
-                    ReaderTheme.valueOf(preferenceStore.getString("theme", null) ?: "")
-                }.getOrDefault(ReaderTheme.PAPER),
+                theme = effectiveReaderTheme(storedReaderTheme(context), systemDark),
                 fontFamily = runCatching {
                     ReaderFont.valueOf(preferenceStore.getString("font", null) ?: "")
                 }.getOrDefault(ReaderFont.SERIF)
@@ -340,17 +349,10 @@ internal fun ReaderScreen(
     val lantern = LocalLanternAppearance.current?.appearance
     val preferences = lantern?.readerPreferences(savedPreferences) ?: savedPreferences
 
-    fun persistPreferences(value: ReaderPreferences) {
+    fun persistTypography(value: ReaderPreferences) {
         savedPreferences = value
-        val edit = preferenceStore.edit()
-            .putInt("fontPercent", value.fontPercent)
-            .putFloat("lineHeight", value.lineHeight)
-            .putString("font", value.fontFamily.name)
-        if (lantern?.mode == null) edit.putString("theme", value.theme.name)
-        edit.apply()
+        preferenceStore.saveReaderTypography(value)
         controller.applyPreferences(lantern?.readerPreferences(value) ?: value)
-        // 外壳（书架、弹层、听书条）跟随正文主题切换日间/夜间。
-        if (lantern?.mode == null) onAppearanceChanged(value.theme)
     }
 
     /** 有脏数据才写盘；取快照与清脏标记都在 [ReaderPosition] 里，这里只负责发协程。 */
@@ -940,7 +942,12 @@ internal fun ReaderScreen(
             onOpenListeningSettings = {
                 overlays = overlays.copy(settings = false, listeningSettings = true)
             },
-            onChange = ::persistPreferences,
+            onChange = ::persistTypography,
+            onSelectTheme = { theme ->
+                storeReaderTheme(context, theme)
+                savedPreferences = savedPreferences.copy(theme = theme)
+                onAppearanceChanged(theme)
+            },
             onDismiss = { overlays = overlays.copy(settings = false) }
         )
     }

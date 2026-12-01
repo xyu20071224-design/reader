@@ -4,6 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -11,7 +16,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * 书架外观设置：持久化往返、预设解析、背景图导入与重置清理。
@@ -82,7 +90,11 @@ class ShelfAppearanceTest {
     }
 
     @Test
-    fun `import image writes the fixed background file`() {
+    fun `import image replaces the fixed background file`() = runBlocking {
+        val target = ShelfBackgroundStore.backgroundFile(context, ShelfBackgroundStore.BACKGROUND_FILE)
+        target.parentFile?.mkdirs()
+        val previous = byteArrayOf(1, 2, 3)
+        target.writeBytes(previous)
         val src = File(context.cacheDir, "src.jpg")
         Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888).also { bmp ->
             bmp.eraseColor(android.graphics.Color.RED)
@@ -92,16 +104,64 @@ class ShelfAppearanceTest {
         val ok = ShelfBackgroundStore.importImage(context, Uri.fromFile(src))
 
         assertTrue(ok)
-        val target = ShelfBackgroundStore.backgroundFile(context, ShelfBackgroundStore.BACKGROUND_FILE)
-        assertTrue(target.isFile)
+        assertFalse(previous.contentEquals(target.readBytes()))
         ShelfAppearance.save(context, ShelfAppearance(imageFile = ShelfBackgroundStore.BACKGROUND_FILE))
         assertEquals(ShelfBackgroundStore.BACKGROUND_FILE, ShelfAppearance.load(context).imageFile)
     }
 
     @Test
-    fun `import fails cleanly on an unreadable uri`() {
+    fun `import keeps the previous background on an unreadable uri`() = runBlocking {
+        val target = ShelfBackgroundStore.backgroundFile(context, ShelfBackgroundStore.BACKGROUND_FILE)
+        target.parentFile?.mkdirs()
+        val previous = byteArrayOf(3, 4)
+        target.writeBytes(previous)
         val ok = ShelfBackgroundStore.importImage(context, Uri.parse("file:///nonexistent/image.jpg"))
         assertFalse(ok)
+        assertArrayEquals(previous, target.readBytes())
+        assertEquals(listOf(target.name), target.parentFile!!.list()!!.toList())
+    }
+
+    @Test
+    fun `cancel during import preserves the previous background and cleans the staged file`() = runBlocking {
+        val dir = ShelfBackgroundStore.backgroundDir(context)
+        dir.mkdirs()
+        val target = File(dir, ShelfBackgroundStore.BACKGROUND_FILE)
+        val previous = byteArrayOf(10, 20)
+        target.writeBytes(previous)
+        val uri = Uri.parse("content://shelf-test/background")
+        val opened = CompletableDeferred<Unit>()
+        val resume = CountDownLatch(1)
+        val png = java.io.ByteArrayOutputStream().use { out ->
+            val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            bitmap.recycle()
+            out.toByteArray()
+        }
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            opened.complete(Unit)
+            check(resume.await(10, TimeUnit.SECONDS))
+            png.inputStream()
+        }
+        val import = launch { ShelfBackgroundStore.importImage(context, uri) }
+        try {
+            withTimeout(10_000) { opened.await() }
+            import.cancel()
+        } finally {
+            resume.countDown()
+        }
+        import.join()
+        assertArrayEquals(previous, target.readBytes())
+        assertEquals(listOf(target.name), dir.list()!!.toList())
+    }
+
+    @Test
+    fun `import clears the preset keeps the current dim and refreshes a same-name replacement`() {
+        val first = ShelfAppearance(presetId = "mist", dimOpacity = 0.4f).withImportedBackground()
+        val second = first.copy(dimOpacity = 0.6f).withImportedBackground()
+        assertNull(second.presetId)
+        assertEquals(ShelfBackgroundStore.BACKGROUND_FILE, second.imageFile)
+        assertEquals(0.6f, second.dimOpacity, 0.001f)
+        assertTrue(second.imageRevision > first.imageRevision)
     }
 
     @Test
