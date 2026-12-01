@@ -1,3 +1,10 @@
+## 2026-12-01 Android 阅读页空白点击回归（v2.3.3）
+
+- 在 v2.3.2 上复现左右页边单击翻页，以及短行旁空白被当作单词或朗读起点。新版本仅在命中实际字符时处理文字，Android 空白单击切换操作栏。桌面继续支持页边单击翻页。
+- 在相同文档与窗口尺寸下，用 Chrome 158 的原生触摸和鼠标事件对照两个版本的阅读脚本。34 项检查中，v2.3.2 通过 20 项，补丁通过 34 项。覆盖 Android 和桌面的分页、滚动、短行两侧留白、查词、朗读选点、链接和水平滑动。
+- 本地运行 `:shared:test --tests 'com.linguareader.shared.reader.*'`（36 项）和 `:app:testDebugUnitTest --tests 'com.linguareader.app.reader.ReaderScreenStateTest'`（33 项），全部通过。`:desktopApp:compileKotlin` 和 `:app:compileDebugAndroidTestKotlin` 均通过。`:app:lintDebug` 报告 0 个错误、107 条警告。
+- 本轮无已连接的 Android 测试设备。扩展后的设备用例覆盖顶部、左右页边和短行两侧，并检查实际页码及阅读区域。已编译，本轮未在真机执行。
+
 ## 2026-12-01 共享 JVM CI 与真实语料验收
 
 - 普通 `:shared:test` 执行无需外部语料的回归。17 个 F01–F17 方法由 `:shared:alignmentCorpusTest` 执行，原有真实语料输入校验与断言全部保留。手动工作流从同一仓库已获授权的现有产物读取输入，运行方式见 [真实语料验收说明](scripts/alignment-corpus/README.md)。
