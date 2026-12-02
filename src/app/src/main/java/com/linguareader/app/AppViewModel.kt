@@ -418,7 +418,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // 版本闸门：已配译本的书里，档案由更旧版对齐器写出的挑出来（尾部快读，
             // 不解析整份 JSON）。没有这一步，对齐器的改进永远触达不到既有档案。
             val outdated = books.filter { it.hasTranslation }
-                .filter { translationRepository.isMemoryOutdated(it.id) }
+                .filter { translationRepository.isMemoryOutdated(it.id, it.isAiTranslation) }
                 .map { it.id }
                 .toSet()
             vocabularyTransactions.withLock({ vocabulary.load() }) { savedWords ->

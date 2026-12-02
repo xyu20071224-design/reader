@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteException
 import com.linguareader.shared.data.DictionaryDatabase
 import com.linguareader.shared.data.DictionarySql
 import com.linguareader.shared.data.RawDictionaryEntry
+import com.linguareader.shared.data.replaceFileAtomically
 import java.io.File
 import java.io.IOException
 
@@ -103,7 +104,7 @@ class DictionaryRepository(
                 appContext.assets.open("dictionary/ecdict.sqlite").use { input ->
                     temp.outputStream().use { output -> input.copyTo(output) }
                 }
-                if (!temp.renameTo(target)) throw IOException("Cannot replace local dictionary copy")
+                replaceFileAtomically(temp, target)
             } finally {
                 temp.delete()
             }

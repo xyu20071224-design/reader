@@ -6,6 +6,9 @@ import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.util.ArrayDeque
 
+/** Replace a file with a completed sibling temporary file, including on devices before API 26. */
+fun replaceFileAtomically(temp: File, target: File) = BookDeletionPaths.replaceFileAtomically(temp, target)
+
 /**
  * File.canonicalPath does not resolve Windows junctions. Use the JVM real-path API where
  * present; Android 23 has no java.nio.file, so access is reflective and Linux canonical paths

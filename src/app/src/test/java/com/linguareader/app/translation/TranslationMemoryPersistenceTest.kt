@@ -120,6 +120,26 @@ class TranslationMemoryPersistenceTest {
     }
 
     @Test
+    fun archiveVersionByTranslationType() = runBlocking {
+        val fixture = fixture("version-by-type")
+        val repository = TranslationMemoryRepository(app)
+        val id = fixture.book.id
+        val publishedV12 = fixture.memory.copy(alignerVersion = 12)
+        fixture.archive.writeText(publishedV12.toJson().toString())
+        assertTrue(repository.isMemoryOutdated(id, isAiTranslation = false))
+        assertTrue(repository.isMemoryOutdated(id))
+
+        val aiV12 = publishedV12.copy(translationBookId = Book.AI_TRANSLATION_ID_PREFIX + id)
+        fixture.archive.writeText(aiV12.toJson().toString())
+        assertFalse(repository.isMemoryOutdated(id, isAiTranslation = true))
+        assertFalse(repository.isMemoryOutdated(id))
+
+        fixture.archive.writeText(aiV12.copy(alignerVersion = 11).toJson().toString())
+        assertTrue(repository.isMemoryOutdated(id, isAiTranslation = true))
+        assertTrue(repository.isMemoryOutdated(id))
+    }
+
+    @Test
     fun `an interrupted legacy backup is recovered before version inspection`() = runBlocking {
         val fixture = fixture("q1-t01-backup-recovery")
         val backup = File(fixture.archive.path + ".bak")

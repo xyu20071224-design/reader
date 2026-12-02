@@ -38,10 +38,8 @@ class TranslationRealignTest {
     /**
      * 内置词典 60 MB 的落盘副本在 Robolectric 下要整块读进堆（`FileMap.getDataPtr`），
      * 一个测试类里多跑几次就会 `OutOfMemoryError`（实测）。本组用例只关心对齐/版本
-     * 判定，不关心词义锚点，于是放一份**空表**迷你词典顶掉那次拷贝：查不到即空集，
-     * 与既有实现「拿不到词义短语就不加分」的路径完全一致，断言不受影响。
-     * 列名照抄 `DictionarySql`（`entries(word, phonetic, translation, definition)`、
-     * `forms(form, lemma)`），两个查询都不会报错。
+     * 判定。迷你词典提供健康检查所需的 horse 释义和 carried → carry 词形。
+     * 样本里的词没有可匹配的中文释义，仍然覆盖无词义锚点的对齐路径。
      */
     @Before
     fun stubDictionaryToKeepTheHeapFlat() {
@@ -53,6 +51,8 @@ class TranslationRealignTest {
                 "CREATE TABLE entries(word TEXT PRIMARY KEY, phonetic TEXT, translation TEXT, definition TEXT)"
             )
             db.execSQL("CREATE TABLE forms(form TEXT, lemma TEXT)")
+            db.execSQL("INSERT INTO entries VALUES ('horse', '', '马', ''), ('carry', '', '', '')")
+            db.execSQL("INSERT INTO forms VALUES ('carried', 'carry')")
         }
     }
 
