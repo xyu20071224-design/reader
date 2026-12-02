@@ -1,6 +1,8 @@
 package com.linguareader.shared.data
 
 import com.linguareader.shared.app.AppContext
+import com.linguareader.shared.importer.generatedRoot
+import com.linguareader.shared.importer.retireGeneratedContent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -76,19 +78,37 @@ class LibraryRepository(
     /** 导入器产出 Book 后的登记口（Android facade 的 importBook 与桌面共用）。 */
     suspend fun registerImportedBook(book: Book): Book = withContext(Dispatchers.IO) {
         mutex.withLock {
-            // FB2 reimport can upgrade legacy, text-only chapters for the same source hash.
-            val previous = if (book.sourceFormat == "fb2") readMetadata(book.id) else null
-            val registered = if (previous?.sourceFormat == "fb2") {
-                previous.copy(
-                    extractedDir = book.extractedDir,
-                    chapters = book.chapters,
+            val directory = File(booksDir, book.id)
+            synchronized(directory.canonicalPath.intern()) {
+                val content = generatedRoot(book)
+                if (content != null && !content.isDirectory) throw IOException("Book changed during import")
+                val previous = readMetadata(book.id)
+                if (previous == null && File(directory, "metadata.json").exists()) {
+                    throw IOException("Could not read existing book metadata")
+                }
+                val registered = if (previous == null) book else previous.copy(
+                    sourceFormat = book.sourceFormat,
+                    extractedDir = book.extractedDir, chapters = book.chapters,
                     coverRelativePath = book.coverRelativePath,
+                    chapterIndex = remapChapter(previous, book, previous.chapterIndex),
+                    ttsChapterIndex = remapChapter(previous, book, previous.ttsChapterIndex),
                     addedAt = maxOf(book.addedAt, previous.addedAt + 1)
                 )
-            } else book
-            writeMetadata(registered)
-            registered
+                writeMetadata(registered)
+                if (previous != null) retireGeneratedContent(previous, registered)
+                registered
+            }
         }
+    }
+
+    private fun remapChapter(previous: Book, updated: Book, index: Int): Int {
+        if (updated.chapters.isEmpty()) return 0
+        val title = previous.chapters.getOrNull(index)?.title
+        if (title != null && updated.chapters.getOrNull(index)?.title != title) {
+            val found = updated.chapters.indexOfFirst { it.title == title }
+            if (found >= 0 && updated.chapters.indexOfLast { it.title == title } == found) return found
+        }
+        return index.coerceIn(updated.chapters.indices)
     }
 
     /**
@@ -233,11 +253,11 @@ class LibraryRepository(
 
     suspend fun deleteBook(book: Book) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val latest = readMetadata(book.id)
-            if (latest != null && latest.addedAt != book.addedAt) throw IOException("Book was reimported; deletion refused")
-            // The per-book directory holds both the extracted content and its
-            // metadata.json, so removing it atomically drops metadata too.
-            BookDeletionPaths.deleteBookDirectory(booksDir, book)
+            synchronized(File(booksDir, book.id).canonicalPath.intern()) {
+                val latest = readMetadata(book.id)
+                if (latest != null && latest.addedAt != book.addedAt) throw IOException("Book was reimported; deletion refused")
+                BookDeletionPaths.deleteBookDirectory(booksDir, book)
+            }
         }
     }
 

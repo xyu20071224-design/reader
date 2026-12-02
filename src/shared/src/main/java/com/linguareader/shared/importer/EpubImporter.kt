@@ -3,6 +3,7 @@ package com.linguareader.shared.importer
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.packs.SafeZip
 import com.linguareader.shared.data.Chapter
+import com.linguareader.shared.data.ChapterSection
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.parser.Parser
@@ -15,16 +16,12 @@ class EpubImporter(private val booksDir: File) {
     fun import(source: File): Book {
         require(source.isFile && source.length() > 0) { "文件内容为空" }
         val id = ImportSupport.sha256(source).take(20)
-        val destination = File(booksDir, id)
-
-        if (destination.exists()) destination.deleteRecursively()
-        destination.mkdirs()
-
         try {
-            extractSafely(source, destination)
-            return parsePackage(destination, id)
+            return publishGeneratedBook(booksDir, id, "epub") { output ->
+                extractSafely(source, output)
+                parsePackage(output, id)
+            }
         } catch (error: Throwable) {
-            destination.deleteRecursively()
             throw IllegalArgumentException(
                 "无法导入该文件，请确认它是未加密的 EPUB：${error.message}",
                 error
@@ -68,24 +65,22 @@ class EpubImporter(private val booksDir: File) {
         val spineIds = opf.select("spine > itemref, itemref").map { it.attr("idref") }
         require(spineIds.isNotEmpty()) { "EPUB 没有可阅读章节" }
 
-        val navTitles = readNavigationTitles(opfDir, manifest.values.firstOrNull {
-            it.attr("properties").split(" ").contains("nav")
-        }?.attr("href"))
-
-        val chapters = spineIds.mapNotNull { idRef ->
-            val item = manifest[idRef] ?: return@mapNotNull null
-            val href = decodeHref(item.attr("href")).substringBefore('#')
+        val nav = manifest.values.firstOrNull { "nav" in it.attr("properties").split(' ') }
+        val toc = nav ?: manifest[opf.selectFirst("spine")?.attr("toc")]
+        val sections = navigationEntries(root, opfDir, toc?.attr("href"), ncx = nav == null)
+        val chapters = spineIds.mapIndexed { index, idRef ->
+            val item = requireNotNull(manifest[idRef]) { "EPUB 书脊缺少章节定义：$idRef" }
+            val href = decodeHref(item.attr("href").substringBefore('#').substringBefore('?'))
             val file = File(opfDir, href).canonicalFile
-            if (!file.exists() || !file.path.startsWith(root.canonicalPath + File.separator)) {
-                return@mapNotNull null
-            }
-            sanitizeHtml(file)
+            require(file.isFile && file.path.startsWith(root.path + File.separator)) { "EPUB 找不到章节：$href" }
+            val heading = sanitizeHtml(file)
             val relative = file.relativeTo(root).invariantSeparatorsPath
-            val titleFromNav = navTitles[relative.substringAfter(packageFile.parentFile?.relativeTo(root)?.invariantSeparatorsPath.orEmpty()).trimStart('/')]
-                ?: navTitles[href]
+            val links = sections[relative].orEmpty()
             Chapter(
-                title = titleFromNav ?: chapterTitle(file) ?: "第 ${spineIds.indexOf(idRef) + 1} 章",
-                relativePath = relative
+                title = links.firstOrNull { it.fragment.isEmpty() }?.title ?: heading
+                    ?: links.firstOrNull()?.title ?: "第 ${index + 1} 章",
+                relativePath = relative,
+                sections = links
             )
         }
         require(chapters.isNotEmpty()) { "没有找到可渲染的 XHTML 章节" }
@@ -109,7 +104,7 @@ class EpubImporter(private val booksDir: File) {
         )
     }
 
-    private fun sanitizeHtml(file: File) {
+    private fun sanitizeHtml(file: File): String? {
         val doc = Jsoup.parse(file, "UTF-8")
         doc.outputSettings()
             .syntax(Document.OutputSettings.Syntax.xml)
@@ -129,27 +124,36 @@ class EpubImporter(private val booksDir: File) {
                 .forEach { element.removeAttr(it.key) }
         }
         file.writeText(doc.outerHtml())
+        return sequenceOf(doc.selectFirst("h1")?.text(), doc.selectFirst("h2")?.text(), doc.title())
+            .firstOrNull { !it.isNullOrBlank() }
     }
 
-    private fun chapterTitle(file: File): String? {
-        val doc = Jsoup.parse(file, "UTF-8")
-        return sequenceOf(
-            doc.selectFirst("h1")?.text(),
-            doc.selectFirst("h2")?.text(),
-            doc.title()
-        ).firstOrNull { !it.isNullOrBlank() }?.trim()
-    }
-
-    private fun readNavigationTitles(opfDir: File, navHref: String?): Map<String, String> {
-        if (navHref.isNullOrBlank()) return emptyMap()
-        val navFile = File(opfDir, decodeHref(navHref).substringBefore('#'))
-        if (!navFile.exists()) return emptyMap()
-        val doc = Jsoup.parse(navFile, "UTF-8")
-        return doc.select("nav a[href], a[href]").mapNotNull { link ->
-            val href = decodeHref(link.attr("href")).substringBefore('#')
-            val label = link.text().trim()
-            if (href.isBlank() || label.isBlank()) null else href to label
-        }.toMap()
+    private fun navigationEntries(root: File, opfDir: File, href: String?, ncx: Boolean): Map<String, List<ChapterSection>> {
+        if (href.isNullOrBlank()) return emptyMap()
+        val file = File(opfDir, decodeHref(href.substringBefore('#'))).canonicalFile
+        if (!file.isFile || !file.path.startsWith(root.path + File.separator)) return emptyMap()
+        val doc = if (ncx) Jsoup.parse(file, null, "", Parser.xmlParser()) else Jsoup.parse(file, null)
+        val links = if (ncx) {
+            doc.select("navMap navPoint").mapNotNull { point ->
+                val content = point.children().firstOrNull { it.tagName().equals("content", true) }
+                val label = point.children().firstOrNull { it.tagName().equals("navLabel", true) }
+                content?.attr("src")?.let { it to label?.text().orEmpty() }
+            }
+        } else {
+            val nav = doc.select("nav").firstOrNull { "toc" in it.attr("epub:type").split(' ') }
+                ?: doc.selectFirst("nav") ?: doc
+            nav.select("a[href]").map { it.attr("href") to it.text() }
+        }
+        val entries = mutableMapOf<String, MutableList<ChapterSection>>()
+        for ((target, title) in links) {
+            if (title.isBlank() || target.isBlank() || target.contains("://")) continue
+            val path = decodeHref(target.substringBefore('#').substringBefore('?'))
+            val dest = if (path.isEmpty()) file else File(file.parentFile, path).canonicalFile
+            if (!dest.path.startsWith(root.path + File.separator)) continue
+            val section = ChapterSection(title.trim(), decodeHref(target.substringAfter('#', "")))
+            entries.getOrPut(dest.relativeTo(root).invariantSeparatorsPath) { mutableListOf() }.add(section)
+        }
+        return entries
     }
 
     private fun textOf(doc: Document, vararg selectors: String): String {
@@ -163,6 +167,6 @@ class EpubImporter(private val booksDir: File) {
     }
 
     private fun decodeHref(value: String): String =
-        URLDecoder.decode(value, StandardCharsets.UTF_8.name())
+        URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8.name())
 
 }

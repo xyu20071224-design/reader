@@ -1004,4 +1004,14 @@
     <string name="settings_online_ai_off">Off</string>
     <string name="settings_updates">App updates</string>
     <string name="settings_update_badge">Settings, update available: %1$s</string>
+    <string name="pdf_front_matter">Front matter</string>
+    <string name="pdf_image_page">This page has no extractable text. View the original page from the reading toolbar.</string>
+    <string name="pdf_open_original">View original PDF page</string>
+    <string name="pdf_original_number">Original page %1$d / %2$d</string>
+    <string name="pdf_original_image">Original PDF page %1$d</string>
+    <string name="pdf_original_zoom">Zoom original page</string>
+    <string name="pdf_original_unavailable">Could not open the original PDF. Import the source file again from the bookshelf.</string>
+    <string name="pdf_original_unmapped">This book has no source-page positions yet. Browse the pages here or import it again to update its positions.</string>
+    <string name="pdf_previous_original">Previous original PDF page</string>
+    <string name="pdf_next_original">Next original PDF page</string>
 </resources>

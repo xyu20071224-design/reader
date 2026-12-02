@@ -994,4 +994,14 @@
     <string name="settings_online_ai_off">已关闭</string>
     <string name="settings_updates">应用更新</string>
     <string name="settings_update_badge">设置，发现新版本 %1$s</string>
+    <string name="pdf_front_matter">卷首</string>
+    <string name="pdf_image_page">本页没有可提取的文字，可在阅读工具栏查看原页。</string>
+    <string name="pdf_open_original">查看 PDF 原页</string>
+    <string name="pdf_original_number">原页 %1$d / %2$d</string>
+    <string name="pdf_original_image">PDF 原页 %1$d</string>
+    <string name="pdf_original_zoom">缩放原页</string>
+    <string name="pdf_original_unavailable">无法打开原始 PDF。请从书架重新导入源文件。</string>
+    <string name="pdf_original_unmapped">此书尚无原页定位，可在这里翻页，或重新导入以更新定位。</string>
+    <string name="pdf_previous_original">上一张 PDF 原页</string>
+    <string name="pdf_next_original">下一张 PDF 原页</string>
 </resources>

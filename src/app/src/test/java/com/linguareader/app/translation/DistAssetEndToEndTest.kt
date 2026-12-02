@@ -1,5 +1,7 @@
 package com.linguareader.app.translation
 
+import com.linguareader.shared.importer.packageDirectory
+
 import androidx.test.core.app.ApplicationProvider
 import android.app.Application
 import com.linguareader.shared.importer.EpubImporter
@@ -67,7 +69,7 @@ class DistAssetEndToEndTest {
 
         // 侧车必须已经在译本解压目录里（EPUB 自带）
         val bundled = File(
-            zhBook.extractedDir,
+            zhBook.packageDirectory(),
             TranslationMemoryRepository.BUNDLED_SENTENCE_LINES
         )
         assertTrue("译本包里应含侧车", bundled.isFile)

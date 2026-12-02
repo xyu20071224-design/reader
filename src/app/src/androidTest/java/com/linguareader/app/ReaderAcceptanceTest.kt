@@ -7,6 +7,8 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -90,6 +92,271 @@ class ReaderAcceptanceTest {
                 floatArrayOf(origin[0] + x, origin[1] + y)
             }, Press.FINGER, InputDevice.SOURCE_TOUCHSCREEN, 0)
         )
+    }
+
+    @Test
+    fun docxImageImportAndVisibleReopen() {
+        val sample = DocxImageSample()
+        val repository = com.linguareader.app.data.LibraryRepository(context)
+        val source = File.createTempFile("image-benchmark-", ".docx", context.cacheDir)
+        try {
+            repeat(7) { round ->
+                sample.write(source, round)
+                val start = SystemClock.elapsedRealtime()
+                val book = runBlocking { repository.importBook(android.net.Uri.fromFile(source)) }
+                val importMs = SystemClock.elapsedRealtime() - start
+                try {
+                    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                        dismissLaunchPromptIfShown()
+                        composeRule.waitUntil(10_000) {
+                            composeRule.onAllNodesWithText(book.title).fetchSemanticsNodes().isNotEmpty()
+                        }
+                        val opened = SystemClock.elapsedRealtime()
+                        composeRule.onNodeWithText(book.title).performClick()
+                        composeRule.waitUntil(10_000) {
+                            composeRule.onAllNodesWithContentDescription(context.getString(R.string.reader_page_indicator))
+                                .fetchSemanticsNodes().isNotEmpty()
+                        }
+                        val visible = """(() => { const i=document.images[0]; if(!i || !i.complete || i.naturalWidth!==640 || document.images.length!==64) return false;
+                            const b=i.getBoundingClientRect(); return b.width>0 && b.height>0 && b.bottom>0 && b.left<innerWidth && b.top<innerHeight; })()"""
+                        composeRule.waitUntil(15_000) { scenario.readerJs(visible) == "true" }
+                        val frame = java.util.concurrent.CountDownLatch(1)
+                        scenario.onActivity { activity ->
+                            val web = requireNotNull(findWebView(activity.window.decorView))
+                            web.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+                                override fun onComplete(requestId: Long) { web.postOnAnimation { frame.countDown() } }
+                            })
+                        }
+                        assertTrue(frame.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        val elapsed = SystemClock.elapsedRealtime() - opened
+                        InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
+                            putString("stream", "IMG_BENCH round=$round bytes=${source.length()} importMs=$importMs reopenMs=$elapsed\n")
+                        })
+                    }
+                } finally { runBlocking { repository.deleteBook(book) } }
+            }
+        } finally { source.delete() }
+    }
+
+    @Test
+    fun docxNativeChartShowsGraphicAndValues() {
+        val source = File.createTempFile("native-chart-", ".docx", context.cacheDir)
+        val title = source.nameWithoutExtension
+        val repository = com.linguareader.app.data.LibraryRepository(context)
+        val pkg = "http://schemas.openxmlformats.org/package/2006"
+        val office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val parts = mapOf(
+            "[Content_Types].xml" to """<Types xmlns="$pkg/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/></Types>""",
+            "_rels/.rels" to """<Relationships xmlns="$pkg/relationships"><Relationship Id="doc" Type="$office/officeDocument" Target="word/document.xml"/></Relationships>""",
+            "word/document.xml" to """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="$office" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+                <w:body><w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
+                <wp:docPr id="1" name="Sales" descr="Monthly sales"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="chart"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>""",
+            "word/_rels/document.xml.rels" to """<Relationships xmlns="$pkg/relationships"><Relationship Id="chart" Type="$office/chart" Target="charts/chart1.xml"/></Relationships>""",
+            "word/charts/chart1.xml" to """<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser>
+                <c:cat><c:strLit><c:pt idx="0"><c:v>Jan</c:v></c:pt><c:pt idx="1"><c:v>Feb</c:v></c:pt></c:strLit></c:cat>
+                <c:val><c:numLit><c:pt idx="0"><c:v>13</c:v></c:pt><c:pt idx="1"><c:v>21</c:v></c:pt></c:numLit></c:val>
+                </c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"""
+        )
+        java.util.zip.ZipOutputStream(source.outputStream()).use { zip ->
+            for ((name, content) in parts) {
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(content.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        }
+        val book = try {
+            runBlocking { repository.importBook(android.net.Uri.fromFile(source)) }
+        } finally {
+            source.delete()
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                openBook(title)
+                val graphAndTable = """
+                    (() => {
+                      const svg = document.querySelector('figure svg'), table = document.querySelector('figure table');
+                      if (!svg || !table || !window.lrLocusHere) return false;
+                      const bars = Array.from(svg.querySelectorAll('rect')).slice(1);
+                      const rows = Array.from(table.rows).map(row => Array.from(row.cells).map(cell => cell.textContent).join(' '));
+                      const onScreen = el => {
+                        const r = el.getBoundingClientRect();
+                        return r.width > 0 && r.height > 0 && r.left >= -1 && r.right <= innerWidth+1 &&
+                               r.top >= 0 && r.bottom <= innerHeight;
+                      };
+                      return bars.length === 2 && onScreen(svg) && onScreen(table) &&
+                        bars[1].getBoundingClientRect().height > bars[0].getBoundingClientRect().height &&
+                        rows.join(',') === 'Jan 13,Feb 21';
+                    })()
+                """.trimIndent()
+                composeRule.waitUntil("Native Word chart bars and their source values visible", 12_000) {
+                    runCatching { scenario.readerJs(graphAndTable) == "true" }.getOrDefault(false)
+                }
+            }
+        } finally {
+            runBlocking { repository.deleteBook(book) }
+        }
+    }
+
+    @Test
+    fun pdfOriginalPageKeepsReadingPositionAndRendersGraphics() {
+        val source = File.createTempFile("original-", ".pdf", context.cacheDir)
+        val title = source.nameWithoutExtension
+        val repository = com.linguareader.app.data.LibraryRepository(context)
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context)
+        com.tom_roush.pdfbox.pdmodel.PDDocument().use { pdf ->
+            repeat(2) { index ->
+                val page = com.tom_roush.pdfbox.pdmodel.PDPage(com.tom_roush.pdfbox.pdmodel.common.PDRectangle.A4)
+                pdf.addPage(page)
+                com.tom_roush.pdfbox.pdmodel.PDPageContentStream(pdf, page).use { stream ->
+                    if (index == 1) {
+                        stream.setNonStrokingColor(230, 10, 10)
+                        stream.addRect(80f, 150f, 430f, 380f)
+                        stream.fill()
+                    }
+                    stream.setNonStrokingColor(0, 0, 0)
+                    stream.beginText()
+                    stream.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA, 12f)
+                    stream.newLineAtOffset(40f, 750f)
+                    stream.showText("Chapter ${index + 1}")
+                    stream.newLineAtOffset(0f, -18f)
+                    stream.showText("Compare the chart on this page.")
+                    stream.endText()
+                }
+            }
+            pdf.save(source)
+        }
+        val book = try {
+            runBlocking { repository.importBook(android.net.Uri.fromFile(source)) }
+        } finally {
+            source.delete()
+        }
+        try {
+            assertEquals(2, book.chapters.size)
+            runBlocking { repository.saveProgress(book, 1, 0, 0.5f) }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                openBook(title)
+                composeRule.waitUntil(12_000) {
+                    runCatching { scenario.readerJs("!!window.lrLocusHere && !!document.querySelector('[data-pdf-page=\"1\"]')") == "true" }
+                        .getOrDefault(false)
+                }
+                val before = scenario.readerJs("window.lrLocusHere()")
+                composeRule.onNodeWithContentDescription(context.getString(R.string.pdf_open_original)).performClick()
+                val imageLabel = context.getString(R.string.pdf_original_image, 2)
+                composeRule.waitUntil(12_000) {
+                    composeRule.onAllNodesWithContentDescription(imageLabel).fetchSemanticsNodes().isNotEmpty()
+                }
+                val pixels = composeRule.onNodeWithContentDescription(imageLabel).captureToImage().toPixelMap()
+                assertTrue("Rendered chart must be red at the center", pixels[pixels.width / 2, pixels.height / 2].let {
+                    it.red > 0.7f && it.green < 0.25f && it.blue < 0.25f
+                })
+                if (InstrumentationRegistry.getArguments().getString("formatEvidence") == "1") {
+                    val screenshot = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+                    try {
+                        File(context.cacheDir, "format-original-page.png").outputStream().use { output ->
+                            check(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
+                        }
+                    } finally {
+                        screenshot.recycle()
+                    }
+                }
+                composeRule.onNodeWithContentDescription(context.getString(R.string.pdf_original_zoom)).performClick()
+                composeRule.onNodeWithText("200%").assertIsDisplayed()
+                composeRule.onNodeWithContentDescription(context.getString(R.string.pdf_previous_original)).performClick()
+                composeRule.waitUntil(8_000) {
+                    composeRule.onAllNodesWithContentDescription(context.getString(R.string.pdf_original_image, 1))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithText("100%").assertIsDisplayed()
+                androidx.test.espresso.Espresso.pressBack()
+                composeRule.waitUntil(5_000) {
+                    composeRule.onAllNodesWithContentDescription(context.getString(R.string.pdf_original_image, 1))
+                        .fetchSemanticsNodes().isEmpty()
+                }
+                assertEquals(before, scenario.readerJs("window.lrLocusHere()"))
+            }
+        } finally {
+            runBlocking { repository.deleteBook(book) }
+        }
+    }
+
+    @Test
+    fun importedFb2NoteReturnsToReadingPosition() {
+        val title = "FB2 notes " + System.nanoTime()
+        val xml = """<FictionBook xmlns:l="http://www.w3.org/1999/xlink">
+            <description><title-info><book-title>$title</book-title></title-info></description>
+            <body><section><title><p>Main chapter</p></title><p>First paragraph.</p><p>Second paragraph.</p>
+            <p>Third paragraph.</p><p>Read the annotation <a l:href="#ref">[1]</a> here.</p></section></body>
+            <body name="notes"><section id="ref"><p>Note destination</p></section></body></FictionBook>"""
+        val source = File.createTempFile("note-", ".fb2", context.cacheDir)
+        source.writeText(xml)
+        withImportedFormatBook(source) { scenario ->
+            composeRule.waitUntil(10_000) {
+                runCatching { scenario.readerJs("!!window.lrLocusHere && !!document.querySelector('a[href]')") == "true" }.getOrDefault(false)
+            }
+            val original = scenario.readerJs("location.pathname")
+            val before = scenario.readerJs("window.lrGetPage()")
+            scenario.tapReaderAt("(() => { const r=document.querySelector('a[href]').getBoundingClientRect(); return [(r.left+r.right)/2,(r.top+r.bottom)/2]; })()")
+            composeRule.waitUntil(10_000) {
+                runCatching { scenario.readerJs("!!window.lrLocusHere && location.pathname.endsWith('notes_1.xhtml') && document.body.innerText.includes('Note destination')") == "true" }.getOrDefault(false)
+            }
+            androidx.test.espresso.Espresso.pressBack()
+            composeRule.waitUntil(10_000) {
+                runCatching { scenario.readerJs("location.pathname") == original && scenario.readerJs("window.lrGetPage && window.lrGetPage()") == before }.getOrDefault(false)
+            }
+        }
+    }
+
+    @Test
+    fun epubContentsOpensSectionInsideNextChapter() {
+        val title = "EPUB sections " + System.nanoTime()
+        val source = File.createTempFile("sections-", ".epub", context.cacheDir)
+        java.util.zip.ZipOutputStream(source.outputStream()).use { zip ->
+            fun add(path: String, text: String) {
+                zip.putNextEntry(java.util.zip.ZipEntry(path))
+                zip.write(text.toByteArray())
+                zip.closeEntry()
+            }
+            add("META-INF/container.xml", """<container><rootfiles><rootfile full-path="main.opf"/></rootfiles></container>""")
+            add("main.opf", """<package><metadata><title>$title</title></metadata><manifest>
+                <item id="first" href="first.xhtml" media-type="application/xhtml+xml"/>
+                <item id="next" href="second+chapter.xhtml" media-type="application/xhtml+xml"/>
+                <item id="toc" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>
+                </manifest><spine><itemref idref="first"/><itemref idref="next"/></spine></package>""")
+            add("nav.xhtml", """<html><body><nav><a href="first.xhtml">First chapter</a>
+                <a href="second+chapter.xhtml">Second chapter</a><a href="second+chapter.xhtml#target-marker">Target selection</a></nav></body></html>""")
+            add("first.xhtml", chapterXhtml("First chapter", "<p>First chapter.</p>"))
+            val second = longBody(2) + """<p id="target-marker">The precise section selected.</p>"""
+            add("second+chapter.xhtml", chapterXhtml("Second chapter", second))
+        }
+        withImportedFormatBook(source) { scenario ->
+            composeRule.onNodeWithText(context.getString(R.string.reader_contents)).performClick()
+            composeRule.onNodeWithText("Target selection", substring = true).performClick()
+            composeRule.waitUntil(15_000) {
+                runCatching { scenario.readerJs("""(() => {
+                    const el=document.getElementById('target-marker');
+                    if (!el || !window.lrGetPage || window.lrGetPage() < 1) return false;
+                    const r=el.getBoundingClientRect();
+                    return r.width > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
+                })()""") == "true" }.getOrDefault(false)
+            }
+        }
+    }
+
+    private fun withImportedFormatBook(source: File, verify: (ActivityScenario<MainActivity>) -> Unit) {
+        val repository = com.linguareader.app.data.LibraryRepository(context)
+        val book = try {
+            runBlocking { repository.importBook(android.net.Uri.fromFile(source)) }
+        } finally {
+            source.delete()
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                openBook(book.title)
+                verify(scenario)
+            }
+        } finally {
+            runBlocking { repository.deleteBook(book) }
+        }
     }
 
     @Test

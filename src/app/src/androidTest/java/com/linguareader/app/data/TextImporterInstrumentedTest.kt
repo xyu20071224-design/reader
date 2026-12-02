@@ -1,8 +1,12 @@
 package com.linguareader.app.data
 
 import android.net.Uri
+import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.linguareader.shared.sync.BookSourceFile
+import kotlinx.coroutines.runBlocking
+import org.jsoup.Jsoup
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -24,6 +28,30 @@ class TextImporterInstrumentedTest {
     @After
     fun tearDown() {
         root.deleteRecursively()
+    }
+
+    @Test
+    fun utf16CloudReimportKeepsReaderStateAndLineBreaks() = runBlocking {
+        val isolated = object : ContextWrapper(context) {
+            override fun getFilesDir() = File(root, "files").apply { mkdirs() }
+            override fun getCacheDir() = File(root, "cache").apply { mkdirs() }
+        }
+        val txt = File(root, "Steps.txt")
+        txt.writeText("Chapter 1\n1. Open the file\n2. Close the file\n\nChapter 2\nBlue water\nStill sky", Charsets.UTF_16)
+        val library = LibraryRepository(isolated)
+        val first = library.importBook(Uri.fromFile(txt))
+        assertEquals(2, first.chapters.size)
+        val page = Jsoup.parse(File(first.extractedDir, first.chapters.last().relativePath), "UTF-8")
+        assertEquals(1, page.select("p br").size)
+        library.saveProgress(first, 1, 2, .5f, 2, 4)
+        library.saveListeningProgress(first, 1, 5)
+        library.saveTranslation(first, "translation", "译本", 123)
+        val saved = library.loadBooks().single()
+        val blob = BookSourceFile.locate(saved)!!.copyTo(File(root, "download"))
+        val result = library.importDownloadedFile(blob, "Downloaded book")
+        assertTrue(result.addedAt > saved.addedAt)
+        assertEquals(saved.copy(addedAt = result.addedAt), LibraryRepository(isolated).loadBooks().single())
+        assertTrue(BookSourceFile.locate(result)!!.readBytes().contentEquals(txt.readBytes()))
     }
 
     @Test
