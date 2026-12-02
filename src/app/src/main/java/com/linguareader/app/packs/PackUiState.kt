@@ -68,7 +68,7 @@ data class PackUiItem(
         val pipelineVersion: Int
     )
 
-    data class VoiceInfo(val count: Int, val cloneCount: Int)
+    data class VoiceInfo(val count: Int, val cloneCount: Int, val voices: List<com.linguareader.shared.packs.PackVoice> = emptyList())
 }
 
 /** 资源包页面的整体状态。 */
@@ -102,7 +102,8 @@ data class PackUiState(
      */
     val loadWarning: LoadWarning? = null,
     /** Q2-c03：从 GitHub Releases 获取资源包的状态（用户显式触发后才有内容）。 */
-    val remote: RemotePacksState = RemotePacksState()
+    val remote: RemotePacksState = RemotePacksState(),
+    val unrecovered: Map<String, String> = emptyMap()
 ) {
     val dictionaryPack: PackUiItem? get() = items.firstOrNull { it.type == PackType.DICTIONARY && it.active }
 }
@@ -143,7 +144,8 @@ fun InstalledPack.toUiItem(active: Boolean, bookTitle: String?): PackUiItem = Pa
     voice = manifest.voicePayload?.let { payload ->
         PackUiItem.VoiceInfo(
             count = payload.voices.size,
-            cloneCount = payload.voices.count { it.mode == com.linguareader.shared.packs.PackVoice.MODE_CLONE }
+            cloneCount = payload.voices.count { it.mode == com.linguareader.shared.packs.PackVoice.MODE_CLONE },
+            voices = payload.voices
         )
     }
 )

@@ -4197,3 +4197,18 @@ Android 15、WebView 124.0.6367.219 上的 7 项功能验收耗时 15.764 秒，
 | 书架重开至首图显示 | 259.5 ms | 235 ms | −9.4% |
 
 基线六轮导入耗时为 145、73、84、119、107、74 ms，重开为 293、272、263、256、234、236 ms。修复版导入为 57、57、57、56、55、48 ms，重开为 233、266、293、236、234、234 ms。两组数字仅描述这份样本和这台模拟器。原始输出保存在本机 `artifacts/android-format-fidelity-20261203/` 下的 `baseline-idle-images.log`、`candidate-idle-images.log` 和 `final-device.log`，同目录的 `pdf-original-page.png` 是设备截取的 PDF 原页。
+
+## 2026-12-03　Android 资源包发现、离线播放与故障恢复
+
+设备使用仓库提供的 Android SDK 和 lr35 的独立 AVD 副本 lr35pack5592（Android 15 / API 35）。安装和仪器测试均使用 adb -s emulator-5592，测试应用包名为 com.linguareader.app.verify。飞行模式下运行了以下四项设备验收，AndroidJUnitRunner 返回 OK (4 tests)。
+
+- 从空书架的「浏览阅读资源」进入内置两章示例 The Harbor Light，点击播放，验证录音实际前进到下一句。
+- 关闭联网语音，不配置云端凭据，用真实播放器验证包内音频播放、暂停及停止后立即恢复。首轮暴露前台服务停止和重启的竞争，修复后通过相同的十秒恢复断言。
+- 破坏临时注册表，执行清理和恢复，重建登记后从真实 SQLite 词库读取原有词条。
+- 在安装之前查看真实词典预览，确认安装后从结果页试查同一词条。
+
+共享逻辑的定向 JVM 回归通过 125 项，桌面端资源包兼容回归通过 32 项。Windows 首轮发现同版本更新时替换已有登记文件失败，修复使用跨平台原子替换。线上目录在验收期间经 HTTPS 返回 HTTP 200，列出 ECDICT。截图保存在本地验收目录。
+
+Android 定向 JVM 回归通过 103 项。Debug 主程序、仪器测试 APK 及 Android Lint 均构建成功。首轮 Lint 为 0 错误、112 警告，审阅后移除了本改动留下的一项未使用标题。
+
+资源发布脚本使用 node --test scripts/publish_packs.test.mjs，15 项通过、0 跳过。覆盖正式目录输出音频 bookId、未更新的旧目录可读及重发原包时补齐标识。

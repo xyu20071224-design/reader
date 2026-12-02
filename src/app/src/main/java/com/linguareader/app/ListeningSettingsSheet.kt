@@ -74,13 +74,14 @@ import java.io.File
  * 把标题挪进外壳会让抽屉那条路径丢掉这个标题 —— 那属于行为改动，不在迁移范围内。
  */
 @Composable
-internal fun ListeningSettingsSheet(onDismiss: () -> Unit, book: Book? = null) {
+internal fun ListeningSettingsSheet(onDismiss: () -> Unit, book: Book? = null, onOpenAudio: (() -> Unit)? = null) {
     LinguaSheet(
         onDismiss = onDismiss,
         // 内容体自带显式 Spacer 排布（迁移前就是这样），关掉容器的默认块间距，
         // 否则会 16（默认 spacing.m）+ 自带 Spacer 双倍叠加。
         contentArrangement = Arrangement.Top
     ) {
+        onOpenAudio?.let { com.linguareader.app.components.LinguaTextButton(stringResource(R.string.pack_book_audio), onClick = it) }
         ListeningSettingsBody(onDismiss = onDismiss, onSaved = onDismiss, book = book)
     }
 }

@@ -136,17 +136,7 @@ internal fun BookshelfScreen(
     /** 存储占用页面（D2.4b）：打开时扫一次盘，孤儿只报不删。 */
     onRefreshStorage: () -> Unit = {},
     onCleanOrphans: () -> Unit = {},
-    /** 资源包（M1）：安装 / 切换当前词典包 / 卸载 / 校验。 */
-    onInstallPack: (android.net.Uri) -> Unit = {},
-    onSetActiveDictionary: (String?) -> Unit = {},
-    onUninstallPack: (String) -> Unit = {},
-    onVerifyPack: (String) -> Unit = {},
-    /** 资源包（7-9）：清理未登记目录 / `.tmp` 残留。 */
-    onCleanPackResiduals: () -> Unit = {},
-    /** Q2-c03：从 GitHub Releases 获取资源包。 */
-    onLoadRemotePacks: (Boolean) -> Unit = {},
-    onInstallRemotePack: (com.linguareader.shared.packs.RemotePack) -> Unit = {},
-    onCancelRemotePacks: () -> Unit = {},
+    onOpenResources: ((Book?) -> Unit)? = null,
     onLoadGlossary: suspend (String) -> BookGlossary,
     onAddGlossary: suspend (String, String, String) -> BookGlossary,
     onUpdateGlossary: suspend (String, GlossaryEntry) -> BookGlossary,
@@ -237,7 +227,6 @@ internal fun BookshelfScreen(
     var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
     var showReleaseHistory by rememberSaveable { mutableStateOf(false) }
     var showStorageSheet by rememberSaveable { mutableStateOf(false) }
-    var showPacksSheet by rememberSaveable { mutableStateOf(false) }
     var showSyncSheet by rememberSaveable { mutableStateOf(false) }
     // 同步明细页的刷新：先重建本地快照（纯本地），已启用同步时再拉云端书单（**这步会出网**）。
     // 命名刻意与 AppViewModel.refreshSyncDetail()（纯本地、零网络）区分，避免误读。
@@ -393,9 +382,14 @@ internal fun BookshelfScreen(
             // 内容区不再需要给顶栏留出 padding：LinguaScaffold 的顶栏是 Column 的第一段，
             // 内容槽天然接在它下面；窗口 insets 也已由组件处理。
             Column(Modifier.fillMaxSize()) {
-                if (!showVocabulary && !showSyncDetail && releaseHistory != null) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        LinguaTextButton(stringResource(R.string.release_history_title), onClick = { showReleaseHistory = true })
+                if (!showVocabulary && !showSyncDetail && (onOpenResources != null || releaseHistory != null)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        onOpenResources?.let { open ->
+                            LinguaTextButton(stringResource(R.string.pack_discover), onClick = { open(null) })
+                        }
+                        if (releaseHistory != null) {
+                            LinguaTextButton(stringResource(R.string.release_history_title), onClick = { showReleaseHistory = true })
+                        }
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -462,6 +456,7 @@ internal fun BookshelfScreen(
                                     lanternSurface = lanternMode != null,
                                     onOpen = { onOpen(book) },
                                     onGlossary = { glossaryBookId = book.id },
+                                    onOpenAudio = onOpenResources?.let { open -> { open(book) } },
                                     onTranslation = {
                                         when {
                                             // 生成中：按钮变「取消生成」。
@@ -512,7 +507,7 @@ internal fun BookshelfScreen(
             onCleanOrphans = onCleanOrphans,
             onManagePacks = {
                 showStorageSheet = false
-                showPacksSheet = true
+                onOpenResources?.invoke(null)
             },
             onDismiss = { showStorageSheet = false }
         )
@@ -539,21 +534,6 @@ internal fun BookshelfScreen(
             cloudBooksLoading = state.cloudBooksLoading,
             onRefreshCloudBooks = onRefreshCloudBooks,
             onDownloadCloudBook = onDownloadCloudBook
-        )
-    }
-
-    if (showPacksSheet) {
-        PacksSheet(
-            state = state.packs,
-            onInstall = onInstallPack,
-            onSetActiveDictionary = onSetActiveDictionary,
-            onUninstall = onUninstallPack,
-            onVerify = onVerifyPack,
-            onCleanResiduals = onCleanPackResiduals,
-            onLoadRemotePacks = onLoadRemotePacks,
-            onInstallRemotePack = onInstallRemotePack,
-            onCancelRemotePacks = onCancelRemotePacks,
-            onDismiss = { showPacksSheet = false }
         )
     }
 

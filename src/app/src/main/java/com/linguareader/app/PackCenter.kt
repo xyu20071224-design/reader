@@ -1,0 +1,221 @@
+package com.linguareader.app
+
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.linguareader.app.components.LinguaTextButton
+import com.linguareader.app.components.SectionHeader
+import com.linguareader.app.data.Book
+import com.linguareader.app.packs.LoadWarning
+import com.linguareader.app.packs.OfflineChapterCoverage
+import com.linguareader.app.packs.PackInstallOutcome
+import com.linguareader.app.packs.PackPreview
+import com.linguareader.app.packs.PackUiItem
+import com.linguareader.app.packs.PackUiState
+import com.linguareader.app.tts.TtsPlaybackController
+import com.linguareader.shared.packs.PackType
+
+internal enum class PackFocus { ALL, DICTIONARY, BOOK }
+
+internal data class PackDialogState(
+    val preview: PackPreview? = null,
+    val outcome: PackInstallOutcome? = null,
+    val recovered: Int? = null,
+    val error: String? = null
+)
+
+internal fun PackUiState.forFocus(focus: PackFocus, bookId: String?): PackUiState {
+    if (focus == PackFocus.ALL) return this
+    val type = if (focus == PackFocus.DICTIONARY) PackType.DICTIONARY else PackType.AUDIO
+    return copy(
+        items = items.filter { it.type == type && (type != PackType.AUDIO || it.audio?.bookId == bookId) },
+        remote = remote.copy(assets = remote.assets.filter { pack ->
+            (pack.type == null || pack.type == type || pack.type == PackType.BUNDLE) &&
+                (focus != PackFocus.BOOK || pack.bookId == null || pack.bookId == bookId)
+        })
+    )
+}
+
+internal fun packTypeLabel(type: PackType): Int = when (type) {
+    PackType.DICTIONARY -> R.string.packs_section_dictionary
+    PackType.AUDIO -> R.string.packs_section_audio
+    PackType.VOICE -> R.string.packs_section_voice
+    PackType.BUNDLE -> R.string.packs_section_bundle
+}
+
+@Composable
+internal fun PackUseButton(item: PackUiItem, onUse: ((PackUiItem) -> Unit)?) {
+    if (onUse == null) return
+    val label = when (item.type) {
+        PackType.DICTIONARY -> R.string.pack_try_word
+        PackType.AUDIO -> R.string.pack_chapters
+        PackType.VOICE -> R.string.pack_choose_voice
+        PackType.BUNDLE -> R.string.pack_member_details
+    }
+    LinguaTextButton(stringResource(label), onClick = { onUse(item) },
+        enabled = item.type != PackType.AUDIO || item.audio?.bookTitle != null)
+}
+
+@Composable
+internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus, bookId: String?, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val dialog by vm.packDialog.collectAsStateWithLifecycle()
+    var focus by rememberSaveable(initial) { mutableStateOf(initial) }
+    val book = state.books.firstOrNull { it.id == bookId } ?: state.currentBook?.takeIf { it.id == bookId }
+    var audioBookId by rememberSaveable { mutableStateOf<String?>(null) }
+    var trialId by rememberSaveable { mutableStateOf<String?>(null) }
+    var voiceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var voiceSettings by rememberSaveable { mutableStateOf(false) }
+    var memberDetails by rememberSaveable { mutableStateOf<String?>(null) }
+    val audioBook = state.books.firstOrNull { it.id == audioBookId } ?: book?.takeIf { it.id == audioBookId }
+    val coverageBook = audioBook ?: book?.takeIf { focus == PackFocus.BOOK }
+    var refreshCoverage by remember { mutableIntStateOf(0) }
+    val coverage by produceState<Result<Map<Int, OfflineChapterCoverage>>?>(null, coverageBook, state.packs.items, refreshCoverage) {
+        value = null
+        val target = coverageBook ?: return@produceState
+        value = try {
+            Result.success(vm.packAudioCoverage(target))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (error: Exception) { Result.failure(error) }
+    }
+    val preview = dialog.preview
+    LaunchedEffect(Unit) { vm.refreshPacks() }
+
+    fun play(target: Book, index: Int) {
+        onClose()
+        vm.openPackChapter(target, index)
+        TtsPlaybackController.playOfflineChapter(context, target, index)
+    }
+    fun use(item: PackUiItem) {
+        when (item.type) {
+            PackType.DICTIONARY -> trialId = item.packId
+            PackType.AUDIO -> audioBookId = item.audio?.bookId
+            PackType.VOICE -> voiceId = item.packId
+            PackType.BUNDLE -> { memberDetails = item.packId; vm.showBundleMembers(item.packId) }
+        }
+    }
+    val selected = state.packs.forFocus(focus, bookId)
+    PacksSheet(
+        emptyLabel = when (focus) {
+            PackFocus.ALL -> R.string.packs_empty
+            PackFocus.BOOK -> R.string.pack_empty_book
+            PackFocus.DICTIONARY -> R.string.pack_empty_dictionary
+        },
+        showBookCompatibility = focus == PackFocus.BOOK,
+        state = selected, onInstall = vm::previewPack, onSetActiveDictionary = vm::setActiveDictionary,
+        onUninstall = vm::uninstallPack, onVerify = vm::verifyPack, onCleanResiduals = vm::cleanPackResiduals,
+        onLoadRemotePacks = vm::loadRemotePacks, onInstallRemotePack = vm::installRemotePack,
+        onCancelRemotePacks = vm::cancelRemotePacks, onDismiss = onClose, onUse = ::use,
+        introduction = {
+            if (focus == PackFocus.BOOK && book != null) {
+                SectionHeader(book.title)
+                coverage?.getOrNull()?.let { Text(stringResource(R.string.pack_chapter_total, it.values.count { chapter -> chapter.complete }, book.chapters.size)) }
+                LinguaTextButton(stringResource(R.string.pack_chapters), onClick = { audioBookId = book.id })
+            } else if (focus == PackFocus.DICTIONARY) {
+                SectionHeader(stringResource(R.string.pack_manage_dictionary))
+            }
+            if (focus != PackFocus.ALL) {
+                LinguaTextButton(stringResource(R.string.pack_show_all), onClick = { focus = PackFocus.ALL })
+            } else {
+                LinguaTextButton(stringResource(R.string.pack_demo), enabled = !state.packs.installing,
+                    onClick = { vm.startPackDemo { play(it, it.ttsChapterIndex.takeIf(it.chapters.indices::contains) ?: it.chapterIndex) } })
+            }
+            if (state.packs.unrecovered.isNotEmpty()) {
+                SectionHeader(stringResource(R.string.pack_unrecovered))
+                state.packs.unrecovered.forEach { (directory, reason) -> Text("$directory · $reason") }
+            }
+            if (state.packs.loadWarning == LoadWarning.REGISTRY_DAMAGED || state.packs.unrecovered.isNotEmpty()) {
+                LinguaTextButton(stringResource(R.string.pack_repair), enabled = !state.packs.installing,
+                    onClick = vm::repairPackRegistry)
+            }
+            dialog.recovered?.let { Text(stringResource(R.string.pack_recovered, it)) }
+            dialog.outcome?.let { result ->
+                val item = state.packs.items.firstOrNull { it.packId == result.installed.packId }
+                if (item != null) {
+                    SectionHeader(stringResource(R.string.packs_installed, packDisplayName(item)))
+                    if (item.type == PackType.BUNDLE) {
+                        BundleReceipt(result, !state.packs.installing, vm::retryPackMembers)
+                    } else PackUseButton(item, ::use)
+                }
+            }
+        }
+    )
+    dialog.error?.let { error ->
+        AlertDialog(onDismissRequest = vm::clearPackError, title = { Text(stringResource(R.string.packs_title)) },
+            text = { Text(error) }, confirmButton = { LinguaTextButton(stringResource(R.string.pack_close), onClick = vm::clearPackError) })
+    }
+    dialog.outcome?.takeIf { it.installed.packId == memberDetails }?.let { receipt ->
+        AlertDialog(onDismissRequest = { memberDetails = null }, title = { Text(stringResource(R.string.pack_member_details)) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { BundleReceipt(receipt, !state.packs.installing, vm::retryPackMembers) } },
+            confirmButton = { LinguaTextButton(stringResource(R.string.pack_close), onClick = { memberDetails = null }) })
+    }
+    if (state.currentBook != null) state.message?.let { message ->
+        com.linguareader.app.shelf.ShelfMessageDialog(message, state.messageTitle, vm::clearMessage)
+    }
+    if (preview != null) PackPreviewDialog(preview, state.books, if (focus == PackFocus.BOOK) bookId else null,
+        vm::tryPackWord, vm::confirmPackPreview, vm::discardPackPreview)
+    if (audioBook != null) PackChapterDialog(audioBook, coverage, { refreshCoverage++ }, { play(audioBook, it) }) { audioBookId = null }
+    state.packs.items.firstOrNull { it.packId == trialId }?.let { item ->
+        DictionaryTrialDialog(item, vm::tryPackWord) { trialId = null }
+    }
+    state.packs.items.firstOrNull { it.packId == voiceId }?.let { item ->
+        if (!voiceSettings) PackVoiceDialog(item, onSettings = { voiceSettings = true }, onClose = { voiceId = null })
+    }
+    if (voiceSettings) ListeningSettingsSheet(onDismiss = { voiceSettings = false }, book = book)
+}
+
+@Composable
+private fun BundleReceipt(result: PackInstallOutcome, enabled: Boolean, retry: () -> Unit) {
+    val failed = result.failedMembers.size
+    Text(stringResource(R.string.pack_install_count, result.members.size - failed, failed))
+    result.members.forEach { item ->
+        Text(stringResource(if (item.error == null) R.string.pack_member_ok else R.string.pack_member_fail,
+            item.member.packId, item.error.orEmpty()))
+    }
+    if (failed > 0) LinguaTextButton(stringResource(R.string.pack_retry), enabled = enabled, onClick = retry)
+}
+
+@Composable
+private fun PackChapterDialog(
+    book: Book, result: Result<Map<Int, OfflineChapterCoverage>>?, retry: () -> Unit,
+    onPlay: (Int) -> Unit, onClose: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onClose, title = { Text(book.title) },
+        text = {
+            val coverage = result?.getOrNull()
+            if (result?.isFailure == true) Column {
+                Text(stringResource(R.string.pack_coverage_failed))
+                LinguaTextButton(stringResource(R.string.pack_retry_read), onClick = retry)
+            } else if (coverage == null) Text(stringResource(R.string.pack_reading_coverage)) else Column {
+                Text(stringResource(R.string.pack_chapter_total, coverage.values.count { it.complete }, book.chapters.size))
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                    itemsIndexed(book.chapters) { index, chapter ->
+                        val recording = coverage[index]
+                        val status = when {
+                            recording == null -> stringResource(R.string.pack_no_recording)
+                            recording.complete -> stringResource(R.string.pack_complete_recording)
+                            else -> stringResource(R.string.pack_partial_recording, recording.availableSegments, recording.totalSegments)
+                        }
+                        LinguaTextButton(stringResource(R.string.pack_chapter_row, index + 1, chapter.title, status),
+                            onClick = { onPlay(index) })
+                    }
+                }
+            }
+        },
+        confirmButton = { LinguaTextButton(stringResource(R.string.pack_close), onClick = onClose) }
+    )
+}

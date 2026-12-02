@@ -1,10 +1,6 @@
 package com.linguareader.app.tts
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import android.media.PlaybackParams
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.linguareader.app.data.Book
@@ -110,7 +106,7 @@ class CloudTtsSynthesizer internal constructor(
     // A cancelled chapter's HTTP requests may still be running when its successor starts.
     private val chapterSynthesisSlots = Semaphore(CHAPTER_CONCURRENCY)
     private var bookPrepareJob: Job? = null
-    private var currentPlayer: MediaPlayer? = null
+    private val filePlayer = SpeechFilePlayer()
     private val playbackGeneration = AtomicLong()
     private val configurationGeneration = AtomicLong()
     @Volatile private var prosodyConfiguration = ProsodyConfiguration()
@@ -122,7 +118,7 @@ class CloudTtsSynthesizer internal constructor(
         PlannedSpeechRunner(
             listener = listener,
             play = { unit, childId -> playPhrase(unit, childId) },
-            stopAudio = { releaseCurrentPlayer() },
+            stopAudio = { filePlayer.stop() },
             schedule = { millis, action ->
                 val runnable = Runnable(action)
                 mainHandler.postDelayed(runnable, millis)
@@ -241,7 +237,7 @@ class CloudTtsSynthesizer internal constructor(
             mainHandler.post {
                 if (!current()) return@post
                 if (ready) {
-                    play(file, rate, utteranceId, stillCurrent = current)
+                    filePlayer.play(file, rate, utteranceId, listener, current)
                 } else {
                     listener.onError(utteranceId)
                 }
@@ -253,7 +249,7 @@ class CloudTtsSynthesizer internal constructor(
         playbackGeneration.incrementAndGet()
         phraseRunner.stop()
         phrasePlayback = null
-        mainHandler.post { releaseCurrentPlayer() }
+        mainHandler.post { filePlayer.stop() }
     }
 
     override fun configureProsody(configuration: ProsodyConfiguration) {
@@ -303,7 +299,7 @@ class CloudTtsSynthesizer internal constructor(
                         if (!ready) phraseRunner.onError(childId)
                         else {
                             cache.markAccessed(file)
-                            play(file, unit.rate, childId, phraseEvents, current)
+                            filePlayer.play(file, unit.rate, childId, phraseEvents, current)
                         }
                     }
                 }
@@ -330,7 +326,7 @@ class CloudTtsSynthesizer internal constructor(
         chapterPreparation?.job?.cancel()
         bookPrepareJob?.cancel()
         scope.cancel()
-        mainHandler.post { releaseCurrentPlayer() }
+        mainHandler.post { filePlayer.stop() }
     }
 
     // internal 而非 private：M3 的「包命中不合成」由单测直接驱动这条分支（避免 25s 等待）。
@@ -560,70 +556,6 @@ class CloudTtsSynthesizer internal constructor(
         return synthesizeOnce(file, text, voice)
     }
 
-    private fun play(
-        file: File,
-        rate: Float,
-        utteranceId: String,
-        events: TtsSynthesizerListener = listener,
-        stillCurrent: () -> Boolean
-    ) {
-        if (!stillCurrent()) return
-        releaseCurrentPlayer()
-        val player = MediaPlayer()
-        currentPlayer = player
-        player.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .build()
-        )
-        runCatching { player.setDataSource(file.absolutePath) }
-            .onFailure {
-                events.onError(utteranceId)
-                releasePlayer(player)
-                return
-            }
-        player.setOnPreparedListener { prepared ->
-            if (!stillCurrent() || currentPlayer !== prepared) {
-                releasePlayer(prepared)
-                return@setOnPreparedListener
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                runCatching {
-                    prepared.playbackParams =
-                        PlaybackParams().setSpeed(rate.coerceIn(0.5f, 2f))
-                }
-            }
-            events.onStart(utteranceId)
-            prepared.start()
-        }
-        player.setOnCompletionListener {
-            if (stillCurrent()) events.onDone(utteranceId)
-            releasePlayer(player)
-        }
-        player.setOnErrorListener { _, _, _ ->
-            if (stillCurrent()) events.onError(utteranceId)
-            releasePlayer(player)
-            true
-        }
-        player.prepareAsync()
-    }
-
-    private fun releaseCurrentPlayer() {
-        currentPlayer?.let { releasePlayer(it) }
-    }
-
-    private fun releasePlayer(player: MediaPlayer) {
-        if (currentPlayer === player) currentPlayer = null
-        runCatching {
-            player.setOnCompletionListener(null)
-            player.setOnErrorListener(null)
-            player.setOnPreparedListener(null)
-            player.stop()
-            player.release()
-        }
-    }
-
     private fun preparedText(ref: UtteranceRef, original: String, unit: TtsUtterance? = null): String {
         val fallback = unit?.text ?: original
         val active = chapterPreparation ?: return fallback
@@ -644,25 +576,6 @@ class CloudTtsSynthesizer internal constructor(
         if (spoken == original) return this
         // Keep the existing chapter/voice quota unit and leave installed audio packs untouched.
         return resolveSibling("${nameWithoutExtension}-${CloudSynthesisIdentity.hash(spoken)}.${extension}")
-    }
-
-    /** utteranceId 的可定位坐标（缓存路径需要；attempt 只用于去重不参与）。 */
-    private data class UtteranceRef(
-        val bookId: String,
-        val chapterIndex: Int,
-        val sentenceIndex: Int,
-        val segmentIndex: Int
-    )
-
-    private fun parseUtteranceId(id: String): UtteranceRef? {
-        // 引擎生成的 utteranceId 是 5 段 "bookId:chapter:sentence:segment:attempt"
-        // （见 TtsPlaybackEngine.utteranceIdFor）；末段 attempt 仅用于去重。
-        val parts = id.split(":")
-        if (parts.size < 5) return null
-        val chapter = parts[1].toIntOrNull() ?: return null
-        val sentence = parts[2].toIntOrNull() ?: return null
-        val segment = parts[3].toIntOrNull() ?: return null
-        return UtteranceRef(parts[0], chapter, sentence, segment)
     }
 }
 

@@ -501,7 +501,6 @@
     <string name="packs_installing">Installing…</string>
     <string name="packs_installed">Installed \"%1$s\"</string>
     <string name="packs_install_failed">This resource pack could not be installed</string>
-    <string name="packs_install_failed_title">Install failed</string>
     <string name="packs_section_dictionary">Dictionary packs</string>
     <string name="packs_section_audio">Audiobook audio packs</string>
     <string name="packs_section_bundle">Bundles</string>

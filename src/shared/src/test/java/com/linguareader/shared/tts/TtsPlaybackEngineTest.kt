@@ -115,6 +115,35 @@ class TtsPlaybackEngineTest {
         val synthesizer: TtsSynthesizer get() = synthesizers.first()
     }
 
+    @Test
+    fun offlineRecordingReceivesTheActualRoleWithoutResolvingACloudVoice() = runTest {
+        val loaded = TtsChapter(0, "Act", listOf("Hazel said, “Come inside!”"), listOf("Hazel"))
+        val dialogue = loaded.utterances.first { it.speaker == "Hazel" }
+        val recorded = mutableListOf<TtsUtterance>()
+        val engine = TtsPlaybackEngine(
+            synthesizerFactory = { error("Unexpected configured engine") },
+            chapterLoader = { _, _ -> loaded }, isSystemEngine = { false },
+            onChapterRequest = {}, onBookSwitched = {}, onProgressSave = { _, _, _ -> }, onState = {},
+            dispatcher = StandardTestDispatcher(testScheduler), readerLoadedChapterFor = { 0 },
+            voiceForSpeaker = { _, _, _ -> error("Offline playback resolved an online voice") },
+            hasOfflineAudio = { true },
+            offlineSynthesizerFactory = { listener ->
+                object : TtsSynthesizer by FakeTtsSynthesizer(listener) {
+                    override fun speakUtterance(utterance: TtsUtterance, rate: Float, utteranceId: String, voice: String?) {
+                        recorded += utterance
+                    }
+                }
+            }
+        )
+        try {
+            engine.startPlayback(book(), 0, dialogue.sentenceIndex, dialogue.segmentIndex)
+            testScheduler.runCurrent()
+            assertEquals(listOf(dialogue), recorded)
+        } finally {
+            engine.shutdown()
+        }
+    }
+
     private fun book(id: String = "b1", chapterCount: Int = 1): Book = Book(
         id = id,
         title = "Test",
@@ -139,6 +168,49 @@ class TtsPlaybackEngineTest {
         chapters = chapters,
         readerLoaded = readerLoaded
     )
+
+    @Test
+    fun offlineBookPausesAtMissingSentenceAndLimitsFallbackToOneChapter() = runTest {
+        val saved = mutableListOf<Pair<Int, Int>>()
+        var state = TtsPlaybackState()
+        var registered = true
+        lateinit var offline: FakeTtsSynthesizer
+        lateinit var system: FakeTtsSynthesizer
+        val engine = TtsPlaybackEngine(
+            synthesizerFactory = { error("Network speech must never be initialized") },
+            chapterLoader = { _, i -> chapter("First.", "Second.", chapterIndex = i) },
+            isSystemEngine = { true },
+            onChapterRequest = {},
+            onBookSwitched = {},
+            onProgressSave = { _, c, s -> saved += c to s },
+            onState = { state = it },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            readerLoadedChapterFor = { 0 },
+            hasOfflineAudio = { registered },
+            offlineSynthesizerFactory = { l -> FakeTtsSynthesizer(l).also { offline = it } },
+            fallbackSynthesizerFactory = { l -> FakeTtsSynthesizer(l).also { system = it } }
+        )
+        try {
+            engine.startPlayback(book(chapterCount = 2), 0, 1)
+            testScheduler.runCurrent()
+            assertEquals("Second.", offline.spoken.single().text)
+            registered = false
+            offline.emitError(offline.spoken.last().utteranceId)
+            testScheduler.runCurrent()
+            assertTrue(state.offlineAudioMissing)
+            assertFalse(state.isPlaying)
+            assertEquals(0 to 1, saved.last())
+            engine.resumeMissingAudio(useSystem = true)
+            testScheduler.runCurrent()
+            assertEquals("Second.", system.spoken.single().text)
+            system.emitDone(system.spoken.last().utteranceId)
+            testScheduler.advanceUntilIdle()
+            assertEquals("First.", offline.spoken.single().text)
+            assertEquals(1, state.chapterIndex)
+        } finally {
+            engine.shutdown()
+        }
+    }
 
     @Test
     fun playsFirstSentenceAndHighlights() = runTest {

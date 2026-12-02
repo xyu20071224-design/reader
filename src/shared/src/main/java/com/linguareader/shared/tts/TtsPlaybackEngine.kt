@@ -58,7 +58,9 @@ class TtsPlaybackEngine(
     private val fallbackSynthesizerFactory: ((TtsSynthesizerListener) -> TtsSynthesizer)? = null,
     /** Maps the book id, speaker tag ("narrator" / name / "dialogue"), and
      *  utterance text to a voice; null keeps the engine default. */
-    private val voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null }
+    private val voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null },
+    private val hasOfflineAudio: (String) -> Boolean = { false },
+    private val offlineSynthesizerFactory: ((TtsSynthesizerListener) -> TtsSynthesizer)? = null
 ) {
     /**
      * 注意 [CoroutineExceptionHandler]：`SupervisorJob` 只负责「兄弟协程互不牵连」，
@@ -72,6 +74,13 @@ class TtsPlaybackEngine(
     )
 
     private var synthesizer: TtsSynthesizer? = null
+    private enum class Source { CONFIGURED, PACK, SYSTEM }
+    private var source = Source.CONFIGURED
+    private var offlineBookId: String? = null
+    private data class ChapterAlternative(val bookId: String, val chapter: Int, val source: Source)
+    private var chapterAlternative: ChapterAlternative? = null
+    val playingOfflinePack: Boolean get() = source == Source.PACK
+    val usesOfflineVoices: Boolean get() = source != Source.CONFIGURED
     private val pendingReady = mutableListOf<() -> Unit>()
     private var book: Book? = null
     private var chapter: TtsChapter? = null
@@ -137,8 +146,20 @@ class TtsPlaybackEngine(
 
     // ── Playback control ──────────────────────────────────────────────────
 
-    fun startPlayback(newBook: Book, requestedChapter: Int, requestedSentence: Int, requestedSegment: Int = 0) {
+    fun startPlayback(
+        newBook: Book,
+        requestedChapter: Int,
+        requestedSentence: Int,
+        requestedSegment: Int = 0,
+        offlineOnly: Boolean = false
+    ) {
         val switchedBook = book?.id != newBook.id
+        if (switchedBook) offlineBookId = null
+        if (offlineOnly) {
+            offlineBookId = newBook.id
+            chapterAlternative = null
+            clearPackRegenerationPermission()
+        }
         if (switchedBook) clearPackRegenerationPermission()
         navigationVersion++
         clearFallbackState()
@@ -172,6 +193,7 @@ class TtsPlaybackEngine(
 
     fun startStandby(newBook: Book, requestedChapter: Int) {
         val switchedBook = book?.id != newBook.id
+        if (switchedBook) offlineBookId = null
         if (switchedBook) clearPackRegenerationPermission()
         navigationVersion++
         clearFallbackState()
@@ -213,6 +235,15 @@ class TtsPlaybackEngine(
         updateState { it.copy(isPlaying = true) }
         ensureSynthesizer { loadAndSpeakCurrent() }
         scheduleProgressSave()
+    }
+
+    /** A missing recording is never billed or skipped automatically. Consent applies to this chapter. */
+    fun resumeMissingAudio(useSystem: Boolean) {
+        val id = book?.id ?: return
+        if (!state.offlineAudioMissing) return
+        chapterAlternative = ChapterAlternative(id, chapterIndex, if (useSystem) Source.SYSTEM else Source.CONFIGURED)
+        updateState { it.copy(offlineAudioMissing = false) }
+        resume()
     }
 
     fun pause() {
@@ -354,6 +385,8 @@ class TtsPlaybackEngine(
     }
 
     fun stop() {
+        chapterAlternative = null
+        offlineBookId = null
         navigationVersion++
         clearPackRegenerationPermission()
         clearFallbackState()
@@ -425,7 +458,7 @@ class TtsPlaybackEngine(
      */
     fun applySpeakerTags(bookId: String, taggedChapter: Int, speakers: List<String>) {
         scope.launch {
-            if (book?.id != bookId || speakers.isEmpty()) return@launch
+            if (book?.id != bookId || speakers.isEmpty() || playingOfflinePack) return@launch
             // Remembered per chapter, so a chapter reload (every sentence goes
             // through the loader) keeps the refined tags instead of falling back
             // to the rule layer.
@@ -525,13 +558,39 @@ class TtsPlaybackEngine(
         stop()
     }
 
+    private fun requestedSource(): Source {
+        val id = book?.id ?: return Source.CONFIGURED
+        val alternative = chapterAlternative
+        if (alternative != null) {
+            if (alternative.bookId == id && alternative.chapter == chapterIndex) return alternative.source
+            chapterAlternative = null
+        }
+        if (offlineSynthesizerFactory == null || prosodyConfiguration.allowAudioPackRegeneration) return Source.CONFIGURED
+        if (offlineBookId != id && hasOfflineAudio(id)) offlineBookId = id
+        return if (offlineBookId == id) Source.PACK else Source.CONFIGURED
+    }
+
     private fun ensureSynthesizer(onReady: () -> Unit) {
+        val requested = requestedSource()
+        if (requested != source) {
+            synthesizer?.shutdown()
+            synthesizer = null
+            pendingReady.clear()
+            preparedChapterKey = null
+            source = requested
+            updateState { it.copy(offlineAudioMissing = false) }
+        }
         val existing = synthesizer
         if (existing != null) {
             if (existing.isReady) onReady() else pendingReady += onReady
             return
         }
-        val created = synthesizerFactory(synthesizerListener)
+        val factory = when (source) {
+            Source.PACK -> requireNotNull(offlineSynthesizerFactory)
+            Source.SYSTEM -> fallbackSynthesizerFactory ?: synthesizerFactory
+            Source.CONFIGURED -> synthesizerFactory
+        }
+        val created = factory(synthesizerListener)
         synthesizer = created
         (created as? PlannedTtsSynthesizer)?.configureProsody(prosodyConfiguration)
         updateState { it.copy(canCacheBook = canCacheWholeBook(created)) }
@@ -549,13 +608,18 @@ class TtsPlaybackEngine(
     private fun loadAndSpeakCurrent() {
         val currentBook = book ?: return
         if (!playing) return
+        if (synthesizer == null || requestedSource() != source) {
+            ensureSynthesizer { loadAndSpeakCurrent() }
+            return
+        }
         val version = navigationVersion
         if (chapterIndex !in currentBook.chapters.indices) {
             finishPlayback()
             return
         }
         scope.launch {
-            val loadedChapter = withRefinedSpeakers(chapterLoader(currentBook, chapterIndex))
+            val extracted = chapterLoader(currentBook, chapterIndex)
+            val loadedChapter = if (playingOfflinePack) extracted else withRefinedSpeakers(extracted)
             if (version != navigationVersion) return@launch
             chapter = loadedChapter
             if (sentenceIndex >= loadedChapter.sentenceCount) {
@@ -680,11 +744,16 @@ class TtsPlaybackEngine(
                 highlightLength = utterance.length,
                 isPlaying = true,
                 prosodyEffectiveMode = if (unsupported) ProsodyPlanner.Mode.ORIGINAL else mode,
-                prosodyFallbackReason = if (unsupported) ProsodyFallbackReason.UNSUPPORTED_BACKEND else null
+                prosodyFallbackReason = when {
+                    unsupported && playingOfflinePack -> ProsodyFallbackReason.AUDIO_PACK_ORIGINAL
+                    unsupported -> ProsodyFallbackReason.UNSUPPORTED_BACKEND
+                    else -> null
+                },
+                offlineAudioMissing = false
             )
         }
         scheduleProgressSave()
-        val voice = voiceForSpeaker(currentBook.id, utterance.speaker, utterance.text)
+        val voice = if (source == Source.CONFIGURED) voiceForSpeaker(currentBook.id, utterance.speaker, utterance.text) else null
         if (mode == ProsodyPlanner.Mode.PHRASES && planned != null) {
             if (prosodyContextBlocks !== currentChapter.blocks) {
                 prosodyContextBlocks = currentChapter.blocks
@@ -695,7 +764,7 @@ class TtsPlaybackEngine(
                 prosodyContext?.protectedRanges(utterance).orEmpty()
             )
             planned.speakPlanned(PlannedSpeechRequest(utterance, units, prosodyConfiguration), utteranceId, voice)
-        } else synthesizer?.speak(utterance.text, speechRate, utteranceId, voice)
+        } else synthesizer?.speakUtterance(utterance, speechRate, utteranceId, voice)
     }
 
     private fun fallbackToSystemTts() {
@@ -785,6 +854,11 @@ class TtsPlaybackEngine(
 
     private fun handleUtteranceError(utteranceId: String) {
         if (utteranceId != utteranceIdFor(chapterIndex, sentenceIndex, segmentIndex, speakAttempt) || !playing) return
+        if (playingOfflinePack) {
+            pause()
+            updateState { it.copy(offlineAudioMissing = true) }
+            return
+        }
         consecutiveErrors++
         if (consecutiveErrors >= 25) {
             pause()

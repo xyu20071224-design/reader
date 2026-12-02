@@ -42,7 +42,8 @@ data class TtsPlaybackState(
     val degradedReason: DegradedReason? = null,
     val prosodyMode: ProsodyPlanner.Mode = ProsodyPlanner.Mode.ORIGINAL,
     val prosodyEffectiveMode: ProsodyPlanner.Mode = ProsodyPlanner.Mode.ORIGINAL,
-    val prosodyFallbackReason: ProsodyFallbackReason? = null
+    val prosodyFallbackReason: ProsodyFallbackReason? = null,
+    val offlineAudioMissing: Boolean = false
 ) {
     val isActive: Boolean get() = bookId != null
 }

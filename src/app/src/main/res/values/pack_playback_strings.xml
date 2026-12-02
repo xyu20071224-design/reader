@@ -1,0 +1,5 @@
+<resources>
+    <string name="pack_playback_missing">这句的离线音频不可用，已保留位置。选择本章接下来的朗读方式。</string>
+    <string name="pack_playback_use_system">用系统朗读</string>
+    <string name="pack_playback_use_cloud">使用云朗读（联网）</string>
+</resources>
