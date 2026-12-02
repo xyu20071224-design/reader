@@ -4166,3 +4166,7 @@ FB2 导入回归覆盖内嵌图片、表格、重复图片引用、旧书重导�
 在合并代码上运行 `:app:testDebugUnitTest :shared:test :desktopApp:test :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`，使用 JDK 17、离线 Gradle 缓存和 `-PverifyBuild`。桌面 JVM 101 项全部通过。Windows 共享 JVM 共 1,057 项，1,051 通过、2 跳过、4 失败。其中三项无法在当前 Windows 账户创建符号链接，一项要求临时目录位于仓库之外；本次工具链的临时目录位于仓库内。这四项均在主线已有的 `AlignmentCorpusInputsTest` 中。共享层与 Android JVM 在 Linux 上的结果可在该提交的 GitHub Actions `CI / JVM 单元测试` 中核对。
 
 将本次构建的两个 APK 安装到 `emulator-5584` 后，使用 `AndroidJUnitRunner` 运行 `ReaderAcceptanceTest` 的 `importedFb2ChartIsVisibleAfterBookshelfReopen`、`chapterImageFitsTheViewportInPagedAndScrollModes` 和 `controlsHideTogetherWithoutChangingTextViewport`。Android 15 系统 WebView 124.0.6367.219 返回 `OK (3 tests)`，耗时 32.916 秒。
+
+Windows Android JVM 首轮运行 961 项（23 失败、2 跳过），Lint 为 0 错误、107 条警告。同环境在 `c0975aa` 上复跑涉及的 14 个测试类，22 个同名失败可以重现，另有一个主线资源包失败项在合并版通过。合并版独有的失败是仪器测试文案扫描遗漏资源引用，GitHub Linux JVM 的首轮报告也只有这一项失败。扫描现覆盖直接使用的字符串资源和测试中的字面量。
+
+两份代码各用同一份人工核准样本回放，核准标准原样保留。两版均有 s30、s37、s39、s64 四条偏离既有句级核准，逐条比较，这四项在主线和合并版显示的中文及段落级别完全一致。其他定向验证中，合并版的对齐、查询、相邻句和合成样本共 57 项全部通过。

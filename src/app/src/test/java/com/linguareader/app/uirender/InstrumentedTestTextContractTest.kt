@@ -2,7 +2,9 @@ package com.linguareader.app.uirender
 
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Element
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * **仪器测试的文案契约守卫**（P24）。
@@ -37,15 +39,38 @@ class InstrumentedTestTextContractTest {
     private val androidTestDir = File("src/androidTest/java/com/linguareader/app")
     private val stringsZh = File("src/main/res/values/strings.xml")
 
-    /** 从 androidTest 源码里抽出所有 `onNodeWithText("...")` 的字面量。 */
-    private fun assertedTexts(): Map<String, List<String>> {
-        val result = mutableMapOf<String, List<String>>()
+    private data class TextAssertion(val value: String, val isResource: Boolean)
+
+    private fun defaultStringResourceNames(): Set<String> {
+        val parser = DocumentBuilderFactory.newInstance().apply {
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        }.newDocumentBuilder()
+        return buildSet {
+            val files = checkNotNull(stringsZh.parentFile.listFiles { file -> file.isFile && file.extension == "xml" })
+            for (file in files) {
+                val declarations = parser.parse(file).documentElement.childNodes
+                for (i in 0 until declarations.length) {
+                    val element = declarations.item(i) as? Element ?: continue
+                    if (element.tagName == "string" || (element.tagName == "item" && element.getAttribute("type") == "string")) {
+                        add(element.getAttribute("name"))
+                    }
+                }
+            }
+        }
+    }
+
+    /** 提取字面量，以及 onNodeWithText(context.getString(R.string.…)) 直接使用的资源名。 */
+    private fun assertedTexts(): Map<String, List<TextAssertion>> {
+        val selector = Regex("""onNodeWithText\(\s*(?:"([^"]+)"|context\.getString\(\s*R\.string\.(\w+)\s*\))\s*\)""")
+        val result = mutableMapOf<String, List<TextAssertion>>()
         androidTestDir.walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .forEach { file ->
-                val texts = Regex("onNodeWithText\\(\\s*\"([^\"]+)\"\\s*\\)")
-                    .findAll(file.readText())
-                    .map { it.groupValues[1] }
+                val texts = selector.findAll(file.readText())
+                    .map { match ->
+                        val id = match.groups[2]?.value
+                        if (id != null) TextAssertion(id, true) else TextAssertion(match.groupValues[1], false)
+                    }
                     .toList()
                 if (texts.isNotEmpty()) result[file.name] = texts
             }
@@ -61,13 +86,21 @@ class InstrumentedTestTextContractTest {
         assertTrue("应当能从 androidTest 里抽到文案断言（抽到 0 组说明正则失效了）", asserted.isNotEmpty())
 
         val resources = stringsZh.readText()
+        val stringNames = defaultStringResourceNames()
         val missing = asserted.flatMap { (file, texts) ->
-            texts.filter { !resourceCanProduce(it, resources) }.map { "$file: \"$it\"" }
+            texts.mapNotNull { assertion ->
+                if (assertion.isResource) {
+                    val key = assertion.value
+                    if (key in stringNames) null else "$file: R.string.$key"
+                } else {
+                    if (resourceCanProduce(assertion.value, resources)) null else "$file: \"${assertion.value}\""
+                }
+            }
         }.distinct()
 
         assertTrue(
             buildString {
-                appendLine("以下仪器测试断言的中文文案在 strings.xml 里找不到：")
+                appendLine("以下仪器测试使用的文案或字符串资源在默认资源中找不到：")
                 missing.forEach { appendLine("  - $it") }
                 appendLine()
                 appendLine("这些测试需要设备才能跑（当前无设备），所以文案缺失不会在 CI 暴露。")
