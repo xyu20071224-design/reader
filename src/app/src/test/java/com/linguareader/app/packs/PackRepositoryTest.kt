@@ -331,7 +331,7 @@ class PackRepositoryTest {
     }
 
     @Test
-    fun `rejected upgrade preserves installed dictionary across repository restart`() = runBlocking {
+    fun rejectedUpgradeKeepsDictionaryAfterRestart() = runBlocking {
         val repo = PackRepository(context, appVersionCode = 15)
         install(repo, dictionaryPack("offline-fallback", version = "1.0.0", translation = "离线旧版本"))
         val originalFile = repo.dictionarySource()!!

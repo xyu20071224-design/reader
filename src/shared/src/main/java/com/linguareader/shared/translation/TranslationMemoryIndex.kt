@@ -62,7 +62,21 @@ class TranslationMemoryIndex(private val memory: TranslationMemory) {
         entries.firstOrNull {
             it.sentence.isNotBlank() && nSentence.isNotBlank() &&
                 it.sentence == nSentence && it.paragraph == nParagraph
-        }?.let { return toResult(it, TranslationMatchLevel.SENTENCE) }
+        }?.let { exact ->
+            // 点词偏移只在当前句内有效。同段重复原句有多个译法时，返回整个译段。
+            if (nParagraph.indexOf(nSentence) != nParagraph.lastIndexOf(nSentence)) {
+                val occurrences = SentenceSplitter.split(paragraph).count {
+                    TranslationMemorySearch.normalize(it) == nSentence
+                }
+                if (occurrences > 1) {
+                    val matches = entries.filter { it.paragraph == nParagraph && it.sentence == nSentence }
+                    if (matches.size < occurrences || matches.any { it.pair.zhSentence != exact.pair.zhSentence }) {
+                        return toResult(exact, TranslationMatchLevel.PARAGRAPH)
+                    }
+                }
+            }
+            return toResult(exact, TranslationMatchLevel.SENTENCE)
+        }
 
         val paragraphEntries = entries.filter { it.paragraph == nParagraph }
         // 精确命中已排除。如果查询确为已知原段中的一个完整句子，缺少它的句对不等于
@@ -138,18 +152,7 @@ class TranslationMemoryIndex(private val memory: TranslationMemory) {
     private fun paragraphFallback(entries: List<Entry>): TranslationLookupResult? =
         entries.firstOrNull()
             ?.takeIf { it.pair.confidence >= TranslationMemorySearch.MIN_ACCEPT_CONFIDENCE }
-            ?.let {
-                TranslationLookupResult(
-                    translationTitle = memory.translationTitle,
-                    english = it.pair.enSentence.ifBlank { it.pair.enParagraph },
-                    chinese = it.pair.zhParagraph,
-                    chineseParagraph = it.pair.zhParagraph,
-                    matchLevel = TranslationMatchLevel.PARAGRAPH,
-                    confidence = it.pair.confidence,
-                    pairIndex = it.pairIndex,
-                    englishParagraph = it.pair.enParagraph
-                )
-            }
+            ?.let { toResult(it, TranslationMatchLevel.PARAGRAPH) }
 
     private fun build(): Map<Int, List<Entry>> {
         // 同一段落的多条句对共享同一份归一化文本。
@@ -176,7 +179,8 @@ class TranslationMemoryIndex(private val memory: TranslationMemory) {
         return TranslationLookupResult(
             translationTitle = memory.translationTitle,
             english = pair.enSentence.ifBlank { pair.enParagraph },
-            chinese = pair.zhSentence.ifBlank { pair.zhParagraph },
+            chinese = if (level == TranslationMatchLevel.PARAGRAPH) pair.zhParagraph
+                else pair.zhSentence.ifBlank { pair.zhParagraph },
             chineseParagraph = pair.zhParagraph,
             matchLevel = level,
             confidence = pair.confidence,

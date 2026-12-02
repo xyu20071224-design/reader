@@ -115,11 +115,12 @@ object TranslationAligner {
      * **本版本必须触发重对齐**：旧档案里的句对是按错误的切点写下的，不重跑会继续
      * 展示错配。书架「重新对齐」入口据 [VERSION] 判旧。
      *
-     * 旧档案（alignerVersion < [VERSION]）靠版本闸门判旧，由书架「重新对齐」入口重跑。
+     * v12 校验句界侧车。v13 改进出版译本的句级匹配，AI 对齐沿用 v12。
+     * 低于相应译本 [requiredVersion] 的旧档案可从书架「重新对齐」入口重跑。
      */
-    // v12：句界侧车必须与当前中/英文段落匹配；损坏或过期的行表保守回退。
-    // v11 已按不可信行表写出的句对也需重新对齐，故持久版本同步递增。
-    const val VERSION = 12
+    const val VERSION = 13
+
+    fun requiredVersion(isAiTranslation: Boolean): Int = if (isAiTranslation) 12 else VERSION
 
     /**
      * 「英文侧恒为单句」契约的起始版本：**v7/T5 起**落盘句对的
@@ -188,6 +189,13 @@ object TranslationAligner {
 
     const val MIN_CONFIDENCE = 0.15f
     private const val SKIP_COST = 1.2
+
+    // 出版社可自由合句、拆句或省略。允许偏离 1:1，但为每次合并收费；
+    // 段内位置按累计英词/中文字比例计算，不要求中英的句数相等。
+    private const val PUBLISHED_MERGE_COST = 0.3
+    private const val PUBLISHED_SKIP_COST = 0.6
+    private const val PUBLISHED_POSITION_WEIGHT = 2.0
+    private const val PUBLISHED_QUESTION_MISMATCH = 0.2
 
     // --- 位置先验（V8 起） ---------------------------------------------------
     //
@@ -388,88 +396,117 @@ object TranslationAligner {
                 val enSentenceSpans = enSentences.map { englishSpan(it, meaning) }
                 val zhSentenceSpans = zhSentences.map { chineseSpan(it) }
 
-                val sentencePairs =
-                    if (enSentences.isEmpty() || zhSentences.isEmpty()) emptyList()
-                    else alignSpans(
-                        enSentenceSpans, zhSentenceSpans, allowMerge = true,
-                        // T5：英方 2:1 走法**在 DP 里恢复**（多英文句挤在一条中文句里是
-                        // 真实译本形态，禁掉只会让第二句起全部失去句级条目——金标准
-                        // s1/s19/s24/s27/s31/s32/s33 的根因）。落盘前会拆回单句
-                        // （见下方 emitted 循环），所以档案里 enSentence 恒为单句，
-                        // Q1-t04「点 B 拿回 A 句意思」的结构性病灶不会复现。
-                        allowEnMerge = true,
-                        mergeGate = { e1, e2, z1, z2 ->
-                            sentenceMergeAllowed(e1, e2, z1, z2, scales.sentence)
-                        },
-                        scale = scales.sentence,
-                        positionPrior = sentencePositionPrior
-                    )
-
-                // V4：低置信句对是 DP 残渣（实测整本魔戒 2% 的句子精确命中这类对：
-                // 27 词英文配上「啊！」、70 词配上 16 字）。查询侧 1–3 级是文本精确
-                // 命中、不受置信度门槛限制，落盘必被原样展示成「只翻译了其中一句」。
-                // 宁可不产，不可错配：低于门槛的句对不落盘，让这些句子走段落级兜底。
-                val emitted = mutableListOf<AlignedSentencePair>()
-                for (sentencePair in sentencePairs) {
-                    val raw = confidenceOf(
-                        enSentenceSpans, sentencePair.a,
-                        zhSentenceSpans, sentencePair.b,
-                        scales.sentence
-                    )
-                    // 合并句对（1:N）是真配对但粒度跳，置信度轻折扣。
-                    val confidence =
-                        if (sentencePair.a.size > 1 || sentencePair.b.size > 1) {
-                            (raw * SENTENCE_MERGE_SCALE).coerceIn(MIN_CONFIDENCE, 1f)
-                        } else raw
-                    if (confidence < TranslationMemorySearch.MIN_ACCEPT_CONFIDENCE) continue
-                    // V5：长度比硬门槛——置信度被锚点/词义加分拉高、但长度比
-                    // 崩坏的错对（用户主诉「长度明显不匹配的对照」）同样不落盘。
-                    // 合并对比例天然偏高（引文整句 vs 短英文引导），上限放宽一档。
-                    val ratio = lengthRatioOf(
-                        enSentenceSpans, sentencePair.a, zhSentenceSpans, sentencePair.b, scales.sentence
-                    )
-                    val merged = sentencePair.a.size > 1 || sentencePair.b.size > 1
-                    val maxRatio = if (merged) SENTENCE_MAX_MERGED_LENGTH_RATIO else SENTENCE_MAX_LENGTH_RATIO
-                    if (ratio < SENTENCE_MIN_LENGTH_RATIO || ratio > maxRatio) continue
-                    val zhSentence = joinChinese(zhSentences, sentencePair.b)
-                    if (sentencePair.a.size > 1) {
-                        // T5：英方 2:1 合并**落盘时拆回单句**——每个被合并英文句各出一条
-                        // 句对，共享同一条 zhSentence。档案里 enSentence 恒为单句，查询侧
-                        // 各自精确命中（不再有 "A. B." 串让点 B 命中子串匹配）。
-                        // 门槛与置信度按**合并对整体**判定一次（拆分后的单句对整条中文句
-                        // 的长度比天然超标，按单句口径复核会把它们全部拒掉，见任务汇报）。
-                        //
-                        // V10：**先把合并串按句切开**（[splitMergedChinese]）。只共享
-                        // 整串时，每条英文句都会显示「A+B」的全文中译——实测这是 AI 译本
-                        // 剩余静默错的**主要成分**（ch1 5.19%/ch3 4.79%），而真错配只有
-                        // 0.00%/0.14%。切开后每条只拿自己那段，静默错直接消掉。
-                        val parts = splitMergedChinese(
-                            zhSentence, sentencePair.a.size,
-                            sentencePair.a.map { enSentenceSpans[it].words }
+                fun alignSentences(published: Boolean): List<AlignedSentencePair?> {
+                    val sentencePairs =
+                        if (enSentences.isEmpty() || zhSentences.isEmpty()) emptyList()
+                        else alignSpans(
+                            enSentenceSpans, zhSentenceSpans, allowMerge = true,
+                            // T5：英方 2:1 走法**在 DP 里恢复**（多英文句挤在一条中文句里是
+                            // 真实译本形态，禁掉只会让第二句起全部失去句级条目——金标准
+                            // s1/s19/s24/s27/s31/s32/s33 的根因）。落盘前会拆回单句
+                            // （见下方 emitted 循环），所以档案里 enSentence 恒为单句，
+                            // Q1-t04「点 B 拿回 A 句意思」的结构性病灶不会复现。
+                            allowEnMerge = true,
+                            mergeGate = { e1, e2, z1, z2 ->
+                                sentenceMergeAllowed(e1, e2, z1, z2, scales.sentence)
+                            },
+                            scale = scales.sentence,
+                            positionPrior = sentencePositionPrior,
+                            publishedSentences = published
                         )
-                        for ((order, index) in sentencePair.a.withIndex()) {
-                            emitted += AlignedSentencePair(
+
+                    // V4：低置信句对是 DP 残渣（实测整本魔戒 2% 的句子精确命中这类对：
+                    // 27 词英文配上「啊！」、70 词配上 16 字）。查询侧 1–3 级是文本精确
+                    // 命中、不受置信度门槛限制，落盘必被原样展示成「只翻译了其中一句」。
+                    // 宁可不产，不可错配：低于门槛的句对不落盘，让这些句子走段落级兜底。
+                    val emitted = MutableList<AlignedSentencePair?>(enSentences.size) { null }
+                    for (sentencePair in sentencePairs) {
+                        val raw = confidenceOf(
+                            enSentenceSpans, sentencePair.a,
+                            zhSentenceSpans, sentencePair.b,
+                            scales.sentence
+                        )
+                        // 合并句对（1:N）是真配对但粒度跳，置信度轻折扣。
+                        val confidence =
+                            if (sentencePair.a.size > 1 || sentencePair.b.size > 1) {
+                                (raw * SENTENCE_MERGE_SCALE).coerceIn(MIN_CONFIDENCE, 1f)
+                            } else raw
+                        if (confidence < TranslationMemorySearch.MIN_ACCEPT_CONFIDENCE) continue
+                        // V5：长度比硬门槛——置信度被锚点/词义加分拉高、但长度比
+                        // 崩坏的错对（用户主诉「长度明显不匹配的对照」）同样不落盘。
+                        // 合并对比例天然偏高（引文整句 vs 短英文引导），上限放宽一档。
+                        val ratio = lengthRatioOf(
+                            enSentenceSpans, sentencePair.a, zhSentenceSpans, sentencePair.b, scales.sentence
+                        )
+                        val merged = sentencePair.a.size > 1 || sentencePair.b.size > 1
+                        val maxRatio = if (merged) SENTENCE_MAX_MERGED_LENGTH_RATIO else SENTENCE_MAX_LENGTH_RATIO
+                        if (ratio < SENTENCE_MIN_LENGTH_RATIO || ratio > maxRatio) continue
+                        val zhSentence = joinChinese(zhSentences, sentencePair.b)
+                        if (sentencePair.a.size > 1) {
+                            // T5：英方 2:1 合并**落盘时拆回单句**——每个被合并英文句各出一条
+                            // 句对，共享同一条 zhSentence。档案里 enSentence 恒为单句，查询侧
+                            // 各自精确命中（不再有 "A. B." 串让点 B 命中子串匹配）。
+                            // 门槛与置信度按**合并对整体**判定一次（拆分后的单句对整条中文句
+                            // 的长度比天然超标，按单句口径复核会把它们全部拒掉，见任务汇报）。
+                            //
+                            // V10：**先把合并串按句切开**（[splitMergedChinese]）。只共享
+                            // 整串时，每条英文句都会显示「A+B」的全文中译——实测这是 AI 译本
+                            // 剩余静默错的**主要成分**（ch1 5.19%/ch3 4.79%），而真错配只有
+                            // 0.00%/0.14%。切开后每条只拿自己那段，静默错直接消掉。
+                            val parts = splitMergedChinese(
+                                zhSentence, sentencePair.a.size,
+                                sentencePair.a.map { enSentenceSpans[it].words }
+                            )?.takeIf { parts ->
+                                // 自由译文的停顿未必是两句原文之间的边界。仅在两个
+                                // 切片都含各自原句的词义或拉丁/数字锚点时才分别展示。
+                                !published || sentencePair.a.indices.all { k ->
+                                    val en = enSentenceSpans[sentencePair.a[k]]
+                                    val zh = chineseSpan(parts[k])
+                                    en.meaning.any { it in zh.meaning } || en.anchors.any { it in zh.latin }
+                                }
+                            }
+                            for ((order, index) in sentencePair.a.withIndex()) {
+                                emitted[index] = AlignedSentencePair(
+                                    enChapter = enIdx,
+                                    zhChapter = zhIdx,
+                                    enParagraph = enParagraph,
+                                    zhParagraph = zhParagraph,
+                                    enSentence = enSentences[index],
+                                    zhSentence = parts?.getOrNull(order) ?: zhSentence,
+                                    confidence = confidence
+                                )
+                            }
+                        } else {
+                            emitted[sentencePair.a.single()] = AlignedSentencePair(
                                 enChapter = enIdx,
                                 zhChapter = zhIdx,
                                 enParagraph = enParagraph,
                                 zhParagraph = zhParagraph,
-                                enSentence = enSentences[index],
-                                zhSentence = parts?.getOrNull(order) ?: zhSentence,
+                                enSentence = join(enSentences, sentencePair.a),
+                                zhSentence = zhSentence,
                                 confidence = confidence
                             )
                         }
-                    } else {
-                        emitted += AlignedSentencePair(
-                            enChapter = enIdx,
-                            zhChapter = zhIdx,
-                            enParagraph = enParagraph,
-                            zhParagraph = zhParagraph,
-                            enSentence = join(enSentences, sentencePair.a),
-                            zhSentence = zhSentence,
-                            confidence = confidence
-                        )
                     }
+                    return emitted
                 }
+
+                val emitted = if (zhSplit.publishedSentences && zhSentences.size > 1) {
+                    val strict = alignSentences(published = false)
+                    // 两侧段数一致时，保留与原段同序号的完整译段，避免句级合并吞入邻段。
+                    val sourceIndex = paragraphPair.a.singleOrNull()
+                    val correspondingParagraph = if (enParagraphs.size == zhParagraphs.size &&
+                        paragraphPair.b.size > 1 && sourceIndex != null && sourceIndex in paragraphPair.b
+                    ) zhParagraphs[sourceIndex].trim() else null
+                    alignSentences(published = true).mapIndexedNotNull { index, proposal ->
+                        val english = enSentenceSpans[index]
+                        choosePublishedSentence(proposal, strict[index], correspondingParagraph) { text ->
+                            val chinese = chineseSpan(text)
+                            meaningBonus(english.meaning, null, chinese.meaning, null) +
+                                anchorBonus(english.anchors, null, chinese.latin, null)
+                        }
+                    }
+                } else alignSentences(zhSplit.publishedSentences).filterNotNull()
 
                 if (emitted.isEmpty()) {
                     // 句子级无法对齐（或全部低于置信门槛）→ 降级为段落对照。
@@ -588,7 +625,8 @@ object TranslationAligner {
                         sentenceMergeAllowed(e1, e2, z1, z2, scales.sentence)
                     },
                     scale = scales.sentence,
-                    positionPrior = sentencePositionPrior
+                    positionPrior = sentencePositionPrior,
+                    publishedSentences = zhSplit.publishedSentences
                 )) {
                     val merged = sentencePair.a.size > 1 || sentencePair.b.size > 1
                     val cost = pairCost(
@@ -686,7 +724,8 @@ object TranslationAligner {
         val anchors: Set<String>,
         val latin: Set<String>,
         /** 英文侧：词义锚短语并集（简繁归一后）；中文侧：2–4 字连续汉字子串集合。 */
-        val meaning: Set<String>
+        val meaning: Set<String>,
+        val question: Boolean = false
     )
 
     private fun englishSpan(text: String, meaning: MeaningIndex?): Span {
@@ -702,7 +741,8 @@ object TranslationAligner {
             chars = countChars(text),
             anchors = ANCHORS.findAll(text).mapTo(HashSet()) { it.value.lowercase() },
             latin = emptySet(),
-            meaning = phrases
+            meaning = phrases,
+            question = '?' in text
         )
     }
 
@@ -725,7 +765,8 @@ object TranslationAligner {
             anchors = emptySet(),
             // 中文侧只需要「句中出现过哪些拉丁/数字词」，锚点判定退化成哈希查表。
             latin = LATIN_RUNS.findAll(text).mapTo(HashSet()) { it.value.lowercase() },
-            meaning = subjects
+            meaning = subjects,
+            question = '？' in text || '?' in text
         )
     }
 
@@ -854,7 +895,8 @@ object TranslationAligner {
         val closingLeads: Set<Char> = ZH_CLOSING_LEADS,
         val speechTagMaxChars: Int? = null,
         val semicolonIsBoundary: Boolean? = null,
-        val knownSentences: Map<String, List<String>>? = null
+        val knownSentences: Map<String, List<String>>? = null,
+        val publishedSentences: Boolean = false
     ) {
         companion object {
             /** 含 `；` 的口径（V8 及更早；**人译本最优**，见 [forAiTranslation]）。 */
@@ -891,7 +933,7 @@ object TranslationAligner {
              * 就不该让对齐器去猜（猜的那条路已实测否决，见 [chooseZhSentences]）。
              */
             fun forAiTranslation(isAiTranslation: Boolean): ZhSplitPolicy =
-                if (isAiTranslation) WITHOUT_SEMICOLON else WITH_SEMICOLON
+                if (isAiTranslation) WITHOUT_SEMICOLON else WITH_SEMICOLON.copy(publishedSentences = true)
 
             /**
              * 默认生产值。**注意**：`TranslationAligner.align` 的默认参数必须是编译期常量，
@@ -1196,6 +1238,32 @@ object TranslationAligner {
 
     // --- 通用单调序列对齐 ----------------------------------------------------
 
+    internal fun choosePublishedSentence(
+        proposal: AlignedSentencePair?,
+        previous: AlignedSentencePair?,
+        correspondingParagraph: String? = null,
+        evidence: (String) -> Double
+    ): AlignedSentencePair? {
+        if (proposal == null || previous == null) return proposal
+        // 一个候选包含另一个时，窄译若正好是同序号的完整译段，就在该段收住；
+        // 其余情况保留完整合译，避免切掉所点的原句。
+        if (proposal.zhSentence == previous.zhSentence) return proposal
+        if (proposal.zhSentence.contains(previous.zhSentence)) {
+            return if (previous.zhSentence == correspondingParagraph) previous else proposal
+        }
+        if (previous.zhSentence.contains(proposal.zhSentence)) {
+            return if (proposal.zhSentence == correspondingParagraph) proposal else previous
+        }
+        // 两条路径在同段选中不同位置。仅在词义或专名能区分时选择一方。
+        val currentScore = evidence(proposal.zhSentence)
+        val previousScore = evidence(previous.zhSentence)
+        return when {
+            currentScore > previousScore -> proposal
+            previousScore > currentScore -> previous
+            else -> null
+        }
+    }
+
     /** 一组对齐结果：[a]/[b] 各是被对齐到一起的下标（1 个或合并的 2 个）。 */
     private class SpanPair(val a: IntArray, val b: IntArray)
 
@@ -1218,11 +1286,24 @@ object TranslationAligner {
         mergeGate: ((Span, Span?, Span, Span?) -> Boolean)? = null,
         allowEnMerge: Boolean = true,
         scale: Double,
-        positionPrior: Double = 0.0
+        positionPrior: Double = 0.0,
+        publishedSentences: Boolean = false
     ): List<SpanPair> {
         if (a.isEmpty() || b.isEmpty()) return emptyList()
         val n = a.size
         val m = b.size
+        val enEnds = if (publishedSentences) a.runningFold(0) { sum, span -> sum + span.words } else emptyList()
+        val zhEnds = if (publishedSentences) b.runningFold(0) { sum, span -> sum + span.chars } else emptyList()
+        val skipCost = if (publishedSentences) PUBLISHED_SKIP_COST else SKIP_COST
+        val mergeCost = if (publishedSentences) PUBLISHED_MERGE_COST else 0.0
+
+        fun matchCost(en: Span, en2: Span?, zh: Span, zh2: Span?): Double {
+            val cost = pairCost(en, en2, zh, zh2, scale)
+            if (!publishedSentences) return cost
+            val enQuestion = en.question || en2?.question == true
+            val zhQuestion = zh.question || zh2?.question == true
+            return if (enQuestion != zhQuestion) cost + PUBLISHED_QUESTION_MISMATCH else cost
+        }
         var prev2 = DoubleArray(m + 1) { Double.POSITIVE_INFINITY }
         var prev1 = DoubleArray(m + 1) { Double.POSITIVE_INFINITY }
         var cur = DoubleArray(m + 1) { Double.POSITIVE_INFINITY }
@@ -1238,22 +1319,26 @@ object TranslationAligner {
                 var best = Double.POSITIVE_INFINITY
                 var move = MOVE_NONE
                 if (i > 0) {
-                    val cost = prev1[j] + SKIP_COST
+                    val cost = prev1[j] + skipCost
                     if (cost < best) {
                         best = cost
                         move = MOVE_SKIP_A
                     }
                 }
                 if (j > 0) {
-                    val cost = cur[j - 1] + SKIP_COST
+                    val cost = cur[j - 1] + skipCost
                     if (cost < best) {
                         best = cost
                         move = MOVE_SKIP_B
                     }
                 }
+                val position = if (publishedSentences) {
+                    PUBLISHED_POSITION_WEIGHT * abs(
+                        enEnds[i].toDouble() / enEnds.last() - zhEnds[j].toDouble() / zhEnds.last()
+                    )
+                } else positionCost(positionPrior, i, n, j, m)
                 if (i > 0 && j > 0 && prev1[j - 1] < Double.POSITIVE_INFINITY) {
-                    val cost = prev1[j - 1] + pairCost(a[i - 1], null, b[j - 1], null, scale) +
-                        positionCost(positionPrior, i, n, j, m)
+                    val cost = prev1[j - 1] + matchCost(a[i - 1], null, b[j - 1], null) + position
                     if (cost < best) {
                         best = cost
                         move = MOVE_ONE_ONE
@@ -1261,20 +1346,20 @@ object TranslationAligner {
                 }
                 if (allowMerge) {
                     if (allowEnMerge && i > 1 && j > 0 && prev2[j - 1] < Double.POSITIVE_INFINITY &&
-                        (mergeGate == null || mergeGate(a[i - 2], a[i - 1], b[j - 1], null))
+                        (publishedSentences || mergeGate == null || mergeGate(a[i - 2], a[i - 1], b[j - 1], null))
                     ) {
-                        val cost = prev2[j - 1] + pairCost(a[i - 2], a[i - 1], b[j - 1], null, scale) +
-                            positionCost(positionPrior, i, n, j, m)
+                        val cost = prev2[j - 1] + matchCost(a[i - 2], a[i - 1], b[j - 1], null) +
+                            mergeCost + position
                         if (cost < best) {
                             best = cost
                             move = MOVE_TWO_ONE
                         }
                     }
                     if (i > 0 && j > 1 && prev1[j - 2] < Double.POSITIVE_INFINITY &&
-                        (mergeGate == null || mergeGate(a[i - 1], null, b[j - 2], b[j - 1]))
+                        (publishedSentences || mergeGate == null || mergeGate(a[i - 1], null, b[j - 2], b[j - 1]))
                     ) {
-                        val cost = prev1[j - 2] + pairCost(a[i - 1], null, b[j - 2], b[j - 1], scale) +
-                            positionCost(positionPrior, i, n, j, m)
+                        val cost = prev1[j - 2] + matchCost(a[i - 1], null, b[j - 2], b[j - 1]) +
+                            mergeCost + position
                         if (cost < best) {
                             best = cost
                             move = MOVE_ONE_TWO

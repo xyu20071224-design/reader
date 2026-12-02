@@ -7,6 +7,95 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TranslationAlignerTest {
+    @Test
+    fun `a complete published paragraph at the matching position excludes the adjacent paragraph`() {
+        val english = listOf(
+            "At the end of the long day we crossed the river and at last reached the city before the sun went down.",
+            "We entered the city.",
+            "The old gate was shut.",
+            "We waited outside for the guard to change before asking again."
+        )
+        val chinese = listOf(
+            "长途跋涉之后，我们总算赶在日落前进了城。",
+            "我们来到城中。",
+            "那扇年久失修的大门早就紧紧地关上了。",
+            "我们一直等到卫兵换岗，才开口再问。"
+        )
+        val pairs = TranslationAligner.align(
+            listOf(english), listOf(chinese), meaning = null,
+            zhSplit = TranslationAligner.ZhSplitPolicy.forAiTranslation(false)
+        )
+
+        assertEquals(chinese.first(), pairs.single { it.enSentence == english.first() }.zhSentence)
+    }
+
+    @Test
+    fun `publication candidates keep the complete translation or require independent evidence`() {
+        val original = AlignedSentencePair(0, 0, "Run!", "快跑！大家跟上。", "Run!", "快跑！", 0.91f)
+        val wider = original.copy(zhSentence = "快跑！大家跟上。")
+        val other = original.copy(zhSentence = "停下来。")
+
+        assertEquals(wider, TranslationAligner.choosePublishedSentence(original, wider) { 0.0 })
+        assertEquals(wider, TranslationAligner.choosePublishedSentence(wider, original) { 0.0 })
+        assertEquals(null, TranslationAligner.choosePublishedSentence(other, original) { 0.0 })
+        assertEquals(original, TranslationAligner.choosePublishedSentence(other, original) {
+            if (it == original.zhSentence) 1.0 else 0.0
+        })
+    }
+
+    @Test
+    fun `two occurrences of the same published sentence keep their own translations`() {
+        val english = "Which way now? Which way now?"
+        val chinese = "接下来往哪里？接下来去哪儿？"
+        val pairs = TranslationAligner.align(
+            listOf(listOf(english)), listOf(listOf(chinese)), meaning = null,
+            zhSplit = TranslationAligner.ZhSplitPolicy.forAiTranslation(false)
+        )
+
+        assertEquals(listOf("接下来往哪里？", "接下来去哪儿？"), pairs.map { it.zhSentence })
+        val memory = TranslationMemory("book", "", "published", "", 0L, pairs)
+        val result = TranslationMemoryIndex(memory).lookup(0, "Which way now?", english)
+        assertEquals(TranslationMatchLevel.PARAGRAPH, result?.matchLevel)
+        assertEquals(chinese, result?.chinese)
+    }
+
+    @Test
+    fun `published translations can merge two sentences without displacing the next sentence`() {
+        val first = "They stopped outside the door."
+        val chamber = "Behind the gate was a large and gloomy chamber, far too dark to see inside."
+        val door = "The three explorers pushed as hard as they could and slowly opened the door a crack."
+        val end = "The guide led them inside."
+        val merged = "大家停下脚步，门后是个巨大的洞室，但里面很暗，谁也看不清楚。"
+        val pushed = "三名探险家使尽力气推开了一条门缝。"
+        val pairs = TranslationAligner.align(
+            listOf(listOf(listOf(first, chamber, door, end).joinToString(" "))),
+            listOf(listOf(merged + pushed + "向导带着他们走了进去。")),
+            meaning = null,
+            zhSplit = TranslationAligner.ZhSplitPolicy.forAiTranslation(false)
+        ).associate { it.enSentence to it.zhSentence }
+
+        assertEquals(merged, pairs[first])
+        assertEquals(merged, pairs[chamber])
+        assertEquals(pushed, pairs[door])
+    }
+
+    @Test
+    fun `published dialogue does not assign the previous speaker's translation to a short reply`() {
+        val reply = "Well, I will want it."
+        val english = "Take the wire! No wire! I told you yesterday to buy a coil of wire. $reply I cannot buy it now."
+        val answer = "看吧，我现在想要，却已经来不及买了。"
+        val chinese = "拿铁丝！竟然忘了铁丝！我昨天就跟你说，要买一卷铁丝。如果你忘记，你一定会需要它。" + answer
+        val pairs = TranslationAligner.align(
+            listOf(listOf(english)), listOf(listOf(chinese)),
+            meaning = null,
+            zhSplit = TranslationAligner.ZhSplitPolicy.forAiTranslation(false)
+        )
+
+        val memory = TranslationMemory("book", "", "published", "", 0L, pairs)
+        val result = TranslationMemoryIndex(memory).lookup(0, reply, english)
+        assertTrue(result != null && result.chinese.contains(answer))
+    }
+
 
     @Test
     fun `aligns sentences one to one inside a matching chapter`() {

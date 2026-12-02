@@ -95,13 +95,17 @@ class TranslationMemoryRepository private constructor(
      * 快读不成立（文件缺失、字段今后被挪走）时退回 [load]，由
      * [TranslationMemory.isOutdated] 给最终答案 —— 慢但正确，绝不会给出错判。
      */
-    suspend fun isMemoryOutdated(bookId: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun isMemoryOutdated(bookId: String, isAiTranslation: Boolean? = null): Boolean = withContext(Dispatchers.IO) {
         cacheLock.withLock {
             val file = memoryFile(bookId)
             if (!archive.exists(file)) return@withLock false
             // 旧 Android 写入中断时 .bak 才是完整版本，不能先从半写的主文件快读版本号。
             if (archive.hasBackup(file)) return@withLock load(bookId)?.isOutdated() ?: false
-            trailingAlignerVersion(file)?.let { return@withLock it < TranslationAligner.VERSION }
+            trailingAlignerVersion(file)?.let { version ->
+                if (isAiTranslation != null) return@withLock version < TranslationAligner.requiredVersion(isAiTranslation)
+                if (version >= TranslationAligner.VERSION) return@withLock false
+                if (version < TranslationAligner.requiredVersion(true)) return@withLock true
+            }
             load(bookId)?.isOutdated() ?: false
         }
     }

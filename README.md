@@ -1,23 +1,25 @@
 # LinguaReader / 语境阅读
 
-面向中文母语学习者的 Android 英文阅读器。**离线优先**：默认不联网，所有联网能力（AI 语境翻译、云 TTS）都是可选增强且均有离线降级路径。
+面向中文母语学习者的 Android 和桌面英文阅读器。导入、查词、收藏和复习都可以离线使用。AI 翻译、云端朗读和自托管同步按需启用。
 
-核心闭环：导入图书（EPUB / TXT / FB2 / 文字版 PDF）→ 点击语境查词（词形还原 / 短语 / 义项排序）→ 收藏例句 → 间隔复习（SM-2 风格阶梯 + 提醒）→ CSV 导出；另有多引擎多角色「听书」（系统 / Azure / 火山 / 自建 OpenAI 兼容 / 本地 sherpa-onnx，规则 + LLM 说话人标注分角色配音）。
+两端都可以导入可重排 EPUB、TXT、FB2 和未加密的 DOCX。Android 还可以提取 PDF 的文字层。阅读时点词查看语境释义，收藏例句后可间隔复习并导出 CSV。Android 听书默认使用系统语音，也可以选择小米 MiMo 或自建的 OpenAI 兼容语音服务。
 
 ## 审查报告（后续迭代的基础）
 
-- **[`审查报告-第四轮.md`](审查报告-第四轮.md)** — 2026-09-11 全量审查（HEAD `00d5c4b` / v1.7.0）：7 个审查点的逐项结论、57 条问题总表（按严重度排序）、修复优先级、未验证清单。**后续迭代以此为基线**；每条结论都附可复现证据，配套实验台见 [`审查附件-第四轮/`](审查附件-第四轮/)。
+- [第四轮审查报告](审查报告-第四轮.md)记录 v1.7.0 的 57 项发现。确定后续工作时，请对照[验证日志](VALIDATION.md)中的修复和复测结果。
 - 更早一轮已归档：[`归档-历史文档/审查报告-第三轮.md`](归档-历史文档/审查报告-第三轮.md)（被第四轮取代）。
 
-## 构建
+## Windows 本地开发
+
+安装 JDK 17 和 Android SDK Platform 35，配置 `JAVA_HOME` 和 `ANDROID_HOME`。在仓库根目录打开 PowerShell，使用仓库自带的 Gradle Wrapper 构建独立验证包并运行单测。
 
 ```powershell
-# Gradle 根在 src/，不是仓库根（Windows / PowerShell）
-cd src
-.\gradlew.bat assembleDebug
+cd .\src
+.\gradlew.bat :app:assembleDebug -PverifyBuild
+.\gradlew.bat :app:testDebugUnitTest :shared:test
 ```
 
-新克隆先跑 `scripts\download_tts_models.ps1` 取回被 gitignore 的 sherpa-onnx `.onnx` 模型，否则内置离线音色不可用。单测：`.\gradlew.bat testDebugUnitTest`。
+从同一目录运行 `.\gradlew.bat :desktopApp:run` 可启动桌面版。维护者为已有用户构建可覆盖安装的 Android 包时，从仓库根目录使用已配置签名环境的 `.\toolchain\build.ps1 assembleDebug`。[项目构建约定](AGENTS.md)
 
 ## 文档
 

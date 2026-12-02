@@ -92,6 +92,60 @@ class ReaderAcceptanceTest {
     }
 
     @Test
+    fun importedFb2ChartIsVisibleAfterBookshelfReopen() {
+        val title = "FB2 chart " + System.nanoTime()
+        val source = File.createTempFile("chart-", ".fb2", context.cacheDir)
+        val repository = com.linguareader.app.data.LibraryRepository(context)
+        val bitmap = android.graphics.Bitmap.createBitmap(360, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        val line = android.graphics.Paint().apply { color = android.graphics.Color.BLUE; strokeWidth = 4f }
+        canvas.drawLine(0f, 90f, 360f, 10f, line)
+        val jpeg = java.io.ByteArrayOutputStream().use { out ->
+            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out))
+            android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+        }
+        bitmap.recycle()
+        source.writeText("""
+            <FictionBook xmlns:l="http://www.w3.org/1999/xlink">
+            <description><title-info><book-title>$title</book-title></title-info></description>
+            <body><section><p>Read the chart.</p><image l:href="#chart"/>
+            <table><tr><td>11</td><td>22</td></tr></table></section></body>
+            <binary id="chart" content-type="image/jpeg">$jpeg</binary></FictionBook>
+        """.trimIndent())
+        val book = try {
+            runBlocking { repository.importBook(android.net.Uri.fromFile(source)) }
+        } finally {
+            source.delete()
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                repeat(2) { attempt ->
+                    openBook(title)
+                    composeRule.waitUntil(10_000) {
+                        composeRule.onAllNodesWithContentDescription(context.getString(R.string.reader_page_indicator))
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    val visible = """
+                        (() => {
+                            const img = document.querySelector('img'), table = document.querySelector('table');
+                            if (!img || !table || !img.complete || img.naturalWidth !== 360 || img.naturalHeight !== 100) return false;
+                            const rect = img.getBoundingClientRect(), cells = Array.from(table.querySelectorAll('td'));
+                            return rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight &&
+                                rect.left < innerWidth && rect.right > 0 && table.getBoundingClientRect().top >= rect.bottom &&
+                                cells.map(td => td.textContent).join(',') === '11,22';
+                        })()
+                    """.trimIndent()
+                    composeRule.waitUntil(10_000) { scenario.readerJs(visible) == "true" }
+                    if (attempt == 0) scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                }
+            }
+        } finally {
+            runBlocking { repository.deleteBook(book) }
+        }
+    }
+
+    @Test
     fun chapterImageFitsTheViewportInPagedAndScrollModes() {
         seedBook(firstParagraph = """<p><img id="chart" src="chart.svg" alt="Chart"/></p>""")
         File(bookRoot, "chart.svg").writeText(
@@ -332,12 +386,12 @@ class ReaderAcceptanceTest {
         }
     }
 
-    private fun openBook() {
+    private fun openBook(title: String = "Acceptance Book") {
         dismissLaunchPromptIfShown()
         composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithText("Acceptance Book").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Acceptance Book").performClick()
+        composeRule.onNodeWithText(title).performClick()
     }
 
     private companion object {

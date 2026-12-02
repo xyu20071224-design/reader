@@ -75,8 +75,20 @@ class LibraryRepository(
 
     /** 导入器产出 Book 后的登记口（Android facade 的 importBook 与桌面共用）。 */
     suspend fun registerImportedBook(book: Book): Book = withContext(Dispatchers.IO) {
-        mutex.withLock { writeMetadata(book) }
-        book
+        mutex.withLock {
+            // FB2 reimport can upgrade legacy, text-only chapters for the same source hash.
+            val previous = if (book.sourceFormat == "fb2") readMetadata(book.id) else null
+            val registered = if (previous?.sourceFormat == "fb2") {
+                previous.copy(
+                    extractedDir = book.extractedDir,
+                    chapters = book.chapters,
+                    coverRelativePath = book.coverRelativePath,
+                    addedAt = maxOf(book.addedAt, previous.addedAt + 1)
+                )
+            } else book
+            writeMetadata(registered)
+            registered
+        }
     }
 
     /**
