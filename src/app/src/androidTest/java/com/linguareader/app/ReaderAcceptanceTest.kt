@@ -11,6 +11,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
@@ -650,6 +652,29 @@ class ReaderAcceptanceTest {
                 runBlocking { repository.load().none { it.id == unlistedWord } }
             }
             composeRule.onNodeWithText(add).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun backFromReaderPreferencesReturnsToTheSameSettingsRow() {
+        seedBook()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openBook()
+            composeRule.onNodeWithContentDescription(context.getString(R.string.reader_settings_title)).performClick()
+            for ((entryId, sectionId) in listOf(
+                R.string.review_pace_section to R.string.review_reminder_section,
+                R.string.tts_settings_title to R.string.tts_engine_section
+            )) {
+                val entry = composeRule.onNodeWithText(context.getString(entryId))
+                entry.performScrollTo().performClick()
+                val childSection = composeRule.onNodeWithText(context.getString(sectionId))
+                composeRule.waitUntil("Child settings are visible", 5_000) { childSection.isDisplayed() }
+                androidx.test.espresso.Espresso.pressBack()
+                val parentTitle = composeRule.onNodeWithText(context.getString(R.string.reader_settings_title))
+                composeRule.waitUntil("Returned to the original settings row without scrolling", 5_000) {
+                    parentTitle.isDisplayed() && entry.isDisplayed()
+                }
+            }
         }
     }
 

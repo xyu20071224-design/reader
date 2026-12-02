@@ -31,7 +31,6 @@ fun SyncSettingsSection(sync: DesktopSyncController) {
     var fingerprint by remember { mutableStateOf(sync.settings.pinnedCertSha256) }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("云同步", style = MaterialTheme.typography.titleMedium)
         Text(
             "REST + JSON，自托管服务端；只同步阅读进度、生词、术语备注与偏好。令牌存入系统凭据管理器。",
             style = MaterialTheme.typography.labelSmall

@@ -1,3 +1,12 @@
+## 2026-12-03 Android 与桌面二级菜单
+
+- 从项目自带 Android SDK 的 `lr35` 配置建立独立 AVD，API 35，1080 × 2400，420 dpi。应用和测试包均以 `adb -s emulator-5586 install -r` 安装。通过同一序列号执行 `shell am instrument -w -e class … com.linguareader.app.test/androidx.test.runner.AndroidJUnitRunner`，关闭临时设备的系统过渡动画后 12/12 通过。
+- 设备回归覆盖书架、生词本和资源包空状态、存储与资源包返回、同步草稿及滚动位置、下载源与版本记录重建、保持手动复习提醒、外观动画档位即时更新、阅读设置返回及丢失语音包反馈。
+- 以 `-PverifyBuild` 构建独立应用和设备测试包，运行 `ReviewUiTest` 与 `PackVoiceFallbackUiInstrumentedTest` 两个完整测试类，8/8 通过。覆盖自定义复习节奏、多种提醒组合、播放回退以及重新打开角色配置后仍保留缺失语音的原选择。
+- 默认动画下手动导入双章节 EPUB，确认书架英文译本按钮文字完整。依次从 Aa 进入复习和听书设置，按系统返回键，两次均可直接看到原设置行。从资源包进入下载源后，逐级返回资源包、存储、设置首页和书架。148 dp 英文书卡的原生字形回归另外验证完整末字符和独立点击区域。
+- 桌面端运行 `:desktopApp:test`，105 项项目测试通过。另在 Compose 窗口中用离线合成器替身实际点击播放、下一句、暂停、继续和停止，暂停与恢复均停在第 2/3 句。该流程验证了播放控件和引擎的接线，未验证扬声器输出或在线合成服务。
+- 本地 `:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 通过，Lint 报告 0 个错误、116 条警告。Windows 环境缺少创建符号链接的特权，仓库外测试临时目录也受限。音频包生命周期测试在真实 Python 3.12.10 环境中单独复跑，5/5 通过。完整 JVM 验证使用 Ubuntu CI。
+
 ## 2026-12-02 Android 阅读页原生触控验收
 
 在 PKB110 真机（Android 16，API 36）上，从 `e84fb293` 构建独立验收包 `com.linguareader.app.verify.nativetouch`。下列四项连续运行两轮，两轮均为 `OK (4 tests)`，分别用时 38.597 秒和 38.482 秒。构建任务 `:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 通过，Lint 为 0 个错误、107 条警告。
@@ -4216,3 +4225,7 @@ Android 定向 JVM 回归通过 103 项。Debug 主程序、仪器测试 APK 及
 在 09c581b 主线上整合后，Android 定向 JVM 103 项及上述四项设备用例均再次通过，Android Lint 为 0 错误、114 警告。真实 HTTPS 目录的 ECDICT 1.0.0 压缩包为 26,738,571 字节。设备点选下载并预览、确认安装、强制停止进程、开启飞行模式后重开。隔离内置词库的情况下，查询 apple 得到预期词义，实际打开的是已安装资源的 SQLite 文件。两个阶段分别耗时 55.326 秒和 15.178 秒。
 
 断网续传在同一设备上使用真实系统网络开关。Wi-Fi 与蜂窝双开时，在断网后保留了部分文件，原传输网络在测试时间内未完成验证。改用单一蜂窝网络、保留全部测试断言后，下载在 1,056,412 字节处断网，保留文件 1,113,756 字节。新客户端的首次恢复进度为 1,121,553 字节，完整文件的 SHA-256 为 1b1b119dadbfef93946c8ee2a491a8c85fe11b2b43e233b25bd3c04c41b0a7d0，与线上目录一致。GitHub 首版合并检查通过全量 JVM、Android Lint 和资源发布工具检查。
+
+功能提交 39116c1 在 Android 35 上通过全部四项飞行模式设备用例。真实 ECDICT 安装后显示「此版本已安装」和重新下载入口；实际点击重装、预览并取消后，活动词典与磁盘安装时间仍是原值。强制停止后重新离线启动，仍从已安装数据库查到 apple 的预期词义。这两项接续验收分别耗时 55.596、11.695 秒。该版 Android 定向 JVM 103 项通过，Lint 为 0 错误、114 警告。
+
+Windows 完整 Android JVM 共 973 项，956 通过、15 失败、2 跳过。同一环境使用主线 09c581b 复查涉及的 12 个测试类，共 80 项、15 失败；逐个比较测试名和异常类型，完全一致。功能提交的 [Linux 全量 JVM、Android Lint 与资源发布工具](https://github.com/xyu20071224-design/reader/actions/runs/46946220715) 和 [Windows、Linux、macOS 三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/46946220829) 均通过。

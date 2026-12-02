@@ -34,7 +34,6 @@ import com.linguareader.app.skin.LocalDesignTokens
 import com.linguareader.app.update.ApkInstaller
 import com.linguareader.shared.update.AppUpdatePhase
 import com.linguareader.shared.update.AppUpdateUiState
-import com.linguareader.shared.update.UbuntuPackCatalog
 
 /** Release 页地址（与 GitHubUpdateChecker 的 repo 对应），浏览器跳转用。 */
 private const val RELEASE_PAGE_BASE = "https://github.com/xyu20071224-design/reader/releases/tag/"
@@ -56,9 +55,7 @@ internal fun UpdateSheet(
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onRollbackPatch: () -> Unit = {},
-    onSourceChange: (String?) -> Unit = {},
-    sourceChangeEnabled: Boolean = true,
-    onUbuntuMirrorChange: (Boolean) -> Unit = {}
+    onOpenDownloadSource: () -> Unit
 ) {
     val context = LocalContext.current
     // 从系统「安装未知应用」授权页返回时要重查授权状态。
@@ -73,22 +70,22 @@ internal fun UpdateSheet(
         // 否则会 16(dp 默认) + 自带 Spacer 双倍叠加。
         contentArrangement = androidx.compose.foundation.layout.Arrangement.Top
     ) {
-        UpdateSheetContent(
-            update = update,
-            canInstall = canInstall,
-            onAutoCheckChange = onAutoCheckChange,
-            onUbuntuMirrorChange = onUbuntuMirrorChange,
-            onCheckNow = onCheckNow,
-            onDownload = onDownload,
-            onCancelDownload = onCancelDownload,
-            onRollbackPatch = onRollbackPatch,
-            onSourceChange = onSourceChange,
-            sourceChangeEnabled = sourceChangeEnabled,
-            onRestartApp = { com.linguareader.app.hotfix.bootstrap.ReaderRestartActivity.restart(context) },
-            onGrantInstallPermission = {
-                context.startActivity(ApkInstaller.installPermissionIntent(context))
-            }
-        )
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            UpdateSheetContent(
+                update = update,
+                canInstall = canInstall,
+                onAutoCheckChange = onAutoCheckChange,
+                onOpenDownloadSource = onOpenDownloadSource,
+                onCheckNow = onCheckNow,
+                onDownload = onDownload,
+                onCancelDownload = onCancelDownload,
+                onRollbackPatch = onRollbackPatch,
+                onRestartApp = { com.linguareader.app.hotfix.bootstrap.ReaderRestartActivity.restart(context) },
+                onGrantInstallPermission = {
+                    context.startActivity(ApkInstaller.installPermissionIntent(context))
+                }
+            )
+        }
     }
 }
 
@@ -119,9 +116,7 @@ internal fun ColumnScope.UpdateSheetContent(
     onGrantInstallPermission: () -> Unit,
     onRollbackPatch: () -> Unit = {},
     onRestartApp: () -> Unit = {},
-    onSourceChange: (String?) -> Unit = {},
-    sourceChangeEnabled: Boolean = true,
-    onUbuntuMirrorChange: (Boolean) -> Unit = {}
+    onOpenDownloadSource: () -> Unit = {}
 ) {
     val t = LocalDesignTokens.current
 
@@ -155,20 +150,13 @@ internal fun ColumnScope.UpdateSheetContent(
         checked = update.autoCheckEnabled,
         onCheckedChange = onAutoCheckChange
     )
-    SettingRow(
-        title = stringResource(R.string.update_mirror_label),
-        subtitle = stringResource(R.string.update_mirror_hint, UbuntuPackCatalog.ORIGIN),
-        checked = update.ubuntuMirrorEnabled,
-        onCheckedChange = onUbuntuMirrorChange
-    )
-
     Spacer(Modifier.height(t.spacing.s))
-    UpdateSourceSection(
-        catalogUrl = update.catalogUrl,
-        enabled = sourceChangeEnabled && update.phase !in setOf(
-            AppUpdatePhase.APPLYING_PATCH, AppUpdatePhase.RESTART_REQUIRED),
-        onChange = onSourceChange
+    Text(
+        text = stringResource(R.string.download_update_catalog, update.catalogUrl ?: stringResource(R.string.update_source_github)),
+        style = t.typography.caption,
+        color = t.colors.inkSoft
     )
+    DownloadSourceLink(update.ubuntuMirrorEnabled, onOpenDownloadSource)
 
     Spacer(Modifier.height(t.spacing.m))
     UpdatePhaseBody(

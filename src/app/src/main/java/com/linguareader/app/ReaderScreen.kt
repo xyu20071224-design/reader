@@ -211,6 +211,17 @@ private fun highlightCurrentTts(controller: ReaderController, ttsState: TtsPlayb
     }
 }
 
+private enum class ReadingSettingsPage { Typography, Review, Listening, BookVoices, BookListening }
+
+internal fun SharedPreferences.readReaderTypography(theme: ReaderTheme): ReaderPreferences =
+    ReaderPreferences(
+        fontPercent = getInt("fontPercent", 100),
+        lineHeight = getFloat("lineHeight", 1.65f),
+        theme = theme,
+        fontFamily = runCatching { ReaderFont.valueOf(getString("font", "").orEmpty()) }
+            .getOrDefault(ReaderFont.SERIF)
+    )
+
 internal fun SharedPreferences.saveReaderTypography(value: ReaderPreferences) {
     edit()
         .putInt("fontPercent", value.fontPercent)
@@ -363,14 +374,7 @@ internal fun ReaderScreen(
     val systemDark = isSystemInDarkTheme()
     var savedPreferences by remember(preferenceStore, systemDark) {
         mutableStateOf(
-            ReaderPreferences(
-                fontPercent = preferenceStore.getInt("fontPercent", 100),
-                lineHeight = preferenceStore.getFloat("lineHeight", 1.65f),
-                theme = effectiveReaderTheme(storedReaderTheme(context), systemDark),
-                fontFamily = runCatching {
-                    ReaderFont.valueOf(preferenceStore.getString("font", null) ?: "")
-                }.getOrDefault(ReaderFont.SERIF)
-            )
+            preferenceStore.readReaderTypography(effectiveReaderTheme(storedReaderTheme(context), systemDark))
         )
     }
 
@@ -834,7 +838,11 @@ internal fun ReaderScreen(
                     }
                     // 「Aa」是设置入口的图形化表达（不是文字）。文字色保持 TextButton 的
                     // 默认强调色（迁移前就是这个观感，不要改成 Ink）。
-                    TextButton(onClick = { overlays = overlays.copy(settings = true) }) {
+                    val settingsLabel = stringResource(R.string.reader_settings_title)
+                    TextButton(
+                        onClick = { overlays = overlays.copy(settings = true) },
+                        modifier = Modifier.semantics { contentDescription = settingsLabel }
+                    ) {
                         Text("Aa", style = t.typography.body, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -1021,33 +1029,55 @@ internal fun ReaderScreen(
     }
 
     if (overlays.settings) {
-        ReaderSettingsSheet(
-            preferences = savedPreferences,
-            reviewPace = reviewPace,
-            onOpenReviewSettings = {
-                overlays = overlays.copy(settings = false, reviewSettings = true)
-            },
-            onOpenListeningSettings = {
-                overlays = overlays.copy(settings = false, listeningSettings = true)
-            },
-            onChange = ::persistTypography,
-            onSelectTheme = { theme ->
-                storeReaderTheme(context, theme)
-                savedPreferences = savedPreferences.copy(theme = theme)
-                onAppearanceChanged(theme)
-            },
-            onDismiss = { overlays = overlays.copy(settings = false) }
-        )
-    }
-
-    if (overlays.listeningSettings) {
-        // Multi-voice M4: the reader knows the book, so its character list and
-        // voice assignments can be managed right here.
-        ListeningSettingsSheet(
-            onDismiss = { overlays = overlays.copy(listeningSettings = false) },
-            book = book,
-            onOpenAudio = { overlays = overlays.copy(listeningSettings = false); onOpenResources(PackFocus.BOOK) }
-        )
+        var page by rememberSaveable(book.id) { mutableStateOf(ReadingSettingsPage.Typography) }
+        var onlineAiOpen by rememberSaveable { mutableStateOf(false) }
+        val typographyScroll = rememberScrollState()
+        when (page) {
+            ReadingSettingsPage.Typography -> ReaderSettingsSheet(
+                preferences = savedPreferences,
+                scrollState = typographyScroll,
+                reviewPace = reviewPace,
+                onOpenReviewSettings = { page = ReadingSettingsPage.Review },
+                onOpenListeningSettings = { page = ReadingSettingsPage.Listening },
+                onOpenBookVoices = { page = ReadingSettingsPage.BookVoices },
+                onChange = ::persistTypography,
+                onSelectTheme = { theme ->
+                    storeReaderTheme(context, theme)
+                    savedPreferences = savedPreferences.copy(theme = theme)
+                    onAppearanceChanged(theme)
+                },
+                onDismiss = { overlays = overlays.copy(settings = false) }
+            )
+            ReadingSettingsPage.Review -> ReviewSettingsSheet(
+                preset = reviewPreset,
+                custom = customReview,
+                reminders = reminders,
+                onChangePreset = onReviewModeChange,
+                onChangeCustom = onCustomReviewChange,
+                onChangeReminders = onRemindersChange,
+                onDismiss = { page = ReadingSettingsPage.Typography }
+            )
+            ReadingSettingsPage.Listening, ReadingSettingsPage.BookListening -> ListeningSettingsSheet(
+                onDismiss = {
+                    page = if (page == ReadingSettingsPage.BookListening) ReadingSettingsPage.BookVoices
+                    else ReadingSettingsPage.Typography
+                },
+                onlineAiEnabled = aiSettings.powerEnabled,
+                onOpenOnlineAi = { onlineAiOpen = true },
+                onOpenAudio = {
+                    overlays = overlays.copy(settings = false)
+                    onOpenResources(PackFocus.BOOK)
+                }
+            )
+            ReadingSettingsPage.BookVoices -> com.linguareader.app.shelf.ShelfRosterSheet(
+                book = book,
+                onDismiss = { page = ReadingSettingsPage.Typography },
+                onOpenListeningSettings = { page = ReadingSettingsPage.BookListening }
+            )
+        }
+        if (onlineAiOpen) {
+            OnlineAiSettingsSheet(aiSettings, viewModel::setAiSettings, onDismiss = { onlineAiOpen = false })
+        }
     }
 
     if (overlays.pageJump) {
@@ -1056,18 +1086,6 @@ internal fun ReaderScreen(
             pageCount = position.pageCount,
             onJump = controller::jumpToPage,
             onDismiss = { overlays = overlays.copy(pageJump = false) }
-        )
-    }
-
-    if (overlays.reviewSettings) {
-        ReviewSettingsSheet(
-            preset = reviewPreset,
-            custom = customReview,
-            reminders = reminders,
-            onChangePreset = onReviewModeChange,
-            onChangeCustom = onCustomReviewChange,
-            onChangeReminders = onRemindersChange,
-            onDismiss = { overlays = overlays.copy(reviewSettings = false) }
         )
     }
 

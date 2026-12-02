@@ -56,7 +56,7 @@
     <string name="shelf_import">Import</string>
 
     <!-- Shelf appearance (background presets / custom image / dim overlay) -->
-    <string name="shelf_appearance_title">Appearance</string>
+    <string name="shelf_appearance_title">Appearance and layout</string>
     <string name="appearance_lantern_library">The Lantern Library theme</string>
     <string name="appearance_lantern_off">Theme off</string>
     <string name="appearance_lantern_day">Lantern day</string>
@@ -168,7 +168,7 @@
     <string name="notice_translation_realigned">Realigned: %1$d sentence pairs in %2$d s</string>
     <string name="notice_translation_realign_failed">Realignment failed; the existing archive is unchanged</string>
     <string name="shelf_translation_choice_title">Add a Chinese translation</string>
-    <string name="shelf_translation_choice_body">Choose the source: import an existing Chinese translation file and align it with the original, or let AI translate the whole book online (configure a provider and key in the AI center first; uses the network and costs API credits).</string>
+    <string name="shelf_translation_choice_body">Import an existing Chinese translation and align it with the original, or translate the whole book online with AI. Online translation uses the network and costs API credits. Configure a provider and key in Settings → Lookup and translation first.</string>
     <string name="shelf_translation_choice_import">Import translation file</string>
     <string name="shelf_translation_choice_ai">Generate with AI</string>
     <string name="shelf_translation_manage_title">AI-generated translation</string>
@@ -195,7 +195,7 @@
     <string name="notice_translation_ai_cancelled">AI translation cancelled. Finished progress is kept and resumes next time.</string>
     <string name="notice_translation_ai_aborted">AI translation aborted: \"%1$s\" failed %2$d batches in a row. Check the provider configuration and network; finished batches are kept and regeneration resumes from there.</string>
     <string name="notice_translation_ai_failed">AI translation failed: %1$s (finished progress is kept, you can retry)</string>
-    <string name="notice_translation_ai_need_key">Configure a DeepSeek API key in AI Center before generating a translation</string>
+    <string name="notice_translation_ai_need_key">Configure a provider key in Settings → Lookup and translation before generating a translation.</string>
     <!-- Manual AI translation: export a task file for an external agent, import result files -->
     <string name="shelf_translation_choice_manual">Manual AI translation…</string>
     <string name="shelf_translation_manual_title">Manual AI translation</string>
@@ -342,7 +342,7 @@
     <string name="multivoice_narrator_zh">Chinese narration</string>
     <string name="multivoice_narrator_en">English narration</string>
     <string name="multivoice_characters_section">Character voices</string>
-    <string name="multivoice_no_characters">No characters for this book yet: build the AI context profile, or add characters in the glossary.</string>
+    <string name="multivoice_no_characters">Add a character here or in this book’s glossary on the bookshelf.</string>
     <string name="multivoice_lock_hint">Picking a voice locks that speaker (the lock icon next to the name means locked; tap the unlock icon or “Automatic” to hand it back). Unlocked characters keep adapting as new chapters reveal who shares a scene.</string>
     <string name="multivoice_clone_notice">Only use reference audio you own or are licensed to use — never clone a real person’s or actor’s voice. All narration is AI-synthesised; deleting a book also clears its cached audio.</string>
     <string name="multivoice_auto">Automatic</string>
@@ -384,7 +384,7 @@
     <string name="multivoice_locked_notice">Locked the voice for “%1$s”</string>
     <string name="multivoice_released_notice">“%1$s” is back to automatic</string>
     <string name="multivoice_status_no_library">This engine has no voice list yet: fetch or fill in voices above (Azure fetches them; a self-hosted server exposes /voices).</string>
-    <string name="multivoice_status_no_roster">This book has no character list yet: build the AI context profile and the characters will show up here.</string>
+    <string name="multivoice_status_no_roster">This book has no characters yet. Add one below.</string>
     <string name="multivoice_status_rule_mode">No DeepSeek key: speaker detection runs in rule mode (narration vs dialogue only), so character voices stay inactive.</string>
     <string name="multivoice_mimo_local_hint">Separates narration from character dialogue. The context profile can guide each character’s voice design.</string>
     <string name="multivoice_context_design">Context-designed voice</string>
@@ -485,7 +485,7 @@
     <string name="storage_packs_manage">Manage packs</string>
     <!-- Resource packs (.lrpack: dictionary / audiobook audio / voices) -->
     <string name="packs_remote_title">Get online resource packs</string>
-    <string name="packs_remote_hint">Fetch checks GitHub first. You can enable the Ubuntu HTTPS fallback in Check for updates, or choose the server below. Interrupted server downloads can resume.</string>
+    <string name="packs_remote_hint">Fetch checks GitHub first. You can also choose the server below. Interrupted server downloads can resume.</string>
     <string name="packs_remote_empty">No compatible online .lrpack resources are available.</string>
     <string name="packs_remote_load">Fetch online packs</string>
     <string name="packs_remote_loading">Fetching…</string>
@@ -557,8 +557,8 @@
     <string name="review_known">I know it</string>
     <string name="review_reveal">Show meaning</string>
     <string name="review_settings_title">Review settings</string>
-    <string name="review_settings_hint">Reminders and review pacing are independent: combine the reminder channels first, then pick a frequency.</string>
-    <string name="review_reminder_section">Reminders</string>
+    <string name="review_settings_hint">Pacing determines when words are due. Changing the pace keeps your reminder choices.</string>
+    <string name="review_reminder_section">How to remind me</string>
     <string name="review_reminder_context_title">Context highlighting</string>
     <string name="review_reminder_context_desc">Saved words get a dotted underline when they reappear; tap one to review it in the meaning panel.</string>
     <string name="review_reminder_pause_title">Pause-point prompts</string>
@@ -569,12 +569,11 @@
     <string name="review_reminder_notification_desc">Sends a local notification when words are due (needs the notification permission).</string>
     <string name="review_notification_denied">Notification permission not granted; scheduled reminders stay off.</string>
     <string name="review_reminder_manual_title">Manual only</string>
-    <string name="review_reminder_manual_desc">Turns off every proactive reminder above; review only from the vocabulary list.</string>
+    <string name="review_reminder_manual_desc">Turn on to disable all proactive reminders. Turn off to restore the default in-app reminders.</string>
     <string name="review_pace_section">Review pace</string>
-    <string name="review_preset_hint">Picking a preset restores its classic reminder combination; you can still adjust each one afterwards.</string>
     <string name="review_default_badge">Default</string>
     <string name="review_pace_summary">First review in %1$d min · interval ×%2$s · %3$d prompts a day</string>
-    <string name="review_custom_desc">Pick how much you still want to remember at review time on the memory curve, then tune the first delay and reminders.</string>
+    <string name="review_custom_desc">Choose a target retention, then set the first review time and daily prompt limit.</string>
     <string name="review_custom_in_use">In use · tap to edit</string>
     <string name="review_custom_start">Tap to adjust</string>
     <string name="review_no_fullscreen_note">Reading never pops a fullscreen review; every prompt can be dismissed in one tap.</string>
@@ -627,7 +626,7 @@
     <string name="reader_settings_title">Reading settings</string>
     <string name="reader_font_size">Font size %1$d%%</string>
     <string name="reader_line_height">Line height %1$s</string>
-    <string name="reader_theme_label">Theme</string>
+    <string name="reader_theme_label">Reading theme (all books)</string>
     <string name="reader_font_label">Font</string>
     <string name="reader_font_selected">● %1$s</string>
     <string name="reader_jump_title">Jump to page</string>
@@ -927,7 +926,7 @@
     <string name="settings_setup_help">Setup help</string>
     <string name="appearance_shelf_background">Bookshelf background</string>
     <string name="appearance_custom_image">Custom image</string>
-    <string name="appearance_reading_page">Reading page</string>
+    <string name="appearance_reading_page">Reading layout</string>
     <string name="settings_language_voices">Language voices</string>
     <string name="settings_role_voices">Narration and dialogue voices</string>
     <string name="settings_default_voice">Using default voice</string>
@@ -962,12 +961,16 @@
     <string name="tts_word_unavailable">System speech is unavailable. Check text-to-speech in system settings.</string>
     <string name="tts_word_language_missing">An English voice is missing. Install one in system text-to-speech settings.</string>
     <string name="tts_word_playback_failed">Could not play the pronunciation. Try again.</string>
-    <string name="update_source_title">Download source</string>
+    <string name="download_sources_title">Download source settings</string>
+    <string name="download_update_catalog">App update catalog: %1$s</string>
+    <string name="download_fallback_on">HTTPS fallback for GitHub is on</string>
+    <string name="download_fallback_off">HTTPS fallback for GitHub is off</string>
+    <string name="update_source_title">App update catalog</string>
     <string name="update_source_github">GitHub</string>
     <string name="update_source_mirror">Custom mirror</string>
     <string name="update_source_change">Change source</string>
     <string name="update_source_catalog">HTTPS mirror catalog URL</string>
-    <string name="update_source_hint">Changing the source cancels active downloads. Check for updates or fetch resource packs again after saving.</string>
+    <string name="update_source_hint">Changing the app update catalog cancels the current update download. Check for updates again after saving.</string>
     <string name="update_source_invalid">Enter a valid HTTPS mirror catalog file URL.</string>
     <string name="notice_word_remove_failed">Could not remove the entry. Please try again.</string>
     <string name="reader_alignment_sense_source">Highlighted meaning from %1$s</string>
@@ -980,6 +983,26 @@
     <string name="deletion_sync_saved">Local data for %1$s was cleaned and progress/word deletions were saved. They propagate after sync is enabled; other devices keep the book body.</string>
     <string name="deletion_sync_server_upgrade">The sync server does not support safe per-book deletion yet. Deletions remain saved locally and were not uploaded. Upgrade the sync server and retry.</string>
     <string name="deletion_sync_state_unreadable">Sync state could not be read. The original files and previous details were preserved: %1$s</string>
+    <string name="review_schedule_heading">When to review</string>
+    <string name="reading_all_books">Applies to all books</string>
+    <string name="tts_default_voice_scope">Default voices apply to all books. Each book’s character page can override them.</string>
+    <string name="book_voice_settings">Character voices for this book</string>
+    <string name="book_voice_location">Assign voices per book from Characters on the bookshelf or from Character voices for this book while reading.</string>
+    <string name="book_voice_needs_setup">Choose a supported speech engine and turn on character voices in listening settings first.</string>
+    <string name="settings_home_title">Settings</string>
+    <string name="settings_reading_group">Reading and learning</string>
+    <string name="settings_data_group">Data and services</string>
+    <string name="settings_updates_group">Updates and about</string>
+    <string name="settings_appearance">Appearance and typography</string>
+    <string name="settings_translation">Lookup and translation</string>
+    <string name="settings_listening">Listening and voices</string>
+    <string name="settings_review">Vocabulary and review</string>
+    <string name="settings_storage">Storage and resource packs</string>
+    <string name="settings_online_ai">Online AI</string>
+    <string name="settings_online_ai_on">On</string>
+    <string name="settings_online_ai_off">Off</string>
+    <string name="settings_updates">App updates</string>
+    <string name="settings_update_badge">Settings, update available: %1$s</string>
     <string name="pdf_front_matter">Front matter</string>
     <string name="pdf_image_page">This page has no extractable text. View the original page from the reading toolbar.</string>
     <string name="pdf_open_original">View original PDF page</string>

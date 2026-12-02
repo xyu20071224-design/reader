@@ -12,7 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
-import com.linguareader.app.AiDrawerContent
+import com.linguareader.app.AiTranslationSettingsBody
 import com.linguareader.app.AppShapes
 import com.linguareader.app.LightLinguaPalette
 import com.linguareader.app.LocalLinguaPalette
@@ -55,7 +55,7 @@ import java.io.File
  * ## 夹具怎么做到对新旧两版都编译
  *
  * 本文件**只引用四个内容体函数与公开数据模型**（`StorageContent` / `SyncSheetContent` /
- * `AiDrawerContent` / `PacksContent`），不引用迁移过程中新增的 token 或组件。
+ * `AiTranslationSettingsBody` / `PacksContent`），不引用迁移过程中新增的 token 或组件。
  * 出图流程：
  * ```
  * <run SettingsSheetRenderTest>   # 产出 storage-content.png 等 = before
@@ -267,21 +267,9 @@ class SettingsSheetRenderTest {
     @Test
     fun aiDrawerTranslationTabRenders() {
         val bmp = renderSheetContent("sheet-ai-drawer") {
-            AiDrawerContent(
-                tab = 0,
-                powerEnabled = true,
-                onTabChange = {},
-                onPowerChange = {},
-                books = emptyList(),
-                aiSettings = aiSettings(power = true, remote = true),
-                onAiSettingsChange = {},
-                onLoadGlossary = { com.linguareader.shared.ai.BookGlossary(bookId = it) },
-                onAddGlossary = { bookId, _, _ -> com.linguareader.shared.ai.BookGlossary(bookId = bookId) },
-                onUpdateGlossary = { bookId, _ -> com.linguareader.shared.ai.BookGlossary(bookId = bookId) },
-                onRemoveGlossary = { bookId, _ -> com.linguareader.shared.ai.BookGlossary(bookId = bookId) }
-            )
+            AiTranslationSettingsBody(aiSettings(power = true, remote = true), {}, true, {})
         }
-        assertTrue("AI 抽屉必须画出总开关、三个 Tab 与服务商摘要", countNonPaper(bmp) > 400)
+        assertTrue("翻译设置须显示联网状态和服务商摘要", countNonPaper(bmp) > 400)
         assertTrue("出图应当落盘", File("build/ui-render-probe/sheet-ai-drawer.png").isFile)
     }
 
@@ -289,19 +277,7 @@ class SettingsSheetRenderTest {
     fun aiDrawerWithRemoteOffRenders() {
         // 总开关开、联网翻译关：走「关闭时保持纯本地」的说明分支。
         val bmp = renderSheetContent("sheet-ai-drawer-local") {
-            AiDrawerContent(
-                tab = 0,
-                powerEnabled = true,
-                onTabChange = {},
-                onPowerChange = {},
-                books = emptyList(),
-                aiSettings = aiSettings(power = true, remote = false),
-                onAiSettingsChange = {},
-                onLoadGlossary = { com.linguareader.shared.ai.BookGlossary(bookId = it) },
-                onAddGlossary = { bookId, _, _ -> com.linguareader.shared.ai.BookGlossary(bookId = bookId) },
-                onUpdateGlossary = { bookId, _ -> com.linguareader.shared.ai.BookGlossary(bookId = bookId) },
-                onRemoveGlossary = { bookId, _ -> com.linguareader.shared.ai.BookGlossary(bookId = bookId) }
-            )
+            AiTranslationSettingsBody(aiSettings(power = true, remote = false), {}, true, {})
         }
         assertTrue("联网关闭时也要画出说明文案", countNonPaper(bmp) > 300)
     }

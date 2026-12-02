@@ -12,6 +12,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.linguareader.app.skin.provideLinguaTheme
 import com.linguareader.app.tts.CloudTtsSettings
 import com.linguareader.app.tts.TtsEngineMode
+import com.linguareader.shared.data.ReaderFont
+import com.linguareader.shared.data.ReaderPreferences
 import com.linguareader.shared.data.ReaderTheme
 import com.linguareader.shared.ui.skin.SkinBuiltIns
 import org.junit.Assert.assertEquals
@@ -53,15 +55,15 @@ class SettingsDisclosureTest {
 
     @Test fun appearanceGroupsRemainReachableAndKeepEdits() {
         var appearance by mutableStateOf(ShelfAppearance())
-        var theme by mutableStateOf(ReaderTheme.PAPER)
+        var typography by mutableStateOf(ReaderPreferences())
         var speed by mutableStateOf(UiAnimSpeed.NORMAL)
         var imagePicks = 0
         compose.setContent {
             provideLinguaTheme(SkinBuiltIns.light) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     ShelfAppearanceContent(appearance, { appearance = it }, speed, { speed = it },
-                        theme, { theme = it }, false, null, {}, { imagePicks++ },
-                        { appearance = ShelfAppearance() })
+                        typography.theme, { typography = typography.copy(theme = it) }, false, null, {}, { imagePicks++ },
+                        { appearance = ShelfAppearance() }, typography = typography, onTypographyChange = { typography = it })
                 }
             }
         }
@@ -82,7 +84,14 @@ class SettingsDisclosureTest {
         compose.runOnIdle { assertEquals(null, appearance.presetId) }
         toggle(R.string.appearance_reading_page)
         row(R.string.reader_theme_sepia).performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(ReaderTheme.SEPIA, theme) }
+        // Bring the whole horizontal picker into the vertical viewport before positioning its font.
+        val sans = context.getString(R.string.reader_font_sans)
+        compose.onNode(hasScrollAction() and hasAnyChild(hasText(sans))).performScrollTo()
+        row(R.string.reader_font_sans).performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(ReaderTheme.SEPIA, typography.theme)
+            assertEquals(ReaderFont.SANS, typography.fontFamily)
+        }
         toggle(R.string.shelf_anim_speed_title)
         row(R.string.shelf_anim_speed_off).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(UiAnimSpeed.OFF, speed) }
@@ -121,9 +130,14 @@ class SettingsDisclosureTest {
         toggle(R.string.settings_multi_voice)
         row(R.string.multivoice_title).assertExists()
         toggle(R.string.settings_multi_voice)
+        compose.runOnIdle {
+            val latest = CloudTtsSettings.load(context).copy(networkAiEnabled = false)
+            CloudTtsSettings.save(context, latest)
+        }
         row(R.string.common_save).performScrollTo().performClick()
         compose.runOnIdle {
             val saved = CloudTtsSettings.load(context)
+            assertEquals(false, saved.networkAiEnabled)
             assertEquals(TtsEngineMode.OPENAI_COMPAT, saved.mode)
             assertEquals("new-en", saved.serverEnVoice)
             assertEquals("original-zh", saved.serverZhVoice)

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -187,7 +188,7 @@ class LivePackServerInstrumentedTest {
                     assertNotNull(ownerJob)
                     readyShelf(scenario, viewModel)
                     assertUntouchedRemoteState(viewModel)
-                    openResourcePage()
+                    openResourcePage(fromSettings = false)
                     compose.onNodeWithText(context.getString(R.string.packs_remote_none_yet)).assertExists()
                     compose.onNodeWithText(context.getString(R.string.packs_remote_server)).performScrollTo().performClick()
                     compose.waitUntil(30_000) {
@@ -308,7 +309,7 @@ class LivePackServerInstrumentedTest {
                     ownerJob = viewModel.viewModelScope.coroutineContext[Job]
                     readyShelf(scenario, viewModel)
                     assertUntouchedRemoteState(viewModel)
-                    openResourcePage()
+                    openResourcePage(fromSettings = true)
                     compose.waitUntil(15_000) { viewModel.state.value.packs.items.any { it.packId == "ecdict" && it.active } }
                     assertInstalledRow(viewModel)
                     writeScreenshot("phase3-offline-installed")
@@ -418,11 +419,18 @@ class LivePackServerInstrumentedTest {
     private fun readyShelf(scenario: ActivityScenario<MainActivity>, viewModel: AppViewModel) {
         compose.waitUntil(20_000) { !viewModel.state.value.loading }
         scenario.onActivity { viewModel.dismissLaunchPrompt() }
+        compose.onNodeWithTag(UiTags.SHELF_SETTINGS).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.pack_discover)).assertIsDisplayed()
     }
-    private fun openResourcePage() {
-        compose.onNodeWithText(context.getString(R.string.pack_discover)).performClick()
-        compose.waitUntil(15_000) { compose.onAllNodesWithText(context.getString(R.string.packs_title)).fetchSemanticsNodes().isNotEmpty() }
+    private fun openResourcePage(fromSettings: Boolean) {
+        if (fromSettings) {
+            compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
+            compose.onNodeWithText(context.getString(R.string.settings_storage)).performScrollTo().performClick()
+            compose.onNodeWithText(context.getString(R.string.storage_packs_manage)).assertIsDisplayed().performClick()
+        } else {
+            compose.onNodeWithText(context.getString(R.string.pack_discover)).performClick()
+        }
+        compose.waitUntil(15_000) { compose.onAllNodesWithText(context.getString(R.string.packs_install)).fetchSemanticsNodes().isNotEmpty() }
     }
     private fun assertInstalledRow(viewModel: AppViewModel) {
         val item = viewModel.state.value.packs.items.single { it.packId == "ecdict" && it.active }

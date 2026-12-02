@@ -74,6 +74,7 @@ internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus,
     val context = LocalContext.current
     val dialog by vm.packDialog.collectAsStateWithLifecycle()
     var focus by rememberSaveable(initial) { mutableStateOf(initial) }
+    var showDownloadSources by rememberSaveable { mutableStateOf(false) }
     val book = state.books.firstOrNull { it.id == bookId } ?: state.currentBook?.takeIf { it.id == bookId }
     var audioBookId by rememberSaveable { mutableStateOf<String?>(null) }
     var trialId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -108,7 +109,19 @@ internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus,
         }
     }
     val selected = state.packs.forFocus(focus, bookId)
+    if (showDownloadSources) {
+        DownloadSourceSheet(
+            update = state.update,
+            onDismiss = { showDownloadSources = false },
+            onSourceChange = vm::setReleaseCatalogUrl,
+            sourceChangeEnabled = !state.packs.installing,
+            onUbuntuMirrorChange = vm::setUbuntuMirror
+        )
+        return
+    }
     PacksSheet(
+        ubuntuMirrorEnabled = state.update.ubuntuMirrorEnabled,
+        onOpenDownloadSource = { showDownloadSources = true },
         emptyLabel = when (focus) {
             PackFocus.ALL -> R.string.packs_empty
             PackFocus.BOOK -> R.string.pack_empty_book

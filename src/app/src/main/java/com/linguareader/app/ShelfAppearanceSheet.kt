@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Slider
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -54,6 +57,8 @@ import com.linguareader.app.skin.LanternMode
 import com.linguareader.app.skin.SkinStore
 import com.linguareader.app.skin.LocalDesignTokens
 import com.linguareader.app.skin.LocalLanternAppearance
+import com.linguareader.app.reader.ReaderTypographyControls
+import com.linguareader.shared.data.ReaderPreferences
 import com.linguareader.shared.data.ReaderTheme
 import com.linguareader.shared.ui.skin.SkinSpec
 import kotlinx.coroutines.Job
@@ -118,8 +123,9 @@ internal fun ShelfAppearanceSheet(
     var imageStatus by remember { mutableStateOf<ShelfImageStatus?>(null) }
     // 阅读主题（审查 5-10）：在书架弹层内直接可改；未设置过时按当前系统深浅推断初值。
     val systemDark = isSystemInDarkTheme()
-    var selectedTheme by remember(systemDark) {
-        mutableStateOf(effectiveReaderTheme(storedReaderTheme(context), systemDark))
+    val readerStore = remember(context) { context.getSharedPreferences("reader_preferences", android.content.Context.MODE_PRIVATE) }
+    var typography by remember(readerStore, systemDark) {
+        mutableStateOf(readerStore.readReaderTypography(effectiveReaderTheme(storedReaderTheme(context), systemDark)))
     }
     // 深色外壳下浅色预设不可读（审查 5-1），据此禁用预设并说明。
     val darkChrome = LocalDesignTokens.current.isDark
@@ -190,9 +196,14 @@ internal fun ShelfAppearanceSheet(
             },
             animSpeed = animSpeed,
             onAnimSpeedChange = onAnimSpeedChange,
-            selectedTheme = selectedTheme,
+            selectedTheme = typography.theme,
+            typography = typography,
+            onTypographyChange = { next ->
+                typography = next
+                readerStore.saveReaderTypography(next)
+            },
             onSelectTheme = { theme ->
-                selectedTheme = theme
+                typography = typography.copy(theme = theme)
                 storeReaderTheme(context, theme)
                 onReaderThemeChange(theme)
             },
@@ -278,7 +289,9 @@ internal fun ShelfAppearanceContent(
     onSelectAuto: () -> Unit = {},
     onSelectCustom: () -> Unit = {},
     skinStatus: SkinImportStatus? = null,
-    onSelectBackground: (ShelfAppearance) -> Unit = onAppearanceChange
+    onSelectBackground: (ShelfAppearance) -> Unit = onAppearanceChange,
+    typography: ReaderPreferences = ReaderPreferences(theme = selectedTheme),
+    onTypographyChange: (ReaderPreferences) -> Unit = {}
 ) {
     val t = LocalDesignTokens.current
     val lantern = LocalLanternAppearance.current
@@ -405,15 +418,12 @@ internal fun ShelfAppearanceContent(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            ExpandableSettingsSection(
-                title = stringResource(R.string.appearance_reading_page),
-                summary = stringResource(selectedTheme.labelRes.resolve())
-            ) {
-                // 审查 5-10：阅读主题入口原本只在阅读页（约 4 次点击），书架处没有入口。
-                // 与阅读页共用 prefs 键，保留在外观分组内的快捷入口。
-                SectionHeader(text = stringResource(R.string.reader_theme_label))
-                ReaderThemePicker(selected = selectedTheme, onSelect = onSelectTheme)
-            }
+        }
+        ExpandableSettingsSection(
+            title = stringResource(R.string.appearance_reading_page),
+            summary = stringResource(R.string.reading_all_books)
+        ) {
+            ReaderTypographyControls(typography, onTypographyChange, onSelectTheme)
         }
         ExpandableSettingsSection(
             title = stringResource(R.string.shelf_anim_speed_title),
@@ -503,7 +513,7 @@ internal fun UiAnimSpeedSelector(
     val t = LocalDesignTokens.current
     // 行内 gap 用 token（8 = spacing.s）；排间距 10dp 梯子里没有，走专有常量。
     Column(verticalArrangement = Arrangement.spacedBy(AnimChipColumnGap)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
             UiAnimSpeed.entries.forEach { speed ->
                 AnimSpeedChip(
                     label = stringResource(speed.labelRes()),
@@ -531,7 +541,7 @@ private fun AnimSpeedChip(
                 color = if (selected) t.colors.accent else t.colors.inkFaint,
                 shape = t.pillShape
             )
-            .clickable(onClick = onClick)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = ChipHorizontalPadding, vertical = ChipVerticalPadding)
     ) {
         Text(

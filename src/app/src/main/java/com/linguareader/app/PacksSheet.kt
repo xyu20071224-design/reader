@@ -80,6 +80,8 @@ internal fun PacksSheet(
     /** Q2-c03：下载并安装选中的远端资源包。 */
     onInstallRemotePack: (RemotePack) -> Unit,
     onCancelRemotePacks: () -> Unit,
+    ubuntuMirrorEnabled: Boolean,
+    onOpenDownloadSource: () -> Unit,
     onDismiss: () -> Unit,
     introduction: @Composable () -> Unit = {},
     onUse: ((PackUiItem) -> Unit)? = null,
@@ -107,6 +109,8 @@ internal fun PacksSheet(
             onLoadRemotePacks = onLoadRemotePacks,
             onInstallRemotePack = onInstallRemotePack,
             onCancelRemotePacks = onCancelRemotePacks,
+            ubuntuMirrorEnabled = ubuntuMirrorEnabled,
+            onOpenDownloadSource = onOpenDownloadSource,
             introduction = introduction,
             emptyLabel = emptyLabel,
             showBookCompatibility = showBookCompatibility,
@@ -148,6 +152,8 @@ internal fun PacksContent(
     onLoadRemotePacks: (Boolean) -> Unit,
     onInstallRemotePack: (RemotePack) -> Unit,
     onCancelRemotePacks: () -> Unit = {},
+    ubuntuMirrorEnabled: Boolean = false,
+    onOpenDownloadSource: () -> Unit = {},
     introduction: @Composable () -> Unit = {},
     onUse: ((PackUiItem) -> Unit)? = null,
     emptyLabel: Int = R.string.packs_empty,
@@ -257,6 +263,7 @@ internal fun PacksContent(
         // Q2-c03：从 GitHub Releases 获取资源包。离线优先不破 —— 不点这个按钮
         // 就不会联网；下载完成后复用同一条安装管线。
         SectionHeader(text = stringResource(R.string.packs_remote_title))
+        DownloadSourceLink(ubuntuMirrorEnabled, onOpenDownloadSource)
         Text(
             text = stringResource(R.string.packs_remote_hint),
             style = t.typography.caption,

@@ -6,6 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -65,6 +69,7 @@ import kotlin.math.roundToInt
  *
  * 本组件不接受颜色参数：所有样式取自 [LocalDesignTokens]（与 `LinguaCard` 同一约束）。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ShelfBookCard(
     book: Book,
@@ -247,20 +252,15 @@ internal fun ShelfBookCard(
                 )
             }
         }
-        onOpenAudio?.let {
-            ShelfCardAction(
-                icon = Icons.AutoMirrored.Filled.MenuBook,
-                text = stringResource(R.string.pack_book_audio),
-                tint = t.colors.accent,
-                onClick = it
-            )
-        }
-        // 书卡操作区：两行、每行两个「图标 + 文字」按钮。
-        //
-        // 刻意**不**用 LinguaTextButton：那个按 token 的 controlHeight(48dp) 给最小高度，
-        // 两行就会把书卡撑高一倍，而网格里每张卡的纵向空间是固定的。BookActionHeight
-        // 是本屏专有几何常量，与 ReviewUi 保留图标/胶囊尺寸同一口径。
-        Row {
+        FlowRow(modifier = Modifier.fillMaxWidth()) {
+            onOpenAudio?.let {
+                ShelfCardAction(
+                    icon = Icons.AutoMirrored.Filled.MenuBook,
+                    text = stringResource(R.string.pack_book_audio),
+                    tint = t.colors.accent,
+                    onClick = it
+                )
+            }
             ShelfCardAction(
                 icon = Icons.AutoMirrored.Filled.MenuBook,
                 text = stringResource(R.string.shelf_glossary),
@@ -273,8 +273,6 @@ internal fun ShelfBookCard(
                 tint = t.colors.accent,
                 onClick = onManageRoster
             )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
             ShelfCardAction(
                 icon = Icons.Default.Delete,
                 text = stringResource(R.string.shelf_remove),
@@ -303,16 +301,6 @@ internal fun ShelfBookCard(
     }
 }
 
-/**
- * 书卡上的紧凑「图标 + 文字」按钮（术语表 / 角色 / 移除 / 译本）。
- *
- * 为什么不用 `components/LinguaTextButton`：那个按 token 的 `controlHeight`(48dp) 给最小
- * 高度，而书卡里这排按钮排两行、每行至多 4 个字，用 48dp 会把书卡撑高一倍，
- * 网格一屏就少放半排书。这是**本屏的形状参数**，与 ReviewUi 保留图标尺寸、
- * ShelfAppearanceSheet 保留色块直径同一口径。
- *
- * 颜色仍然全部由调用方从 [LocalDesignTokens] 取，本组件不自造色值。
- */
 @Composable
 private fun ShelfCardAction(
     icon: ImageVector,
@@ -325,7 +313,7 @@ private fun ShelfCardAction(
     TextButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.height(BookActionHeight),
+        modifier = Modifier.heightIn(min = t.controlHeight),
         contentPadding = PaddingValues(horizontal = t.spacing.xs)
     ) {
         Icon(
@@ -337,9 +325,9 @@ private fun ShelfCardAction(
         Spacer(Modifier.width(BookActionIconGap))
         Text(
             text = text,
+            modifier = Modifier.width(IntrinsicSize.Max),
             style = t.typography.label,
-            color = if (enabled) tint else t.colors.inkFaint,
-            maxLines = 1
+            color = if (enabled) tint else t.colors.inkFaint
         )
     }
 }
@@ -361,8 +349,6 @@ private val BookProgressInset = 10.dp
 /** 进度环笔画宽度。 */
 private val BookProgressStroke = 3.dp
 
-/** 书卡操作按钮的行高与行内图标（见 [ShelfCardAction] 的注释：不能用 token 的 48）。 */
-private val BookActionHeight = 30.dp
 private val BookActionIconSize = 14.dp
 private val BookActionIconGap = 3.dp
 

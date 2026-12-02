@@ -134,7 +134,6 @@ class MultiVoiceRenderTest {
             MultiVoiceSection(
                 settings = settingsFor(TtsEngineMode.SYSTEM),
                 onSettingsChange = {},
-                books = emptyList(),
                 preselectedBook = null
             )
         }
@@ -162,7 +161,6 @@ class MultiVoiceRenderTest {
             MultiVoiceSection(
                 settings = settingsFor(TtsEngineMode.OPENAI_COMPAT),
                 onSettingsChange = {},
-                books = emptyList(),
                 preselectedBook = null
             )
         }
@@ -186,7 +184,6 @@ class MultiVoiceRenderTest {
             MultiVoiceSection(
                 settings = settingsFor(TtsEngineMode.SYSTEM),
                 onSettingsChange = {},
-                books = emptyList(),
                 preselectedBook = null
             )
         }

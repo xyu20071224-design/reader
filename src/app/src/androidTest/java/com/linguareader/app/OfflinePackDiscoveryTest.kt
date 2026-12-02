@@ -1,12 +1,14 @@
 package com.linguareader.app
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.linguareader.app.data.LibraryRepository
@@ -38,10 +40,18 @@ class OfflinePackDiscoveryTest {
                     compose.waitUntil(10_000) { compose.onAllNodesWithText(discover).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(discover).performClick()
                 } else {
-                    compose.onNodeWithContentDescription(context.getString(R.string.storage_title)).performClick()
+                    compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
+                    compose.onNodeWithText(context.getString(R.string.settings_storage)).performScrollTo().performClick()
                     compose.onNodeWithText(context.getString(R.string.storage_packs_manage)).performScrollTo().performClick()
                 }
                 val demo = context.getString(R.string.pack_demo)
+                val sources = context.getString(R.string.download_sources_title)
+                compose.onNodeWithText(sources).performScrollTo().performClick()
+                // The link and sheet have the same title; these controls belong only to source settings.
+                compose.onNodeWithText(context.getString(R.string.update_source_title)).assertIsDisplayed()
+                compose.onNodeWithText(context.getString(R.string.update_mirror_label)).performScrollTo().assertIsDisplayed()
+                Espresso.pressBack()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(demo).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(demo).performScrollTo().performClick()
                 compose.waitUntil(25_000) {
                     val state = TtsPlaybackController.state.value
