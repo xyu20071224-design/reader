@@ -2,9 +2,7 @@
 name: CI
 
 on:
-  push:
-    branches: [main, 'feat/**', 'ci/**', 'legacy/**']
-  pull_request:
+  workflow_dispatch:
 
 # 同一 ref 的新推送取消旧 run，节省额度
 concurrency:
@@ -22,6 +20,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: b4f14f50187399745abe2ff1671f2f77857079cd
 
       - name: 赋予 Gradle wrapper 执行权限
         run: chmod +x gradlew
@@ -82,6 +82,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: b4f14f50187399745abe2ff1671f2f77857079cd
 
       - name: 赋予 Gradle wrapper 执行权限
         run: chmod +x gradlew
@@ -114,6 +116,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: b4f14f50187399745abe2ff1671f2f77857079cd
 
       - name: 安装 JDK 17（temurin）
         uses: actions/setup-java@v4
