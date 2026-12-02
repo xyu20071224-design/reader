@@ -80,6 +80,7 @@ internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus,
     var trialId by rememberSaveable { mutableStateOf<String?>(null) }
     var voiceId by rememberSaveable { mutableStateOf<String?>(null) }
     var voiceSettings by rememberSaveable { mutableStateOf(false) }
+    var onlineAiSettings by rememberSaveable { mutableStateOf(false) }
     var memberDetails by rememberSaveable { mutableStateOf<String?>(null) }
     val audioBook = state.books.firstOrNull { it.id == audioBookId } ?: book?.takeIf { it.id == audioBookId }
     val coverageBook = audioBook ?: book?.takeIf { focus == PackFocus.BOOK }
@@ -188,7 +189,24 @@ internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus,
     state.packs.items.firstOrNull { it.packId == voiceId }?.let { item ->
         if (!voiceSettings) PackVoiceDialog(item, onSettings = { voiceSettings = true }, onClose = { voiceId = null })
     }
-    if (voiceSettings) ListeningSettingsSheet(onDismiss = { voiceSettings = false }, book = book)
+    if (voiceSettings) {
+        if (onlineAiSettings) {
+            OnlineAiSettingsSheet(state.aiSettings, vm::setAiSettings) { onlineAiSettings = false }
+        } else {
+            ListeningSettingsSheet(
+                onDismiss = { voiceSettings = false },
+                onlineAiEnabled = state.aiSettings.powerEnabled,
+                onOpenOnlineAi = { onlineAiSettings = true },
+                onOpenAudio = book?.let { selectedBook ->
+                    {
+                        voiceSettings = false
+                        voiceId = null
+                        audioBookId = selectedBook.id
+                    }
+                }
+            )
+        }
+    }
 }
 
 @Composable
