@@ -38,7 +38,6 @@ fun SyncSettingsSection(sync: DesktopSyncController) {
     val savedTarget = target == sync.settings
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("云同步", style = MaterialTheme.typography.titleMedium)
         Text(
             "与自托管服务器同步阅读进度和生词卡。每个账号使用独立书库。",
             style = MaterialTheme.typography.labelSmall

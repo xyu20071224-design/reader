@@ -54,7 +54,7 @@
     <string name="shelf_import">导入</string>
 
     <!-- 书架外观（背景预设 / 自定义图片 / 蒙版） -->
-    <string name="shelf_appearance_title">外观</string>
+    <string name="shelf_appearance_title">外观与排版</string>
     <string name="appearance_lantern_library">灯笼图书馆画境</string>
     <string name="appearance_lantern_off">关闭画境</string>
     <string name="appearance_lantern_day">灯馆·日</string>
@@ -164,7 +164,7 @@
     <string name="notice_translation_realigned">重新对齐完成：%1$d 个句对（耗时 %2$d 秒）</string>
     <string name="notice_translation_realign_failed">重新对齐失败，原有对照档案保持不变</string>
     <string name="shelf_translation_choice_title">添加中文译本</string>
-    <string name="shelf_translation_choice_body">选择译本来源：已有中文译本文件可导入并与原文对齐；也可以让 AI 在线翻译整本书生成中文译文（需要先在 AI 中心配置服务商与 Key，联网并产生 API 费用）。</string>
+    <string name="shelf_translation_choice_body">可以导入已有中文译本并与原文对齐，也可以让 AI 在线翻译整本书。在线翻译需先在「设置 → 查词与翻译」配置服务商与密钥，会使用网络并产生 API 费用。</string>
     <string name="shelf_translation_choice_import">导入译本文件</string>
     <string name="shelf_translation_choice_ai">AI 生成译本</string>
     <string name="shelf_translation_manage_title">AI 译本对照</string>
@@ -191,7 +191,7 @@
     <string name="notice_translation_ai_cancelled">AI 译本生成已取消，已完成进度保留，可随时重新开始续跑</string>
     <string name="notice_translation_ai_aborted">《%1$s》连续 %2$d 批翻译失败，生成已中止。请检查服务商配置与网络；已完成批次已保留，重新生成会自动续跑</string>
     <string name="notice_translation_ai_failed">AI 译本生成失败：%1$s（已完成进度保留，可重试续跑）</string>
-    <string name="notice_translation_ai_need_key">请先在「AI 中心」配置 DeepSeek API Key，再使用 AI 生成译本</string>
+    <string name="notice_translation_ai_need_key">请先在「设置 → 查词与翻译」配置服务商密钥，再生成译本</string>
     <!-- 手动 AI 翻译：导出任务文件给外部 agent，导入结果文件离线生成 -->
     <string name="shelf_translation_choice_manual">手动 AI 翻译…</string>
     <string name="shelf_translation_manual_title">手动 AI 翻译</string>
@@ -338,7 +338,7 @@
     <string name="multivoice_narrator_zh">中文旁白</string>
     <string name="multivoice_narrator_en">英文旁白</string>
     <string name="multivoice_characters_section">角色音色</string>
-    <string name="multivoice_no_characters">本书还没有角色条目：在 AI 中心生成语境档案，或在术语表手动添加角色。</string>
+    <string name="multivoice_no_characters">这里还没有角色。可添加本书角色，或从书架打开本书术语表补充角色。</string>
     <string name="multivoice_lock_hint">选定音色即锁定该角色（名字旁的锁形图标表示已锁定，点解锁图标或「恢复自动」交回自动分配）；未锁定的角色会随新章节的共现关系自动微调。</string>
     <string name="multivoice_clone_notice">克隆音色请只使用自备或已获授权的参考音频，不要克隆真人/演员声音；所有朗读音频均为 AI 合成，如需删除本机缓存可在书籍删除时一并清除。</string>
     <string name="multivoice_auto">自动分配</string>
@@ -380,7 +380,7 @@
     <string name="multivoice_locked_notice">已锁定「%1$s」的音色</string>
     <string name="multivoice_released_notice">「%1$s」已恢复自动分配</string>
     <string name="multivoice_status_no_library">当前引擎还没有可用音色列表：请先在上方获取/填写音色（Azure 拉取音色、自建服务器提供 /voices）。</string>
-    <string name="multivoice_status_no_roster">本书还没有角色表：请在 AI 中心生成语境档案，生成后角色会出现在这里。</string>
+    <string name="multivoice_status_no_roster">本书还没有角色。可在下方添加角色。</string>
     <string name="multivoice_status_rule_mode">未配置 DeepSeek Key：说话人识别使用规则模式（只区分旁白与对白），角色音色暂不会生效。</string>
     <string name="multivoice_mimo_local_hint">自动区分旁白和角色。有语境档案时，可按人物设定设计音色。</string>
     <string name="multivoice_context_design">语境设计</string>
@@ -479,7 +479,7 @@
     <string name="storage_packs_manage">管理资源包</string>
     <!-- 资源包（.lrpack：词典 / 听书音频 / 音色） -->
     <string name="packs_remote_title">获取在线资源包</string>
-    <string name="packs_remote_hint">获取时优先检查 GitHub。可在“检查更新”中启用 Ubuntu HTTPS 备用源，也可直接选择下方服务器。服务器下载支持断点续传。</string>
+    <string name="packs_remote_hint">获取时优先检查 GitHub，也可直接选择下方服务器。服务器下载支持断点续传。</string>
     <string name="packs_remote_empty">远端没有兼容的资源包（.lrpack）。</string>
     <string name="packs_remote_load">获取在线资源包</string>
     <string name="packs_remote_loading">正在获取…</string>
@@ -551,8 +551,8 @@
     <string name="review_known">认识</string>
     <string name="review_reveal">显示释义</string>
     <string name="review_settings_title">复习设置</string>
-    <string name="review_settings_hint">提醒方式与复习节奏彼此独立：先组合提醒载体，再选择复习频率。</string>
-    <string name="review_reminder_section">提醒方式</string>
+    <string name="review_settings_hint">复习节奏决定词卡何时到期。切换节奏会保留你的提醒方式。</string>
+    <string name="review_reminder_section">怎样提醒</string>
     <string name="review_reminder_context_title">语境浮现</string>
     <string name="review_reminder_context_desc">已收藏词再次出现时加细点线；点击该词可在释义面板复习。</string>
     <string name="review_reminder_pause_title">停顿点提示</string>
@@ -563,12 +563,11 @@
     <string name="review_reminder_notification_desc">到期时发送本地通知（需系统通知权限）。</string>
     <string name="review_notification_denied">未授予通知权限，定时轻提醒保持关闭。</string>
     <string name="review_reminder_manual_title">仅手动</string>
-    <string name="review_reminder_manual_desc">关闭以上所有主动提醒，只从生词本进入复习。</string>
+    <string name="review_reminder_manual_desc">开启后关闭全部主动提醒；关闭后恢复默认的应用内提醒。</string>
     <string name="review_pace_section">复习节奏</string>
-    <string name="review_preset_hint">选择预设会恢复其经典提醒组合，之后仍可单独调整。</string>
     <string name="review_default_badge">默认</string>
     <string name="review_pace_summary">首次 %1$d 分钟 · 间隔 ×%2$s · 每日 %3$d 次</string>
-    <string name="review_custom_desc">在记忆曲线上选择复习时还想记住多少，并调整首次复习与提醒方式。</string>
+    <string name="review_custom_desc">在记忆曲线上选择目标记忆率，并调整首次复习时间和每日提醒上限。</string>
     <string name="review_custom_in_use">正在使用 · 点击编辑</string>
     <string name="review_custom_start">点击开始调整</string>
     <string name="review_no_fullscreen_note">阅读中不会弹出全屏复习；所有提示都可一键忽略。</string>
@@ -619,7 +618,7 @@
     <string name="reader_settings_title">阅读设置</string>
     <string name="reader_font_size">字号 %1$d%%</string>
     <string name="reader_line_height">行距 %1$s</string>
-    <string name="reader_theme_label">主题</string>
+    <string name="reader_theme_label">阅读主题（所有书籍）</string>
     <string name="reader_font_label">字体</string>
     <string name="reader_font_selected">● %1$s</string>
     <string name="reader_jump_title">跳转到页码</string>
@@ -920,7 +919,7 @@
     <string name="settings_setup_help">配置帮助</string>
     <string name="appearance_shelf_background">书架背景</string>
     <string name="appearance_custom_image">自定义图片</string>
-    <string name="appearance_reading_page">阅读页面</string>
+    <string name="appearance_reading_page">正文排版</string>
     <string name="settings_language_voices">分语言音色</string>
     <string name="settings_role_voices">旁白与对白音色</string>
     <string name="settings_default_voice">使用默认音色</string>
@@ -955,12 +954,16 @@
     <string name="tts_word_unavailable">系统语音不可用，请在系统设置中检查文字转语音服务。</string>
     <string name="tts_word_language_missing">缺少英语语音，请在系统文字转语音设置中安装英语语音。</string>
     <string name="tts_word_playback_failed">发音失败，请稍后重试。</string>
-    <string name="update_source_title">下载来源</string>
+    <string name="download_sources_title">下载来源设置</string>
+    <string name="download_update_catalog">应用更新清单：%1$s</string>
+    <string name="download_fallback_on">GitHub 的 HTTPS 备用来源已启用</string>
+    <string name="download_fallback_off">GitHub 的 HTTPS 备用来源已关闭</string>
+    <string name="update_source_title">应用更新清单</string>
     <string name="update_source_github">GitHub</string>
     <string name="update_source_mirror">自定义镜像</string>
     <string name="update_source_change">更改来源</string>
     <string name="update_source_catalog">HTTPS 镜像目录地址</string>
-    <string name="update_source_hint">更改来源会取消正在下载的文件。保存后请重新检查更新或获取资源包。</string>
+    <string name="update_source_hint">更换应用更新清单会取消当前更新下载。保存后请重新检查更新。</string>
     <string name="update_source_invalid">请输入有效的 HTTPS 镜像目录文件地址。</string>
     <string name="notice_word_remove_failed">移除失败，请重试。</string>
     <string name="reader_alignment_sense_source">高亮释义来自 %1$s</string>
@@ -973,6 +976,26 @@
     <string name="deletion_sync_saved">已清理《%1$s》的本机数据并保存进度和生词删除记录；启用同步后传播，其他设备正文保留</string>
     <string name="deletion_sync_server_upgrade">请升级同步服务器以支持此删除操作。删除记录已保存在本机，可在升级后重新同步。</string>
     <string name="deletion_sync_state_unreadable">同步状态无法读取，原文件和已有明细已保留：%1$s</string>
+    <string name="review_schedule_heading">何时复习</string>
+    <string name="reading_all_books">适用于所有书籍</string>
+    <string name="tts_default_voice_scope">默认音色适用于所有书籍。可在每本书的角色页单独分配音色。</string>
+    <string name="book_voice_settings">本书角色配音</string>
+    <string name="book_voice_location">从书架的“角色”或阅读页的“本书角色配音”分配单本书的音色。</string>
+    <string name="book_voice_needs_setup">请先到听书设置中选择支持的语音引擎并开启多角色朗读。</string>
+    <string name="settings_home_title">设置</string>
+    <string name="settings_reading_group">阅读与学习</string>
+    <string name="settings_data_group">数据与服务</string>
+    <string name="settings_updates_group">更新与关于</string>
+    <string name="settings_appearance">外观与排版</string>
+    <string name="settings_translation">查词与翻译</string>
+    <string name="settings_listening">听书与语音</string>
+    <string name="settings_review">生词与复习</string>
+    <string name="settings_storage">存储与资源包</string>
+    <string name="settings_online_ai">联网 AI</string>
+    <string name="settings_online_ai_on">已开启</string>
+    <string name="settings_online_ai_off">已关闭</string>
+    <string name="settings_updates">应用更新</string>
+    <string name="settings_update_badge">设置，发现新版本 %1$s</string>
     <string name="pdf_front_matter">卷首</string>
     <string name="pdf_image_page">本页没有可提取的文字，可在阅读工具栏查看原页。</string>
     <string name="pdf_open_original">查看 PDF 原页</string>

@@ -230,6 +230,9 @@ fun AppScaffold(
         }
     }
     var pane by remember { mutableStateOf(Pane.Library) }
+    var settingsPage by remember(pane) { mutableStateOf(DesktopSettingsPage.Home) }
+    val voicePrefs = remember(context) { context.prefs("cloud_tts") }
+    var voiceSettings by remember(voicePrefs) { mutableStateOf(DesktopCloudTtsSettings.fromPrefs(voicePrefs)) }
     val reviewPrefs = remember { context.prefs("review_settings") }
     val syncScope = rememberCoroutineScope()
     val sync = remember { DesktopSyncController(context, library, vocabulary, home, syncScope) }
@@ -298,11 +301,34 @@ fun AppScaffold(
                     key(sync.activeProfile) {
                         when (pane) {
                             Pane.Library -> LibraryPane(library, deletion) { reading = it }
-                            Pane.Review -> ReviewPane(vocabulary, reviewPrefs)
-                            Pane.Listening -> ListeningPane(context, library, engine, ttsState, ttsProgressSaveFailureBookId)
+                            Pane.Review -> ReviewPane(vocabulary, reviewPrefs) { pane = Pane.Library }
                             Pane.Vocabulary -> VocabularyPane(vocabulary)
                             Pane.Packs -> PacksPane(packs)
-                            Pane.Settings -> SettingsPane(reviewPrefs, home, sync)
+                            Pane.Settings, Pane.Listening -> {
+                                if (pane == Pane.Listening && settingsPage == DesktopSettingsPage.Home) {
+                                    ListeningPane(
+                                        library, engine, ttsState.value, voiceSettings.configured, ttsProgressSaveFailureBookId,
+                                        onVoiceSettings = { settingsPage = DesktopSettingsPage.Voice },
+                                        onOpenLibrary = { pane = Pane.Library }
+                                    )
+                                } else {
+                                    SettingsPane(
+                                        settingsPage, reviewPrefs, voiceSettings, home, sync,
+                                        onOpen = { settingsPage = it }, packs = packs,
+                                        onSaveVoice = { updated ->
+                                            DesktopCloudTtsSettings.write(voicePrefs, updated)
+                                            voiceSettings = updated
+                                            if (!updated.configured && ttsState.value.isPlaying) engine.pause()
+                                            engine.reconfigure()
+                                        },
+                                        onBack = {
+                                            settingsPage = if (settingsPage == DesktopSettingsPage.Packs) {
+                                                DesktopSettingsPage.Storage
+                                            } else DesktopSettingsPage.Home
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -1,3 +1,12 @@
+## 2026-12-03 Android 与桌面二级菜单
+
+- 从项目自带 Android SDK 的 `lr35` 配置建立独立 AVD，API 35，1080 × 2400，420 dpi。应用和测试包均以 `adb -s emulator-5586 install -r` 安装。通过同一序列号执行 `shell am instrument -w -e class … com.linguareader.app.test/androidx.test.runner.AndroidJUnitRunner`，关闭临时设备的系统过渡动画后 12/12 通过。
+- 设备回归覆盖书架、生词本和资源包空状态、存储与资源包返回、同步草稿及滚动位置、下载源与版本记录重建、保持手动复习提醒、外观动画档位即时更新、阅读设置返回及丢失语音包反馈。
+- 以 `-PverifyBuild` 构建独立应用和设备测试包，运行 `ReviewUiTest` 与 `PackVoiceFallbackUiInstrumentedTest` 两个完整测试类，8/8 通过。覆盖自定义复习节奏、多种提醒组合、播放回退以及重新打开角色配置后仍保留缺失语音的原选择。
+- 默认动画下手动导入双章节 EPUB，确认书架英文译本按钮文字完整。依次从 Aa 进入复习和听书设置，按系统返回键，两次均可直接看到原设置行。从资源包进入下载源后，逐级返回资源包、存储、设置首页和书架。148 dp 英文书卡的原生字形回归另外验证完整末字符和独立点击区域。
+- 桌面端运行 `:desktopApp:test`，105 项项目测试通过。另在 Compose 窗口中用离线合成器替身实际点击播放、下一句、暂停、继续和停止，暂停与恢复均停在第 2/3 句。该流程验证了播放控件和引擎的接线，未验证扬声器输出或在线合成服务。
+- 本地 `:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 通过，Lint 报告 0 个错误、116 条警告。Windows 环境缺少创建符号链接的特权，仓库外测试临时目录也受限。音频包生命周期测试在真实 Python 3.12.10 环境中单独复跑，5/5 通过。完整 JVM 验证使用 Ubuntu CI。
+
 ## 2026-12-02 Android 阅读页原生触控验收
 
 在 PKB110 真机（Android 16，API 36）上，从 `e84fb293` 构建独立验收包 `com.linguareader.app.verify.nativetouch`。下列四项连续运行两轮，两轮均为 `OK (4 tests)`，分别用时 38.597 秒和 38.482 秒。构建任务 `:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 通过，Lint 为 0 个错误、107 条警告。
@@ -4200,6 +4209,7 @@ Android 15、WebView 124.0.6367.219 上的 7 项功能验收耗时 15.764 秒，
 
 ## 2026-12-03 账号同步隔离与跨端恢复
 
+- 在 `8c58f51` 上，四项 Android 35 设备回归连续两轮通过：账号切换与延迟导入、旧档认领、宿主交换以及 UTF-16 云书重导。宿主两轮均成功读回 Android 的更新。共享回归 175 项中 174 通过、1 项宿主步骤单独运行通过，Android 定向 25 项、桌面 102 项通过。本地 Lint 0 错误、111 条警告。[固定提交的 Ubuntu JVM、Lint 与资源检查](https://github.com/xyu20071224-design/reader/actions/runs/46947661263)和[三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/46947320065)均通过，云端 Lint 0 错误、122 条警告。
 - 登录身份由服务器基址和用户名确定。已认证的地址和证书指纹共同约束令牌使用。旧版本保存的未绑定令牌需要重新登录。已有同步痕迹、无法确认所属账号的旧书库、词表和待传队列留在原处；用户可在登录时明确接续。默认登录使用独立的账号目录。
 - 两端退出会向登录时的服务端撤销令牌。离线退出会清除本机凭据，并提示服务端撤销尚未确认。普通书籍的单词删除沿用已有删除协议。无来源的历史词卡要求服务端支持 `unattributed-word-deletion-v1`，遇到旧服务时保留队列。
 - 在 `sync-server/` 用 Python 3.12.10 执行 [服务端测试](sync-server/test_server.py)，15 项全部通过。共享层的 10 项 Kotlin 与 Python HTTP 集成测试均已实际执行。

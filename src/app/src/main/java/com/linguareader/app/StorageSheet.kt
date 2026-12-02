@@ -1,6 +1,9 @@
 package com.linguareader.app
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,15 +60,17 @@ internal fun StorageSheet(
         // 否则会 16（默认 spacing.m）+ 自带 Spacer 双倍叠加。
         contentArrangement = Arrangement.Top
     ) {
-        StorageContent(
-            report = report,
-            scanning = scanning,
-            packCount = packCount,
-            packBytes = packBytes,
-            onRescan = onRescan,
-            onCleanOrphans = onCleanOrphans,
-            onManagePacks = onManagePacks
-        )
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            StorageContent(
+                report = report,
+                scanning = scanning,
+                packCount = packCount,
+                packBytes = packBytes,
+                onRescan = onRescan,
+                onCleanOrphans = onCleanOrphans,
+                onManagePacks = onManagePacks
+            )
+        }
     }
 }
 

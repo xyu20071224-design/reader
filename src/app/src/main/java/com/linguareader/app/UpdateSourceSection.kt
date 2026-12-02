@@ -1,9 +1,12 @@
 package com.linguareader.app
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -17,9 +20,55 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.linguareader.app.components.LinguaTextButton
+import com.linguareader.app.components.LinguaSheet
+import com.linguareader.app.components.SettingRow
 import com.linguareader.app.skin.LocalDesignTokens
+import com.linguareader.shared.update.AppUpdatePhase
+import com.linguareader.shared.update.AppUpdateUiState
 import com.linguareader.shared.update.ReleaseUrls
+import com.linguareader.shared.update.UbuntuPackCatalog
 import java.net.URI
+
+@Composable
+internal fun DownloadSourceLink(ubuntuMirrorEnabled: Boolean, onOpen: () -> Unit) {
+    val t = LocalDesignTokens.current
+    Text(
+        stringResource(if (ubuntuMirrorEnabled) R.string.download_fallback_on else R.string.download_fallback_off),
+        color = t.colors.inkSoft,
+        style = t.typography.caption
+    )
+    LinguaTextButton(text = stringResource(R.string.download_sources_title), onClick = onOpen)
+}
+
+@Composable
+internal fun DownloadSourceSheet(
+    update: AppUpdateUiState,
+    onDismiss: () -> Unit,
+    onSourceChange: (String?) -> Unit,
+    sourceChangeEnabled: Boolean,
+    onUbuntuMirrorChange: (Boolean) -> Unit
+) {
+    LinguaSheet(onDismiss = onDismiss, title = stringResource(R.string.download_sources_title)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(LocalDesignTokens.current.spacing.s)
+        ) {
+            UpdateSourceSection(
+                catalogUrl = update.catalogUrl,
+                enabled = sourceChangeEnabled && update.phase !in setOf(
+                    AppUpdatePhase.APPLYING_PATCH, AppUpdatePhase.RESTART_REQUIRED
+                ),
+                onChange = onSourceChange
+            )
+            SettingRow(
+                title = stringResource(R.string.update_mirror_label),
+                subtitle = stringResource(R.string.update_mirror_hint, UbuntuPackCatalog.ORIGIN),
+                checked = update.ubuntuMirrorEnabled,
+                onCheckedChange = onUbuntuMirrorChange
+            )
+        }
+    }
+}
 
 @Composable
 internal fun UpdateSourceSection(catalogUrl: String?, enabled: Boolean, onChange: (String?) -> Unit) {

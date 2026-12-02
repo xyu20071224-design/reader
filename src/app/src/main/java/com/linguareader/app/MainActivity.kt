@@ -217,7 +217,7 @@ private fun LinguaReaderApp(
         // 在此之前屏幕切换是 `if (currentBook == null)` 一个隐式布尔。现在走 Route：
         // 加新屏幕时 `Route.key` 的 when 会编译失败，强制作者表态由哪屏画
         // （见 NavHostLite.kt 的 RouteKey）。**两屏的渲染内容与接线逐字未改。**
-        val screens = remember(viewModel, speak, state) {
+        val screens = remember(viewModel, speak, state, releaseHistory, uiAnimSpeed) {
             screenRegistry {
                 screen(RouteKey.BOOKSHELF) {
                 BookshelfScreen(

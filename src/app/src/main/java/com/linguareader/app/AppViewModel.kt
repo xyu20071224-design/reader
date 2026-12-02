@@ -369,6 +369,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             reviewPrefs.asPreferencesStore(),
             fallback = preset?.defaultReminders() ?: ReviewReminders.DEFAULT
         )
+        // Legacy installs inferred channels from the old preset. Persist them before any pace change.
+        if (!reviewPrefs.contains(ReviewReminders.STORAGE_KEY)) {
+            ReviewReminders.write(reviewPrefs.asPreferencesStore(), reminders)
+        }
         val localHistory = mutableReleaseHistory.value.view
         val currentNotes = localHistory.currentNotes
         val prompt = if (currentNotes != null && localHistory.unread) {

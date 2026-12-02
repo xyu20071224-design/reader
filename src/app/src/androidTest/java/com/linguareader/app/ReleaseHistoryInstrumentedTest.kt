@@ -3,6 +3,7 @@ package com.linguareader.app
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -36,7 +37,8 @@ class ReleaseHistoryInstrumentedTest {
                         compose.onNodeWithText(text).performClick(); compose.waitForIdle()
                     }
                 } }
-                compose.onNodeWithText(context.getString(R.string.release_history_title)).performClick()
+                compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
+                compose.onNodeWithText(context.getString(R.string.release_history_title)).performScrollTo().performClick()
                 compose.onNodeWithText(context.getString(R.string.release_history_current_missing)).assertIsDisplayed()
                 compose.onNodeWithText(context.getString(R.string.release_history_all_tab)).performClick()
                 compose.onNodeWithText("v2.3.1").performScrollTo().assertIsDisplayed()
@@ -46,8 +48,16 @@ class ReleaseHistoryInstrumentedTest {
                 compose.waitForIdle()
                 compose.onNodeWithText("v2.3.1").performScrollTo().assertIsDisplayed()
                 assertEquals(installation, prefs.getString("installation", null))
-                compose.onNodeWithText(context.getString(R.string.release_history_mark_read)).performScrollTo().performClick()
-                compose.onNodeWithText(context.getString(R.string.release_history_read)).performScrollTo().assertIsDisplayed()
+                compose.tapRestoredSetting(context.getString(R.string.release_history_mark_read))
+                compose.waitUntil("Mark as read persists the current build", 5_000) {
+                    prefs.getString("read_build", null) != null
+                }
+                val readLabel = context.getString(R.string.release_history_read)
+                compose.waitUntil("The history panel displays the read status", 5_000) {
+                    compose.onAllNodesWithText(readLabel).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText(readLabel).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText(context.getString(R.string.release_history_mark_read)).assertDoesNotExist()
             }
         } finally {
             AppUpdateSettings.save(context, settings)

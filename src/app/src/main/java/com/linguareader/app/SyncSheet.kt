@@ -67,7 +67,7 @@ internal fun SyncSheet(
     onSyncNow: () -> Unit,
     onLogout: () -> Unit,
     onDismiss: () -> Unit,
-    canClaimLegacyData: Boolean = false,
+    canClaimLegacyData: Boolean,
     /** 打开「同步明细」二级页面（调用方负责关弹层 + 开二级页）。 */
     onOpenDetail: () -> Unit = {},
     /** 云端书单（书籍正文 blob）：远端有、本机没有的书。 */

@@ -46,7 +46,6 @@ import com.linguareader.app.components.LinguaSheet
 import com.linguareader.app.components.LinguaTextButton
 import com.linguareader.app.components.PrimaryButton
 import com.linguareader.app.components.SectionHeader
-import com.linguareader.app.data.Book
 import com.linguareader.app.skin.LocalDesignTokens
 import com.linguareader.app.tts.CloudTtsSettings
 import com.linguareader.app.tts.MiMoTtsBackend
@@ -74,14 +73,18 @@ import java.io.File
  * 把标题挪进外壳会让抽屉那条路径丢掉这个标题 —— 那属于行为改动，不在迁移范围内。
  */
 @Composable
-internal fun ListeningSettingsSheet(onDismiss: () -> Unit, book: Book? = null) {
+internal fun ListeningSettingsSheet(
+    onDismiss: () -> Unit,
+    onlineAiEnabled: Boolean,
+    onOpenOnlineAi: () -> Unit
+) {
     LinguaSheet(
         onDismiss = onDismiss,
         // 内容体自带显式 Spacer 排布（迁移前就是这样），关掉容器的默认块间距，
         // 否则会 16（默认 spacing.m）+ 自带 Spacer 双倍叠加。
         contentArrangement = Arrangement.Top
     ) {
-        ListeningSettingsBody(onDismiss = onDismiss, onSaved = onDismiss, book = book)
+        ListeningSettingsBody(onDismiss, onSaved = onDismiss, onlineAiEnabled = onlineAiEnabled, onOpenOnlineAi = onOpenOnlineAi)
     }
 }
 
@@ -146,15 +149,14 @@ internal fun SettingsStatusText(status: SettingsStatus?, modifier: Modifier = Mo
  *
  * @param onDismiss optional dismiss callback; when null the cancel button is hidden.
  * @param onSaved invoked after a successful save (e.g. close the sheet).
- * @param books shelf books, so the multi-voice section can pick one (AI drawer).
- * @param book the book being read, if any; its characters are shown directly.
+ * @param onOpenOnlineAi opens the shared network AI preference.
  */
 @Composable
 internal fun ListeningSettingsBody(
     onDismiss: (() -> Unit)?,
     onSaved: () -> Unit,
-    books: List<Book> = emptyList(),
-    book: Book? = null
+    onlineAiEnabled: Boolean = true,
+    onOpenOnlineAi: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -253,7 +255,7 @@ internal fun ListeningSettingsBody(
             status = SettingsStatus.danger(context.getString(R.string.tts_cloud_incomplete))
             return
         }
-        CloudTtsSettings.save(context, settings)
+        CloudTtsSettings.save(context, settings.copy(networkAiEnabled = CloudTtsSettings.load(context).networkAiEnabled))
         TtsPlaybackController.onCloudSettingsChanged(context, prosodyMode)
         // 保存成功先在弹层内联展示「已保存」，稍等片刻再回调关闭：
         // 直接关闭会让行内反馈一闪而过（ModalBottomSheet 又会盖住全局
@@ -278,308 +280,311 @@ internal fun ListeningSettingsBody(
         // 标题：headlineSmall(24sp) 在 5 档排版梯里没有同名角色，归到 title（18sp/600/衬线）——
         // 与其余已迁移弹层的标题观感一致；差别记在提交信息的「已知差异」里。
         Text(stringResource(R.string.tts_settings_title), style = t.typography.title, color = t.colors.ink)
-            // 分区标题换成 SectionHeader：它的上下留白（spacing.l / spacing.s）就是
-            // 这一屏原本「14dp 空行 + 分区标题」的 token 版，不再另外叠 Spacer。
-            SectionHeader(text = stringResource(R.string.tts_engine_section))
-            // 每个引擎独占一行（全宽 radio + 横排 label）。之前把它们塞进
-            // `Row` 里左右并排，但 EngineChoice 内部用 `fillMaxWidth()`，在
-            // Row 内会两两争抢宽度被压成竖排（真机截图 2026-08-26）。改为
-            // Column 单列布局，每个选项都能正常横排，含 MiMo 引擎。
-            Column(Modifier.fillMaxWidth()) {
-                EngineChoice(
-                    label = stringResource(R.string.tts_engine_system),
-                    selected = settings.mode == TtsEngineMode.SYSTEM,
-                    onSelect = { settings = settings.copy(mode = TtsEngineMode.SYSTEM) }
-                )
-                EngineChoice(
-                    label = stringResource(R.string.tts_engine_openai_compat),
-                    selected = settings.mode == TtsEngineMode.OPENAI_COMPAT,
-                    onSelect = { settings = settings.copy(mode = TtsEngineMode.OPENAI_COMPAT) }
-                )
-                EngineChoice(
-                    label = stringResource(R.string.tts_engine_mimo),
-                    selected = settings.mode == TtsEngineMode.MIMO,
-                    onSelect = { settings = settings.copy(mode = TtsEngineMode.MIMO) }
-                )
+        Text(stringResource(R.string.tts_default_voice_scope), style = t.typography.caption, color = t.colors.inkSoft)
+        if (onOpenOnlineAi != null) {
+            OnlineAiLink(onlineAiEnabled, onOpenOnlineAi)
+        }
+
+        // 分区标题换成 SectionHeader：它的上下留白（spacing.l / spacing.s）就是
+        // 这一屏原本「14dp 空行 + 分区标题」的 token 版，不再另外叠 Spacer。
+        SectionHeader(text = stringResource(R.string.tts_engine_section))
+        // 每个引擎独占一行（全宽 radio + 横排 label）。之前把它们塞进
+        // `Row` 里左右并排，但 EngineChoice 内部用 `fillMaxWidth()`，在
+        // Row 内会两两争抢宽度被压成竖排（真机截图 2026-08-26）。改为
+        // Column 单列布局，每个选项都能正常横排，含 MiMo 引擎。
+        Column(Modifier.fillMaxWidth()) {
+            EngineChoice(
+                label = stringResource(R.string.tts_engine_system),
+                selected = settings.mode == TtsEngineMode.SYSTEM,
+                onSelect = { settings = settings.copy(mode = TtsEngineMode.SYSTEM) }
+            )
+            EngineChoice(
+                label = stringResource(R.string.tts_engine_openai_compat),
+                selected = settings.mode == TtsEngineMode.OPENAI_COMPAT,
+                onSelect = { settings = settings.copy(mode = TtsEngineMode.OPENAI_COMPAT) }
+            )
+            EngineChoice(
+                label = stringResource(R.string.tts_engine_mimo),
+                selected = settings.mode == TtsEngineMode.MIMO,
+                onSelect = { settings = settings.copy(mode = TtsEngineMode.MIMO) }
+            )
+        }
+
+        SectionHeader(text = stringResource(R.string.tts_prosody_section))
+        packVoiceFallbackText(packVoiceFallback)?.let {
+            Text(it, style = t.typography.label, color = t.colors.inkSoft)
+        }
+        EngineChoice(stringResource(R.string.tts_prosody_original),
+            selected = prosodyMode == ProsodyPlanner.Mode.ORIGINAL,
+            onSelect = { prosodyMode = ProsodyPlanner.Mode.ORIGINAL })
+        EngineChoice(stringResource(R.string.tts_prosody_phrases),
+            selected = prosodyMode == ProsodyPlanner.Mode.PHRASES,
+            onSelect = { prosodyMode = ProsodyPlanner.Mode.PHRASES })
+        Text(stringResource(R.string.tts_prosody_hint), style = t.typography.label, color = t.colors.inkFaint)
+        if (prosodyMode == ProsodyPlanner.Mode.PHRASES && playback.prosodyMode == prosodyMode) {
+            val fallback = when (playback.prosodyFallbackReason) {
+                ProsodyFallbackReason.AUDIO_PACK_ORIGINAL -> R.string.tts_prosody_pack_fallback
+                ProsodyFallbackReason.UNSUPPORTED_BACKEND -> R.string.tts_prosody_backend_fallback
+                null -> null
             }
+            fallback?.let { Text(stringResource(it), style = t.typography.label, color = t.colors.inkSoft) }
+        }
 
-            SectionHeader(text = stringResource(R.string.tts_prosody_section))
-            packVoiceFallbackText(packVoiceFallback)?.let {
-                Text(it, style = t.typography.label, color = t.colors.inkSoft)
-            }
-            EngineChoice(stringResource(R.string.tts_prosody_original),
-                selected = prosodyMode == ProsodyPlanner.Mode.ORIGINAL,
-                onSelect = { prosodyMode = ProsodyPlanner.Mode.ORIGINAL })
-            EngineChoice(stringResource(R.string.tts_prosody_phrases),
-                selected = prosodyMode == ProsodyPlanner.Mode.PHRASES,
-                onSelect = { prosodyMode = ProsodyPlanner.Mode.PHRASES })
-            Text(stringResource(R.string.tts_prosody_hint), style = t.typography.label, color = t.colors.inkFaint)
-            if (prosodyMode == ProsodyPlanner.Mode.PHRASES && playback.prosodyMode == prosodyMode) {
-                val fallback = when (playback.prosodyFallbackReason) {
-                    ProsodyFallbackReason.AUDIO_PACK_ORIGINAL -> R.string.tts_prosody_pack_fallback
-                    ProsodyFallbackReason.UNSUPPORTED_BACKEND -> R.string.tts_prosody_backend_fallback
-                    null -> null
-                }
-                fallback?.let { Text(stringResource(it), style = t.typography.label, color = t.colors.inkSoft) }
-            }
-
-            if (settings.mode == TtsEngineMode.SYSTEM) {
-                SectionHeader(text = stringResource(R.string.tts_system_section))
-                ExpandableSettingsSection(title = stringResource(R.string.settings_setup_help)) {
-                    Text(
-                        stringResource(R.string.tts_system_hint),
-                        style = t.typography.label,
-                        color = t.colors.inkFaint
-                    )
-                    if (systemVoices.isNotEmpty()) {
-                        Text(stringResource(R.string.tts_system_hidden_hint),
-                            style = t.typography.label, color = t.colors.inkFaint)
-                    }
-                }
-                Spacer(Modifier.height(t.spacing.xs))
-                LinguaTextButton(
-                    text = if (systemVoices.isEmpty()) {
-                        stringResource(R.string.tts_load_voices)
-                    } else {
-                        stringResource(R.string.tts_refresh_voices)
-                    },
-                    onClick = { loadSystemVoices(refresh = true) }
-                )
-                status?.let { SettingsStatusText(it) }
-                if (systemVoices.isNotEmpty()) {
-                    Spacer(Modifier.height(t.spacing.xs))
-                    // Fall back to the full list when the engine's locale codes
-                    // don't map to zh/en at all (some domestic engines), so the
-                    // dropdowns still offer the voices instead of only
-                    // "跟随系统默认".
-                    val chineseVoices = systemVoices.filter { it.isChinese }
-                    val englishVoices = systemVoices.filter { it.isEnglish }
-                    val hasLanguageSplit = chineseVoices.isNotEmpty() || englishVoices.isNotEmpty()
-                    SystemVoiceDropdown(
-                        label = stringResource(R.string.tts_voice_chinese),
-                        voices = if (hasLanguageSplit) chineseVoices else systemVoices,
-                        selected = settings.systemZhVoice,
-                        onSelect = { settings = settings.copy(systemZhVoice = it) }
-                    )
-                    Spacer(Modifier.height(t.spacing.xs))
-                    SystemVoiceDropdown(
-                        label = stringResource(R.string.tts_voice_english),
-                        voices = if (hasLanguageSplit) englishVoices else systemVoices,
-                        selected = settings.systemEnVoice,
-                        onSelect = { settings = settings.copy(systemEnVoice = it) }
-                    )
-                    Spacer(Modifier.height(t.spacing.xs))
-
-                }
-            }
-
-            if (settings.mode == TtsEngineMode.OPENAI_COMPAT) {
-                Spacer(Modifier.height(t.spacing.m))
-                OutlinedTextField(
-                    value = settings.serverUrl,
-                    onValueChange = { settings = settings.copy(serverUrl = it.trim()) },
-                    label = { Text(stringResource(R.string.tts_server_url_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(t.spacing.s))
-                OutlinedTextField(
-                    value = settings.serverModel,
-                    onValueChange = { settings = settings.copy(serverModel = it.trim()) },
-                    label = { Text(stringResource(R.string.tts_server_model_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(t.spacing.s))
-                OutlinedTextField(
-                    value = settings.serverToken,
-                    onValueChange = { settings = settings.copy(serverToken = it.trim()) },
-                    label = { Text(stringResource(R.string.tts_server_token_label)) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(t.spacing.s))
-                OutlinedTextField(
-                    value = settings.serverVoice,
-                    onValueChange = { settings = settings.copy(serverVoice = it.trim()) },
-                    label = { Text(stringResource(R.string.tts_server_voice_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                ExpandableSettingsSection(
-                    title = stringResource(R.string.settings_language_voices),
-                    summary = stringResource(if (settings.serverEnVoice.isBlank() && settings.serverZhVoice.isBlank())
-                        R.string.settings_default_voice else R.string.settings_configured)
-                ) {
-                    Spacer(Modifier.height(t.spacing.s))
-                    OutlinedTextField(
-                        value = settings.serverEnVoice,
-                        onValueChange = { settings = settings.copy(serverEnVoice = it.trim()) },
-                        label = { Text(stringResource(R.string.tts_server_en_voice_label)) },
-                        supportingText = { Text(stringResource(R.string.tts_server_en_voice_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(t.spacing.s))
-                    OutlinedTextField(
-                        value = settings.serverZhVoice,
-                        onValueChange = { settings = settings.copy(serverZhVoice = it.trim()) },
-                        label = { Text(stringResource(R.string.tts_server_zh_voice_label)) },
-                        supportingText = { Text(stringResource(R.string.tts_server_zh_voice_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                ExpandableSettingsSection(
-                    title = stringResource(R.string.settings_role_voices),
-                    summary = stringResource(if (settings.narratorVoice.isBlank() && settings.dialogueVoice.isBlank())
-                        R.string.settings_default_voice else R.string.settings_configured)
-                ) {
-                    Spacer(Modifier.height(t.spacing.s))
-                    OutlinedTextField(
-                        value = settings.narratorVoice,
-                        onValueChange = { settings = settings.copy(narratorVoice = it.trim()) },
-                        label = { Text(stringResource(R.string.tts_server_narrator_label)) },
-                        supportingText = { Text(stringResource(R.string.tts_server_narrator_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(t.spacing.s))
-                    OutlinedTextField(
-                        value = settings.dialogueVoice,
-                        onValueChange = { settings = settings.copy(dialogueVoice = it.trim()) },
-                        label = { Text(stringResource(R.string.tts_server_dialogue_label)) },
-                        supportingText = { Text(stringResource(R.string.tts_server_dialogue_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                ExpandableSettingsSection(title = stringResource(R.string.settings_setup_help)) {
-                    Text(stringResource(R.string.tts_server_url_hint), color = t.colors.inkSoft)
-                    Text(stringResource(R.string.tts_server_model_hint), color = t.colors.inkSoft)
-                    Text(stringResource(R.string.tts_server_voice_hint), color = t.colors.inkSoft)
-                }
-                Spacer(Modifier.height(t.spacing.s))
-                LinguaTextButton(
-                    text = stringResource(R.string.tts_test_connection),
-                    onClick = ::testServer,
-                    enabled = !busy
-                )
-                status?.let { SettingsStatusText(it) }
-            }
-
-            if (settings.mode == TtsEngineMode.MIMO) {
-                SectionHeader(text = stringResource(R.string.tts_mimo_section))
-                ExpandableSettingsSection(title = stringResource(R.string.settings_setup_help)) {
-                    Text(
-                        stringResource(R.string.tts_mimo_section_hint),
-                        style = t.typography.label,
-                        color = t.colors.inkFaint
-                    )
-                }
-                Spacer(Modifier.height(t.spacing.s))
-                OutlinedTextField(
-                    value = settings.mimoApiKey,
-                    onValueChange = { settings = settings.copy(mimoApiKey = it.trim()) },
-                    label = { Text(stringResource(R.string.tts_mimo_api_key_label)) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(t.spacing.s))
-                PresetField(
-                    label = stringResource(R.string.tts_mimo_zh_voice_label),
-                    value = settings.mimoZhVoice,
-                    onValueChange = { settings = settings.copy(mimoZhVoice = it.trim()) },
-                    presets = mimoZhVoicePresets()
-                )
-                Spacer(Modifier.height(t.spacing.s))
-                PresetField(
-                    label = stringResource(R.string.tts_mimo_en_voice_label),
-                    value = settings.mimoEnVoice,
-                    onValueChange = { settings = settings.copy(mimoEnVoice = it.trim()) },
-                    presets = mimoEnVoicePresets()
-                )
-                Spacer(Modifier.height(t.spacing.s))
-                ExpandableSettingsSection(
-                    title = stringResource(R.string.tts_mimo_style_label),
-                    summary = stringResource(if (settings.mimoStyleInstruction.isBlank())
-                        R.string.settings_not_set else R.string.settings_configured)
-                ) {
-                    OutlinedTextField(
-                        value = settings.mimoStyleInstruction,
-                        onValueChange = { settings = settings.copy(mimoStyleInstruction = it) },
-                        label = { Text(stringResource(R.string.tts_mimo_style_label)) },
-                        supportingText = { Text(stringResource(R.string.tts_mimo_style_hint)) },
-                        minLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                Spacer(Modifier.height(t.spacing.s))
-                LinguaTextButton(
-                    text = stringResource(R.string.tts_test_connection),
-                    onClick = ::testMimo,
-                    enabled = !busy
-                )
-                status?.let { SettingsStatusText(it) }
-            }
-
-            // Multi-voice M4: switch + narrator/character voices (`8).
-            ExpandableSettingsSection(
-                title = stringResource(R.string.settings_multi_voice),
-                summary = stringResource(if (settings.multiVoiceEnabled)
-                    R.string.settings_enabled else R.string.settings_disabled)
-            ) {
-                MultiVoiceSection(
-                    settings = settings,
-                    onSettingsChange = { settings = it },
-                    books = books,
-                    preselectedBook = book
-                )
-            }
-
-            if (settings.mode != TtsEngineMode.SYSTEM) {
-                Spacer(Modifier.height(t.spacing.m))
+        if (settings.mode == TtsEngineMode.SYSTEM) {
+            SectionHeader(text = stringResource(R.string.tts_system_section))
+            ExpandableSettingsSection(title = stringResource(R.string.settings_setup_help)) {
                 Text(
-                    stringResource(R.string.tts_cloud_notice),
+                    stringResource(R.string.tts_system_hint),
+                    style = t.typography.label,
+                    color = t.colors.inkFaint
+                )
+                if (systemVoices.isNotEmpty()) {
+                    Text(stringResource(R.string.tts_system_hidden_hint),
+                        style = t.typography.label, color = t.colors.inkFaint)
+                }
+            }
+            Spacer(Modifier.height(t.spacing.xs))
+            LinguaTextButton(
+                text = if (systemVoices.isEmpty()) {
+                    stringResource(R.string.tts_load_voices)
+                } else {
+                    stringResource(R.string.tts_refresh_voices)
+                },
+                onClick = { loadSystemVoices(refresh = true) }
+            )
+            status?.let { SettingsStatusText(it) }
+            if (systemVoices.isNotEmpty()) {
+                Spacer(Modifier.height(t.spacing.xs))
+                // Fall back to the full list when the engine's locale codes
+                // don't map to zh/en at all (some domestic engines), so the
+                // dropdowns still offer the voices instead of only
+                // "跟随系统默认".
+                val chineseVoices = systemVoices.filter { it.isChinese }
+                val englishVoices = systemVoices.filter { it.isEnglish }
+                val hasLanguageSplit = chineseVoices.isNotEmpty() || englishVoices.isNotEmpty()
+                SystemVoiceDropdown(
+                    label = stringResource(R.string.tts_voice_chinese),
+                    voices = if (hasLanguageSplit) chineseVoices else systemVoices,
+                    selected = settings.systemZhVoice,
+                    onSelect = { settings = settings.copy(systemZhVoice = it) }
+                )
+                Spacer(Modifier.height(t.spacing.xs))
+                SystemVoiceDropdown(
+                    label = stringResource(R.string.tts_voice_english),
+                    voices = if (hasLanguageSplit) englishVoices else systemVoices,
+                    selected = settings.systemEnVoice,
+                    onSelect = { settings = settings.copy(systemEnVoice = it) }
+                )
+                Spacer(Modifier.height(t.spacing.xs))
+
+            }
+        }
+
+        if (settings.mode == TtsEngineMode.OPENAI_COMPAT) {
+            Spacer(Modifier.height(t.spacing.m))
+            OutlinedTextField(
+                value = settings.serverUrl,
+                onValueChange = { settings = settings.copy(serverUrl = it.trim()) },
+                label = { Text(stringResource(R.string.tts_server_url_label)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(t.spacing.s))
+            OutlinedTextField(
+                value = settings.serverModel,
+                onValueChange = { settings = settings.copy(serverModel = it.trim()) },
+                label = { Text(stringResource(R.string.tts_server_model_label)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(t.spacing.s))
+            OutlinedTextField(
+                value = settings.serverToken,
+                onValueChange = { settings = settings.copy(serverToken = it.trim()) },
+                label = { Text(stringResource(R.string.tts_server_token_label)) },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(t.spacing.s))
+            OutlinedTextField(
+                value = settings.serverVoice,
+                onValueChange = { settings = settings.copy(serverVoice = it.trim()) },
+                label = { Text(stringResource(R.string.tts_server_voice_label)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            ExpandableSettingsSection(
+                title = stringResource(R.string.settings_language_voices),
+                summary = stringResource(if (settings.serverEnVoice.isBlank() && settings.serverZhVoice.isBlank())
+                    R.string.settings_default_voice else R.string.settings_configured)
+            ) {
+                Spacer(Modifier.height(t.spacing.s))
+                OutlinedTextField(
+                    value = settings.serverEnVoice,
+                    onValueChange = { settings = settings.copy(serverEnVoice = it.trim()) },
+                    label = { Text(stringResource(R.string.tts_server_en_voice_label)) },
+                    supportingText = { Text(stringResource(R.string.tts_server_en_voice_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(t.spacing.s))
+                OutlinedTextField(
+                    value = settings.serverZhVoice,
+                    onValueChange = { settings = settings.copy(serverZhVoice = it.trim()) },
+                    label = { Text(stringResource(R.string.tts_server_zh_voice_label)) },
+                    supportingText = { Text(stringResource(R.string.tts_server_zh_voice_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            ExpandableSettingsSection(
+                title = stringResource(R.string.settings_role_voices),
+                summary = stringResource(if (settings.narratorVoice.isBlank() && settings.dialogueVoice.isBlank())
+                    R.string.settings_default_voice else R.string.settings_configured)
+            ) {
+                Spacer(Modifier.height(t.spacing.s))
+                OutlinedTextField(
+                    value = settings.narratorVoice,
+                    onValueChange = { settings = settings.copy(narratorVoice = it.trim()) },
+                    label = { Text(stringResource(R.string.tts_server_narrator_label)) },
+                    supportingText = { Text(stringResource(R.string.tts_server_narrator_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(t.spacing.s))
+                OutlinedTextField(
+                    value = settings.dialogueVoice,
+                    onValueChange = { settings = settings.copy(dialogueVoice = it.trim()) },
+                    label = { Text(stringResource(R.string.tts_server_dialogue_label)) },
+                    supportingText = { Text(stringResource(R.string.tts_server_dialogue_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            ExpandableSettingsSection(title = stringResource(R.string.settings_setup_help)) {
+                Text(stringResource(R.string.tts_server_url_hint), color = t.colors.inkSoft)
+                Text(stringResource(R.string.tts_server_model_hint), color = t.colors.inkSoft)
+                Text(stringResource(R.string.tts_server_voice_hint), color = t.colors.inkSoft)
+            }
+            Spacer(Modifier.height(t.spacing.s))
+            LinguaTextButton(
+                text = stringResource(R.string.tts_test_connection),
+                onClick = ::testServer,
+                enabled = onlineAiEnabled && !busy
+            )
+            status?.let { SettingsStatusText(it) }
+        }
+
+        if (settings.mode == TtsEngineMode.MIMO) {
+            SectionHeader(text = stringResource(R.string.tts_mimo_section))
+            ExpandableSettingsSection(title = stringResource(R.string.settings_setup_help)) {
+                Text(
+                    stringResource(R.string.tts_mimo_section_hint),
                     style = t.typography.label,
                     color = t.colors.inkFaint
                 )
             }
-
-            // D2.4：音频缓存的占用/上限/清理。
-            // 「必须显示实测占用」是这块的重点——配额是个魔法数字，占用不是；
-            // 用户只有看得见数字，才知道 512 MB 对自己是宽是紧。
+            Spacer(Modifier.height(t.spacing.s))
+            OutlinedTextField(
+                value = settings.mimoApiKey,
+                onValueChange = { settings = settings.copy(mimoApiKey = it.trim()) },
+                label = { Text(stringResource(R.string.tts_mimo_api_key_label)) },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(t.spacing.s))
+            PresetField(
+                label = stringResource(R.string.tts_mimo_zh_voice_label),
+                value = settings.mimoZhVoice,
+                onValueChange = { settings = settings.copy(mimoZhVoice = it.trim()) },
+                presets = mimoZhVoicePresets()
+            )
+            Spacer(Modifier.height(t.spacing.s))
+            PresetField(
+                label = stringResource(R.string.tts_mimo_en_voice_label),
+                value = settings.mimoEnVoice,
+                onValueChange = { settings = settings.copy(mimoEnVoice = it.trim()) },
+                presets = mimoEnVoicePresets()
+            )
+            Spacer(Modifier.height(t.spacing.s))
             ExpandableSettingsSection(
-                title = stringResource(R.string.tts_cache_section),
-                summary = if (settings.cacheLimitMb <= 0) stringResource(R.string.tts_cache_limit_unlimited)
-                    else stringResource(R.string.tts_cache_limit_mb, settings.cacheLimitMb)
+                title = stringResource(R.string.tts_mimo_style_label),
+                summary = stringResource(if (settings.mimoStyleInstruction.isBlank())
+                    R.string.settings_not_set else R.string.settings_configured)
             ) {
-                AudioCacheSection(
-                    limitMb = settings.cacheLimitMb,
-                    onLimitChange = { settings = settings.copy(cacheLimitMb = it) },
-                    onStatus = { status = it }
+                OutlinedTextField(
+                    value = settings.mimoStyleInstruction,
+                    onValueChange = { settings = settings.copy(mimoStyleInstruction = it) },
+                    label = { Text(stringResource(R.string.tts_mimo_style_label)) },
+                    supportingText = { Text(stringResource(R.string.tts_mimo_style_hint)) },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-
-            Spacer(Modifier.height(t.spacing.l))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (onDismiss != null) {
-                    LinguaTextButton(
-                        text = stringResource(R.string.common_cancel),
-                        onClick = onDismiss
-                    )
-                    Spacer(Modifier.width(t.spacing.s))
-                }
-                PrimaryButton(
-                    text = stringResource(R.string.common_save),
-                    onClick = ::save,
-                    enabled = !busy
-                )
-            }
+            Spacer(Modifier.height(t.spacing.s))
+            LinguaTextButton(
+                text = stringResource(R.string.tts_test_connection),
+                onClick = ::testMimo,
+                enabled = onlineAiEnabled && !busy
+            )
+            status?.let { SettingsStatusText(it) }
         }
+
+        // Multi-voice M4: switch + narrator/character voices (`8).
+        ExpandableSettingsSection(
+            title = stringResource(R.string.settings_multi_voice),
+            summary = stringResource(if (settings.multiVoiceEnabled)
+                R.string.settings_enabled else R.string.settings_disabled)
+        ) {
+            MultiVoiceSection(
+                settings = settings,
+                onSettingsChange = { settings = it }
+            )
+        }
+
+        if (settings.mode != TtsEngineMode.SYSTEM) {
+            Spacer(Modifier.height(t.spacing.m))
+            Text(
+                stringResource(R.string.tts_cloud_notice),
+                style = t.typography.label,
+                color = t.colors.inkFaint
+            )
+        }
+
+        // D2.4：音频缓存的占用/上限/清理。
+        // 「必须显示实测占用」是这块的重点——配额是个魔法数字，占用不是；
+        // 用户只有看得见数字，才知道 512 MB 对自己是宽是紧。
+        ExpandableSettingsSection(
+            title = stringResource(R.string.tts_cache_section),
+            summary = if (settings.cacheLimitMb <= 0) stringResource(R.string.tts_cache_limit_unlimited)
+                else stringResource(R.string.tts_cache_limit_mb, settings.cacheLimitMb)
+        ) {
+            AudioCacheSection(
+                limitMb = settings.cacheLimitMb,
+                onLimitChange = { settings = settings.copy(cacheLimitMb = it) },
+                onStatus = { status = it }
+            )
+        }
+
+        Spacer(Modifier.height(t.spacing.l))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            if (onDismiss != null) {
+                LinguaTextButton(
+                    text = stringResource(R.string.common_cancel),
+                    onClick = onDismiss
+                )
+                Spacer(Modifier.width(t.spacing.s))
+            }
+            PrimaryButton(
+                text = stringResource(R.string.common_save),
+                onClick = ::save,
+                enabled = !busy
+            )
+        }
+    }
 }
 
 /** 按资源名（如 `tts_mimo_voice_default`）解析预置音色显示名；找不到时回退 key。 */

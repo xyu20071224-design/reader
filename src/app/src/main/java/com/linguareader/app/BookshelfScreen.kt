@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,15 +20,12 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +40,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import com.linguareader.app.ai.AiSettings
 import com.linguareader.app.data.Book
@@ -67,7 +65,6 @@ import com.linguareader.app.shelf.ShelfMessageDialog
 import com.linguareader.app.shelf.ShelfRosterSheet
 import com.linguareader.app.shelf.ShelfTranslationChoiceDialog
 import com.linguareader.app.components.LinguaScaffold
-import com.linguareader.app.components.LinguaTextButton
 import com.linguareader.app.update.ReleaseHistorySheet
 import com.linguareader.app.components.LinguaTopBarAction
 import com.linguareader.app.skin.LocalDesignTokens
@@ -230,15 +227,19 @@ internal fun BookshelfScreen(
     var showVocabulary by rememberSaveable { mutableStateOf(false) }
     // Q2-c08：生词本是次级视图，系统返回/左滑应回书架，而不是直接退出应用。
     BackHandler(enabled = showVocabulary) { showVocabulary = false }
-    // 同步明细同样是次级视图：返回箭头与标题由顶栏提供（Lead 裁决 A′）。
-    var showSyncDetail by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = showSyncDetail) { showSyncDetail = false }
-    var showAiDrawer by rememberSaveable { mutableStateOf(false) }
-    var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
-    var showReleaseHistory by rememberSaveable { mutableStateOf(false) }
-    var showStorageSheet by rememberSaveable { mutableStateOf(false) }
-    var showPacksSheet by rememberSaveable { mutableStateOf(false) }
-    var showSyncSheet by rememberSaveable { mutableStateOf(false) }
+    var settingsPath by rememberSaveable { mutableStateOf(arrayListOf<ShelfSettingsPage>()) }
+    val settingsHomeOpen = ShelfSettingsPage.Home in settingsPath
+    fun openSettingsPage(page: ShelfSettingsPage) {
+        if (page in settingsPath) return
+        settingsPath = ArrayList(settingsPath).apply { add(page) }
+        if (page == ShelfSettingsPage.Storage) onRefreshStorage()
+    }
+    fun closeSettingsPage(page: ShelfSettingsPage) {
+        if (settingsPath.lastOrNull() == page) {
+            settingsPath = ArrayList(settingsPath.dropLast(1))
+        }
+    }
+    BackHandler(enabled = settingsPath.isNotEmpty()) { closeSettingsPage(settingsPath.last()) }
     // 同步明细页的刷新：先重建本地快照（纯本地），已启用同步时再拉云端书单（**这步会出网**）。
     // 命名刻意与 AppViewModel.refreshSyncDetail()（纯本地、零网络）区分，避免误读。
     val refreshDetailAndCloud = {
@@ -247,13 +248,12 @@ internal fun BookshelfScreen(
     }
     var glossaryBookId by rememberSaveable { mutableStateOf<String?>(null) }
     val bookshelfGridState = rememberLazyGridState()
-    var rosterBook by remember { mutableStateOf<Book?>(null) }
+    var rosterBookId by rememberSaveable { mutableStateOf<String?>(null) }
 
     // 书架外观：本地加载/保存（照听书设置弹层的先例，不走 AppViewModel），
     // 状态在这里持有，背景与弹层共用。
     val context = LocalContext.current
     var shelfAppearance by remember { mutableStateOf(ShelfAppearance.load(context)) }
-    var showAppearanceSheet by rememberSaveable { mutableStateOf(false) }
     val lanternMode = LocalLanternAppearance.current?.appearance?.mode
     val showCustomBackground = lanternMode == null && shelfAppearance.isCustomized
 
@@ -287,77 +287,17 @@ internal fun BookshelfScreen(
         // 要能透过外壳露出来（那是书架外观设置的全部意义）。其余时候传 null，
         // 组件用 token 的 paper，与迁移前的 Scaffold(containerColor = Paper) 等价。
         LinguaScaffold(
-            // 文案一个字都没改：同步明细页报页面名，其余报「N 本书 / N 个词」。
-            title = if (showSyncDetail) {
-                stringResource(R.string.sync_detail_title)
+            title = if (settingsHomeOpen) {
+                stringResource(R.string.settings_home_title)
             } else if (showVocabulary) {
-                pluralStringResource(
-                    R.plurals.shelf_word_count,
-                    state.savedWords.size,
-                    state.savedWords.size
-                )
+                pluralStringResource(R.plurals.shelf_word_count, state.savedWords.size, state.savedWords.size)
             } else {
-                pluralStringResource(
-                    R.plurals.shelf_book_count,
-                    state.books.size,
-                    state.books.size
-                )
+                pluralStringResource(R.plurals.shelf_book_count, state.books.size, state.books.size)
             },
-            // 同步明细页是二级视图：顶栏是唯一返回位（系统返回由 BackHandler 兜底）。
-            onBack = if (showSyncDetail) {
-                { showSyncDetail = false }
-            } else {
-                null
-            },
-            containerColor = if (showCustomBackground) Color.Transparent else null,
+            onBack = if (settingsHomeOpen) ({ closeSettingsPage(ShelfSettingsPage.Home) }) else null,
+            containerColor = if (showCustomBackground && !settingsHomeOpen) Color.Transparent else null,
             actions = {
-                // 同步明细页独占顶栏：书架动作与生词本切换图标全部隐藏（Lead 裁决 A′）。
-                if (!showSyncDetail) {
-                    // Q2-c08：生词本是独立的次级视图，不再显示书架专属动作
-                    // （存储占用 / 外观 / 检查更新）。此前这些图标在生词本里照旧渲染，
-                    // 用户看到的是「生词本还有一部分书架的顶部图标」。
-                    if (!showVocabulary) {
-                        // 云同步（F-160）：自托管服务端的登录与手动同步入口。
-                        LinguaTopBarAction(
-                            icon = Icons.Default.Cloud,
-                            contentDescription = stringResource(R.string.sync_entry),
-                            onClick = { showSyncSheet = true }
-                        )
-                        // 存储占用：打开即扫盘（不在启动时扫，那会拖慢冷启动）。
-                        LinguaTopBarAction(
-                            icon = Icons.Default.Storage,
-                            contentDescription = stringResource(R.string.storage_title),
-                            onClick = {
-                                showStorageSheet = true
-                                onRefreshStorage()
-                            }
-                        )
-                        // 激活态用 accent：这一项当前「已生效」（装了自定义背景）。
-                        LinguaTopBarAction(
-                            icon = Icons.Default.Palette,
-                            contentDescription = stringResource(R.string.shelf_appearance_title),
-                            onClick = { showAppearanceSheet = true },
-                            tint = if (shelfAppearance.isCustomized) t.colors.accent else null
-                        )
-                        // 检查更新入口：本会话发现新版时给个小红点。
-                        // 读屏语义也在 contentDescription 里（只画红点读屏用户收不到）。
-                        LinguaTopBarAction(
-                            icon = Icons.Default.Refresh,
-                            contentDescription = if (update.updateAvailable) {
-                                // 读屏语义：红点本身对无障碍用户不可见，必须落到描述里。
-                                // 复用既有文案「发现新版本 %s」，不为一个红点新增 key。
-                                stringResource(
-                                    R.string.update_available_title,
-                                    update.info?.versionName ?: ""
-                                )
-                            } else {
-                                stringResource(R.string.update_sheet_title)
-                            },
-                            onClick = { showUpdateSheet = true },
-                            badge = update.updateAvailable
-                        )
-                    }
-
+                if (!settingsHomeOpen) {
                     // 生词本/书架切换：只留图标，名字在标题（次级视图）与无障碍描述里。
                     LinguaTopBarAction(
                         icon = Icons.AutoMirrored.Filled.MenuBook,
@@ -370,13 +310,14 @@ internal fun BookshelfScreen(
                         tint = if (showVocabulary) t.colors.accent else null
                     )
                     if (!showVocabulary) {
-                        // AI 中心：图标入口，名字在抽屉头部与无障碍描述里。
                         LinguaTopBarAction(
                             icon = Icons.Default.Settings,
-                            contentDescription = stringResource(R.string.shelf_ai_center),
-                            onClick = { showAiDrawer = true },
-                            modifier = Modifier.testTag(UiTags.SHELF_AI_CENTER),
-                            tint = if (state.aiSettings.enabled) t.colors.accent else null
+                            contentDescription = if (update.updateAvailable) {
+                                stringResource(R.string.settings_update_badge, update.info?.versionName.orEmpty())
+                            } else stringResource(R.string.settings_home_title),
+                            onClick = { openSettingsPage(ShelfSettingsPage.Home) },
+                            modifier = Modifier.testTag(UiTags.SHELF_SETTINGS),
+                            badge = update.updateAvailable
                         )
                         // 导入是这一屏的主动作：恒定 accent（未激活态的语义不适用）。
                         LinguaTopBarAction(
@@ -393,13 +334,17 @@ internal fun BookshelfScreen(
             // 内容区不再需要给顶栏留出 padding：LinguaScaffold 的顶栏是 Column 的第一段，
             // 内容槽天然接在它下面；窗口 insets 也已由组件处理。
             Column(Modifier.fillMaxSize()) {
-                if (!showVocabulary && !showSyncDetail && releaseHistory != null) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        LinguaTextButton(stringResource(R.string.release_history_title), onClick = { showReleaseHistory = true })
-                    }
-                }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (showVocabulary) {
+                    if (settingsHomeOpen) {
+                        ShelfSettingsHome(
+                            onlineAiEnabled = state.aiSettings.powerEnabled,
+                            updateNotice = if (update.updateAvailable) {
+                                stringResource(R.string.update_available_title, update.info?.versionName.orEmpty())
+                            } else null,
+                            hasReleaseHistory = releaseHistory != null,
+                            onOpen = ::openSettingsPage
+                        )
+                    } else if (showVocabulary) {
                         VocabularyScreen(
                             words = state.savedWords,
                             reviewPreset = state.reviewPreset,
@@ -412,19 +357,6 @@ internal fun BookshelfScreen(
                             onReview = onReviewWord,
                             onExport = onExportVocabulary,
                             onSpeak = onSpeak
-                        )
-                    } else if (showSyncDetail) {
-                        // 同步明细（F-160 二级界面）：离线渲染快照，拉取只走 onRefresh。
-                        SyncDetailScreen(
-                            detail = state.syncDetail,
-                            loading = state.syncDetailLoading,
-                            settings = state.syncSettings,
-                            status = state.syncStatus,
-                            lastSyncAt = state.lastSyncAt,
-                            busy = state.syncBusy,
-                            onRefresh = refreshDetailAndCloud,
-                            onSyncNow = onSyncNow,
-                            onDownloadCloudBook = onDownloadCloudBook
                         )
                     } else if (state.books.isEmpty() && !state.loading) {
                         val importBook = { launcher.launch(IMPORT_MIME_TYPES) }
@@ -474,7 +406,7 @@ internal fun BookshelfScreen(
                                         }
                                     },
                                     onLongPressDelete = { deleteCandidate = book },
-                                    onManageRoster = { rosterBook = book }
+                                    onManageRoster = { rosterBookId = book.id }
                                 )
                             }
                         }
@@ -497,82 +429,141 @@ internal fun BookshelfScreen(
         }
     }
 
-    if (showReleaseHistory && releaseHistory != null) {
-        ReleaseHistorySheet(releaseHistory.view, releaseHistoryLabels(), onRefreshReleaseHistory,
-            onMarkReleaseHistoryRead, onDismiss = { showReleaseHistory = false }, loading = releaseHistory.loading)
-    }
-
-    if (showStorageSheet) {
-        StorageSheet(
-            report = state.storage,
-            scanning = state.storageScanning,
-            packCount = state.packs.items.size,
-            packBytes = state.packs.totalBytes,
-            onRescan = onRefreshStorage,
-            onCleanOrphans = onCleanOrphans,
-            onManagePacks = {
-                showStorageSheet = false
-                showPacksSheet = true
-            },
-            onDismiss = { showStorageSheet = false }
+    state.books.firstOrNull { it.id == rosterBookId }?.let { book ->
+        ShelfRosterSheet(
+            book = book,
+            onDismiss = { rosterBookId = null },
+            onOpenListeningSettings = { openSettingsPage(ShelfSettingsPage.Listening) }
         )
     }
 
-    if (showSyncSheet) {
-        SyncSheet(
-            settings = state.syncSettings,
-            canClaimLegacyData = state.canClaimLegacySyncData,
-            status = state.syncStatus,
-            busy = state.syncBusy,
-            onSave = onSaveSyncSettings,
-            onLogin = onSyncLogin,
-            onSyncNow = onSyncNow,
-            onLogout = onSyncLogout,
-            onDismiss = { showSyncSheet = false },
-            // 打开明细页：先关弹层，再进二级页并立即刷一次（本地快照 + 已启用时拉云端）。
-            onOpenDetail = {
-                showSyncSheet = false
-                showSyncDetail = true
-                refreshDetailAndCloud()
-            },
-            cloudBooks = state.cloudBooks,
-            cloudBooksLoaded = state.cloudBooksLoaded,
-            cloudBooksLoading = state.cloudBooksLoading,
-            onRefreshCloudBooks = onRefreshCloudBooks,
-            onDownloadCloudBook = onDownloadCloudBook
-        )
+    // Keep parent panels in composition so returning restores scroll position and unfinished form fields.
+    for (page in settingsPath) {
+        key(page) {
+            val dismiss = { closeSettingsPage(page) }
+            when (page) {
+                ShelfSettingsPage.Home -> Unit
+                ShelfSettingsPage.ReleaseHistory -> releaseHistory?.let { history ->
+                    ReleaseHistorySheet(
+                        history.view, releaseHistoryLabels(), onRefreshReleaseHistory,
+                        onMarkReleaseHistoryRead, onDismiss = dismiss, loading = history.loading
+                    )
+                }
+                ShelfSettingsPage.Storage -> StorageSheet(
+                    report = state.storage,
+                    scanning = state.storageScanning,
+                    packCount = state.packs.items.size,
+                    packBytes = state.packs.totalBytes,
+                    onRescan = onRefreshStorage,
+                    onCleanOrphans = onCleanOrphans,
+                    onManagePacks = { openSettingsPage(ShelfSettingsPage.Packs) },
+                    onDismiss = dismiss
+                )
+                ShelfSettingsPage.Sync -> SyncSheet(
+                    settings = state.syncSettings,
+                    canClaimLegacyData = state.canClaimLegacySyncData,
+                    status = state.syncStatus,
+                    busy = state.syncBusy,
+                    onSave = onSaveSyncSettings,
+                    onLogin = onSyncLogin,
+                    onSyncNow = onSyncNow,
+                    onLogout = onSyncLogout,
+                    onDismiss = dismiss,
+                    onOpenDetail = {
+                        openSettingsPage(ShelfSettingsPage.SyncDetail)
+                        refreshDetailAndCloud()
+                    },
+                    cloudBooks = state.cloudBooks,
+                    cloudBooksLoaded = state.cloudBooksLoaded,
+                    cloudBooksLoading = state.cloudBooksLoading,
+                    onRefreshCloudBooks = onRefreshCloudBooks,
+                    onDownloadCloudBook = onDownloadCloudBook
+                )
+                ShelfSettingsPage.Packs -> PacksSheet(
+                    state = state.packs,
+                    onInstall = onInstallPack,
+                    onSetActiveDictionary = onSetActiveDictionary,
+                    onUninstall = onUninstallPack,
+                    onVerify = onVerifyPack,
+                    onCleanResiduals = onCleanPackResiduals,
+                    onLoadRemotePacks = onLoadRemotePacks,
+                    onInstallRemotePack = onInstallRemotePack,
+                    onCancelRemotePacks = onCancelRemotePacks,
+                    ubuntuMirrorEnabled = update.ubuntuMirrorEnabled,
+                    onOpenDownloadSource = { openSettingsPage(ShelfSettingsPage.DownloadSources) },
+                    onDismiss = dismiss
+                )
+                ShelfSettingsPage.Appearance -> ShelfAppearanceSheet(
+                    appearance = shelfAppearance,
+                    onAppearanceChange = { next ->
+                        shelfAppearance = next
+                        ShelfAppearance.save(context, next)
+                    },
+                    animSpeed = uiAnimSpeed,
+                    onAnimSpeedChange = onAnimSpeedChange,
+                    onReaderThemeChange = onReaderThemeChanged,
+                    onSkinChange = onSkinChanged,
+                    onDismiss = dismiss
+                )
+                ShelfSettingsPage.SyncDetail -> Dialog(
+                    onDismissRequest = dismiss,
+                    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+                ) {
+                    LinguaScaffold(title = stringResource(page.title), onBack = dismiss) {
+                        SyncDetailScreen(
+                            detail = state.syncDetail,
+                            loading = state.syncDetailLoading,
+                            settings = state.syncSettings,
+                            status = state.syncStatus,
+                            lastSyncAt = state.lastSyncAt,
+                            busy = state.syncBusy,
+                            onRefresh = refreshDetailAndCloud,
+                            onSyncNow = onSyncNow,
+                            onDownloadCloudBook = onDownloadCloudBook
+                        )
+                    }
+                }
+                ShelfSettingsPage.Listening -> ListeningSettingsSheet(
+                    onDismiss = dismiss,
+                    onlineAiEnabled = state.aiSettings.powerEnabled,
+                    onOpenOnlineAi = { openSettingsPage(ShelfSettingsPage.OnlineAi) }
+                )
+                ShelfSettingsPage.Translation -> TranslationSettingsSheet(
+                    settings = state.aiSettings,
+                    onChange = onAiSettingsChange,
+                    onOpenOnlineAi = { openSettingsPage(ShelfSettingsPage.OnlineAi) },
+                    onDismiss = dismiss
+                )
+                ShelfSettingsPage.OnlineAi -> OnlineAiSettingsSheet(state.aiSettings, onAiSettingsChange, dismiss)
+                ShelfSettingsPage.Review -> ReviewSettingsSheet(
+                    preset = state.reviewPreset,
+                    custom = state.customReview,
+                    reminders = state.reminders,
+                    onChangePreset = onReviewModeChange,
+                    onChangeCustom = onCustomReviewChange,
+                    onChangeReminders = onRemindersChange,
+                    onDismiss = dismiss
+                )
+                ShelfSettingsPage.Updates -> UpdateSheet(
+                    update = update,
+                    onDismiss = dismiss,
+                    onCheckNow = onCheckForUpdate,
+                    onAutoCheckChange = onAutoCheckChange,
+                    onDownload = onDownloadUpdate,
+                    onCancelDownload = onCancelUpdateDownload,
+                    onRollbackPatch = onRollbackNativeUpdate,
+                    onOpenDownloadSource = { openSettingsPage(ShelfSettingsPage.DownloadSources) }
+                )
+                ShelfSettingsPage.DownloadSources -> DownloadSourceSheet(
+                    update = update,
+                    onDismiss = dismiss,
+                    onSourceChange = onReleaseSourceChange,
+                    sourceChangeEnabled = !state.packs.installing,
+                    onUbuntuMirrorChange = onUbuntuMirrorChange
+                )
+            }
+        }
     }
-
-    if (showPacksSheet) {
-        PacksSheet(
-            state = state.packs,
-            onInstall = onInstallPack,
-            onSetActiveDictionary = onSetActiveDictionary,
-            onUninstall = onUninstallPack,
-            onVerify = onVerifyPack,
-            onCleanResiduals = onCleanPackResiduals,
-            onLoadRemotePacks = onLoadRemotePacks,
-            onInstallRemotePack = onInstallRemotePack,
-            onCancelRemotePacks = onCancelRemotePacks,
-            onDismiss = { showPacksSheet = false }
-        )
-    }
-
-    if (showAppearanceSheet) {
-        ShelfAppearanceSheet(
-            appearance = shelfAppearance,
-            onAppearanceChange = { next ->
-                shelfAppearance = next
-                ShelfAppearance.save(context, next)
-            },
-            animSpeed = uiAnimSpeed,
-            onAnimSpeedChange = onAnimSpeedChange,
-            onReaderThemeChange = onReaderThemeChanged,
-            onSkinChange = onSkinChanged,
-            onDismiss = { showAppearanceSheet = false }
-        )
-    }
-
 
     // ── 信息 / 确认类（ShelfDialogs.kt） ─────────────────────────────
     state.message?.let {
@@ -685,41 +676,7 @@ internal fun BookshelfScreen(
         )
     }
 
-    if (showUpdateSheet) {
-        UpdateSheet(
-            update = update,
-            onDismiss = { showUpdateSheet = false },
-            onCheckNow = onCheckForUpdate,
-            onAutoCheckChange = onAutoCheckChange,
-            onUbuntuMirrorChange = onUbuntuMirrorChange,
-            onDownload = onDownloadUpdate,
-            onCancelDownload = onCancelUpdateDownload,
-            onRollbackPatch = onRollbackNativeUpdate,
-            onSourceChange = onReleaseSourceChange,
-            sourceChangeEnabled = !state.packs.installing
-        )
-    }
 
-    if (showAiDrawer) {
-        AiDrawerSheet(
-            books = state.books,
-            aiSettings = state.aiSettings,
-            onAiSettingsChange = onAiSettingsChange,
-            onLoadGlossary = onLoadGlossary,
-            onAddGlossary = onAddGlossary,
-            onUpdateGlossary = onUpdateGlossary,
-            onRemoveGlossary = onRemoveGlossary,
-            onDismiss = { showAiDrawer = false }
-        )
-    }
-
-    rosterBook?.let { book ->
-        ShelfRosterSheet(
-            book = book,
-            books = state.books,
-            onDismiss = { rosterBook = null }
-        )
-    }
 }
 
 

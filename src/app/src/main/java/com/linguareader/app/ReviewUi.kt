@@ -84,14 +84,7 @@ internal fun ReviewSheet(
     }
 }
 
-/**
- * 复习设置弹层（F-138 / F-137）：三个内置节奏 + 一个自定义编辑器
- * （在示意性遗忘曲线上选一个点）；提醒渠道彼此独立可关。
- *
- * P3 迁移：外壳换成 [LinguaSheet]，提醒行换成 [SettingRow]，分区标题换成 [SectionHeader]，
- * 按钮换成 [LinguaTextButton]，样式一律取 [LocalDesignTokens]。
- * **通知权限流程、预设与提醒的联动规则、持久化语义零改动**——那些逻辑留在本外壳里。
- */
+/** 复习节奏与提醒渠道分别保存；仅在用户开启系统通知时请求权限。 */
 @Composable
 internal fun ReviewSettingsSheet(
     preset: ReviewMode?,
@@ -103,22 +96,9 @@ internal fun ReviewSettingsSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var pendingMode by remember { mutableStateOf<ReviewMode?>(null) }
     var editingCustom by remember { mutableStateOf(preset == null) }
     var pendingNotificationToggle by remember { mutableStateOf(false) }
     var notificationDenied by remember { mutableStateOf(false) }
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        pendingMode?.let { selected ->
-            onChangePreset(selected)
-            onChangeReminders(
-                if (granted) selected.defaultReminders()
-                else selected.defaultReminders().copy(notifications = false)
-            )
-        }
-        pendingMode = null
-    }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -145,20 +125,6 @@ internal fun ReviewSettingsSheet(
         }
     }
 
-    fun selectPreset(selected: ReviewMode) {
-        val wantsNotifications = selected.defaultReminders().notifications
-        if (wantsNotifications && Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            pendingMode = selected
-            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            onChangePreset(selected)
-            onChangeReminders(selected.defaultReminders())
-        }
-    }
-
     LinguaSheet(
         onDismiss = onDismiss,
         // 内容体自带显式 Spacer 排布（迁移前就是这样，密集的设置行之间不另加块间距），
@@ -171,7 +137,7 @@ internal fun ReviewSettingsSheet(
             reminders = reminders,
             editingCustom = editingCustom,
             notificationDenied = notificationDenied,
-            onSelectPreset = { selectPreset(it) },
+            onSelectPreset = onChangePreset,
             onToggleNotification = { toggleNotification(it) },
             onChangeReminders = onChangeReminders,
             onChangeCustom = onChangeCustom,

@@ -17,8 +17,8 @@ internal object UiTags {
     const val SHELF_IMPORT = "shelf:import"
     /** 书架顶栏「生词本」动作。 */
     const val SHELF_VOCABULARY = "shelf:vocabulary"
-    /** 书架顶栏「AI 中心」动作。 */
-    const val SHELF_AI_CENTER = "shelf:ai_center"
+    /** 书架顶栏「设置」动作。 */
+    const val SHELF_SETTINGS = "shelf:settings"
     /** 书卡网格容器（判断「有书」用它，别数文案）。 */
     const val SHELF_GRID = "shelf:grid"
     /** 空书架引导页。 */
