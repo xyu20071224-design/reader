@@ -3,9 +3,11 @@ package com.linguareader.app.data
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.linguareader.shared.data.replaceFileAtomically
 import com.linguareader.shared.sync.BookSourceFile
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 
 /** Shared helpers for every book-format importer. */
 object ImportSupport {
@@ -27,23 +29,28 @@ object ImportSupport {
             }
         }
         val temp = File.createTempFile("import-", ".tmp", context.cacheDir)
-        val input = context.contentResolver.openInputStream(uri)
-            ?: throw IllegalArgumentException("无法读取所选文件")
-        input.use { source ->
-            temp.outputStream().use { output ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                var written = 0L
-                while (true) {
-                    val read = source.read(buffer)
-                    if (read <= 0) break
-                    written += read
-                    require(written <= MAX_SOURCE_BYTES) { "文件超过 500MB 限制" }
-                    output.write(buffer, 0, read)
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IllegalArgumentException("无法读取所选文件")
+            input.use { source ->
+                temp.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var written = 0L
+                    while (true) {
+                        val read = source.read(buffer)
+                        if (read <= 0) break
+                        written += read
+                        require(written <= MAX_SOURCE_BYTES) { "文件超过 500MB 限制" }
+                        output.write(buffer, 0, read)
+                    }
                 }
             }
+            require(temp.length() > 0) { "文件内容为空" }
+            return temp
+        } catch (error: Throwable) {
+            temp.delete()
+            throw error
         }
-        require(temp.length() > 0) { "文件内容为空" }
-        return temp
     }
 
     /** SAF 文档声明的字节数；provider 不提供时返回 null（调用方需自行兜底）。 */
@@ -86,18 +93,20 @@ object ImportSupport {
      * 尽力而为：留存失败（如存储不足）只影响「能否上传」，**绝不能让导入失败**。
      * 文件在书目录内，删书时随 [com.linguareader.shared.data.BookScopedStore] 整体清理。
      */
-    fun retainSource(book: Book, source: File): Boolean {
+    fun retainSource(book: Book, source: File, consumeCopy: Boolean = false): Boolean {
         if (!source.isFile || source.length() == 0L) return false
         return runCatching {
             val dir = File(book.extractedDir)
             if (!dir.isDirectory) return@runCatching false
             val target = File(dir, BookSourceFile.fileNameFor(book.sourceFormat))
-            val temp = File(dir, target.name + ".tmp")
-            source.copyTo(temp, overwrite = true)
-            var moved = temp.renameTo(target)
-            if (!moved && target.delete()) moved = temp.renameTo(target)
-            if (!moved) temp.delete()
-            moved
+            val temp = File(dir, ".source-" + UUID.randomUUID() + ".tmp")
+            try {
+                if (!consumeCopy || !source.renameTo(temp)) source.copyTo(temp, bufferSize = 64 * 1024)
+                replaceFileAtomically(temp, target)
+                true
+            } finally {
+                temp.delete()
+            }
         }.getOrDefault(false)
     }
 

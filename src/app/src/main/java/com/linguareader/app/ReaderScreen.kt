@@ -126,6 +126,7 @@ import com.linguareader.app.reader.LocusOrigin
 import com.linguareader.app.reader.ReaderBackAction
 import com.linguareader.app.reader.ReaderContentsSheet
 import com.linguareader.app.reader.ReaderController
+import androidx.compose.material.icons.filled.PictureAsPdf
 import com.linguareader.app.reader.ReaderLookupSession
 import com.linguareader.app.reader.ReaderLookupSheet
 import com.linguareader.app.reader.ReaderOverlays
@@ -182,6 +183,11 @@ private val WordLookupSaver = Saver<WordLookup?, List<Any>>(
 private val ReaderPositionSaver = Saver<ReaderPosition, List<Any>>(
     save = { it.toSaveList() },
     restore = { values -> ReaderPosition.fromSaveList(values) }
+)
+
+private val ReaderLinkHistorySaver = Saver<MutableList<ReaderPosition>, ArrayList<ArrayList<Any>>>(
+    save = { history -> ArrayList(history.map { ArrayList(it.toSaveList()) }) },
+    restore = { saved -> saved.map { ReaderPosition.fromSaveList(it) }.toMutableList() }
 )
 
 /**
@@ -265,6 +271,10 @@ internal fun ReaderScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val controller = remember { ReaderController() }
+    var originalPdfPage by rememberSaveable(book.id) { mutableStateOf<Int?>(null) }
+    originalPdfPage?.let { page ->
+        com.linguareader.app.reader.PdfOriginalDialog(book, page) { originalPdfPage = null }
+    }
     val density = LocalDensity.current.density
     // 设计 token：本屏只用来取「布局/间距/图标尺寸」。
     // **配色不在这里取**——顶栏 Paper 来自外壳调色板，底栏/听书条来自 ReaderTheme，
@@ -301,6 +311,15 @@ internal fun ReaderScreen(
                 locusAnchor = book.locusAnchor
             )
         )
+    }
+    var pendingFragment by rememberSaveable(book.id) { mutableStateOf<String?>(null) }
+    val linkHistory = rememberSaveable(book.id, saver = ReaderLinkHistorySaver) { mutableListOf<ReaderPosition>() }
+    val chapterPaths by remember(book.extractedDir, book.chapters) {
+        lazy(LazyThreadSafetyMode.NONE) {
+            book.chapters.mapIndexed { index, chapter ->
+                File(book.extractedDir, chapter.relativePath).absolutePath to index
+            }.toMap()
+        }
     }
     var overlays by rememberSaveable(stateSaver = ReaderOverlaysSaver) {
         mutableStateOf(ReaderOverlays())
@@ -405,10 +424,34 @@ internal fun ReaderScreen(
             keepScrollMode = keepScrollMode
         ) ?: return
         // 先把旧章的进度落盘，再换位置。
+        pendingFragment = null
         flushProgressAsync()
         position = next
         if (ttsForThisBook && !fromTts) {
             TtsPlaybackController.onReaderChapterSelected(book.id, index)
+        }
+    }
+
+    fun navigateTo(index: Int, fragment: String) {
+        if (index == position.chapter) {
+            if (fragment.isEmpty()) controller.jumpToPage(0) else controller.scrollToFragment(fragment)
+        } else {
+            selectChapter(index, keepScrollMode = true)
+            pendingFragment = fragment.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    fun backFromLinkOrClose() {
+        val previous = linkHistory.removeLastOrNull()
+        if (previous == null) {
+            closeWithFlush()
+        } else if (previous.chapter != position.chapter) {
+            selectChapter(previous.chapter)
+            position = previous
+        } else if (previous.locusBlock >= 0) {
+            controller.scrollToLocus(previous.locusBlock, previous.locusOffset, previous.locusAnchor)
+        } else {
+            controller.jumpToPage(previous.page)
         }
     }
 
@@ -520,7 +563,7 @@ internal fun ReaderScreen(
         when (back.action) {
             ReaderBackAction.DismissLookup -> lookup = null
             ReaderBackAction.CloseSheet -> Unit
-            ReaderBackAction.LeaveReader -> closeWithFlush()
+            ReaderBackAction.LeaveReader -> backFromLinkOrClose()
         }
     }
 
@@ -610,8 +653,21 @@ internal fun ReaderScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag(UiTags.READER_PAGE),
+                onBookLink = { uri ->
+                    val target = uri.path?.let(chapterPaths::get)
+                    if (target != null) {
+                        if (linkHistory.size == 32) linkHistory.removeAt(0)
+                        linkHistory.add(position)
+                        navigateTo(target, uri.fragment.orEmpty())
+                    }
+                    target != null
+                },
                 onReady = { page, count ->
                     position = position.onReady(page, count)
+                    pendingFragment?.let {
+                        pendingFragment = null
+                        controller.scrollToFragment(it)
+                    }
                     // 落位后立刻取一次锚点：老书（没有锚点）在这里完成迁移，
                     // 新书则把「重排后的真实位置」写回，供下次还原。
                     refreshLocusDelayed()
@@ -690,7 +746,7 @@ internal fun ReaderScreen(
                         .testTag(UiTags.READER_TOP_BAR),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = ::closeWithFlush) {
+                    IconButton(onClick = ::backFromLinkOrClose) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.reader_back),
@@ -707,6 +763,14 @@ internal fun ReaderScreen(
                         fontWeight = FontWeight.Medium,
                         color = Ink
                     )
+                    if (book.sourceFormat == "pdf") {
+                        IconButton(onClick = { controller.readPdfPage { originalPdfPage = it ?: -1 } }) {
+                            Icon(
+                                androidx.compose.material.icons.Icons.Filled.PictureAsPdf,
+                                stringResource(R.string.pdf_open_original), tint = InkSoft
+                            )
+                        }
+                    }
                     if (reminders.toolbarBadge && dueWords.isNotEmpty()) {
                         // BUG-032 余项（Q1-t05）：复习牌组给**全部**到期词。
                         // 原先 take(sessionMaxWords) 让卡片分母恒为 5，用户看到「1/5」
@@ -925,7 +989,13 @@ internal fun ReaderScreen(
             book = book,
             currentChapter = position.chapter,
             onSelect = {
-                selectChapter(it)
+                linkHistory.clear()
+                navigateTo(it, "")
+                overlays = overlays.copy(contents = false)
+            },
+            onSelectSection = { index, fragment ->
+                linkHistory.clear()
+                navigateTo(index, fragment)
                 overlays = overlays.copy(contents = false)
             },
             onDismiss = { overlays = overlays.copy(contents = false) }

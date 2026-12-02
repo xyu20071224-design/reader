@@ -1091,6 +1091,27 @@ internal object ReaderCoreJs {
             return true;
           };
 
+          window.lrScrollToFragment = function(fragment) {
+            const target = document.getElementById(fragment) || document.getElementsByName(fragment)[0];
+            if (!target) return false;
+            const blocks = ttsBlocks();
+            for (let i = 0; i < blocks.length; i++) {
+              const el = blocks[i].el;
+              if (el === target || target.contains(el)) return window.lrScrollToLocus(i, 0, 'exact', 'jump');
+              if (el.contains(target)) {
+                const prefix = document.createRange();
+                prefix.selectNodeContents(el);
+                prefix.setEndBefore(target);
+                const offset = prefix.toString().replace(/\s+/g, ' ').trimStart().length;
+                return window.lrScrollToLocus(i, offset, 'exact', 'jump');
+              }
+              if (target.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) {
+                return window.lrScrollToLocus(i, 0, 'exact', 'jump');
+              }
+            }
+            return false;
+          };
+
           // 「回到朗读处」：把视口挪回正在朗读的那一句，并立刻结束用户接管窗口。
           // 复用 lrScrollToLocus 的落位机器——回到朗读处也是一次用户主动的位置
           // 变更，所以锚点跟着走，之后重排/落盘的阅读进度就是朗读处本身。

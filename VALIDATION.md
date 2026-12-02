@@ -4170,3 +4170,30 @@ FB2 导入回归覆盖内嵌图片、表格、重复图片引用、旧书重导�
 Windows Android JVM 首轮运行 961 项（23 失败、2 跳过），Lint 为 0 错误、107 条警告。同环境在 `c0975aa` 上复跑涉及的 14 个测试类，22 个同名失败可以重现，另有一个主线资源包失败项在合并版通过。合并版独有的失败是仪器测试文案扫描遗漏资源引用，GitHub Linux JVM 的首轮报告也只有这一项失败。扫描现覆盖直接使用的字符串资源和测试中的字面量。
 
 两份代码各用同一份人工核准样本回放，核准标准原样保留。两版均有 s30、s37、s39、s64 四条偏离既有句级核准，逐条比较，这四项在主线和合并版显示的中文及段落级别完全一致。其他定向验证中，合并版的对齐、查询、相邻句和合成样本共 57 项全部通过。
+
+## 2026-12-03　Android 五种格式的重导、导航与图片性能
+
+对照基线为 `24f0766`。使用仓库自带的 JDK 17、Android SDK 35、离线 Gradle 和 `-PverifyBuild`。设备使用项目 AVD 目录中的 `lr35` 副本，通过 `adb -s emulator-5582` 安装 APK 和运行 AndroidJUnitRunner。图片对照在同一台模拟器切换基线 APK 与修复版 APK，使用相同的文档生成器、导入路径和测量用例。
+
+Windows 首轮整合验证运行 `:shared:test :app:testDebugUnitTest :desktopApp:test :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`。共享 JVM 共 1,069 项，4 项失败、8 项跳过。Android JVM 共 963 项，64 项失败、26 项跳过。相同工具链下在主线分别运行 1,057 项和 961 项，逐条比对失败测试的类名和方法名，两组失败清单分别完全一致。失败包含符号链接权限、Robolectric 下的文件替换和 Windows 截图差异。桌面 101 项全部通过。
+
+最终共享 JVM 定向复跑共 47 项，覆盖四类共享导入器、重导时保留阅读与听书状态、旧版 EPUB 迁移、译本侧车、图表、格式识别、研究语料的 EPUB 提取和阅读器脚本基准，全部通过。
+
+Android 最终定向 JVM 测试共 16 项，PDF 导入 8 项、DOCX 入口 2 项、随书译本 1 项、长文本翻译 5 项全部通过。测试进程使用较短的临时路径，消除了 Windows Robolectric 打开长路径 SQLite 文件的失败。`:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 成功，Lint 报告 0 错误、110 条警告。
+
+Android 15、WebView 124.0.6367.219 上的 7 项功能验收耗时 15.764 秒，全部通过：
+
+- PDF 从第二章打开第 2 张原页，可见矢量图形，缩放和翻页后返回时保留正文位置。
+- EPUB 目录跨章打开指定小节；FB2 从注号进入注释再返回原处。
+- FB2 插图和表格在书架重开后可见；分页与滚动模式下插图均适配视口。
+- Word 原生柱状图显示不同高度的柱形，表格同时显示对应的数值。
+- 按同步下载入口重导 UTF-16 TXT 后，分行以及阅读、听书和译本状态保留。
+
+图片性能用例 `ReaderAcceptanceTest#docxImageImportAndVisibleReopen` 使用 4,723,616 字节的 DOCX，内含 32 张不同的 640×360 JPEG，每张被引用两次。两版各预热一次，再各测六次，以不同的源文件哈希测首次导入。重开从点击书架到首图完成解码、位于视口且收到 WebView 可见帧回调。正式测量时本机未运行 Gradle 构建。
+
+| 同机测试中位数 | 基线 | 修复版 | 耗时变化 |
+| --- | ---: | ---: | ---: |
+| 首次导入 | 95.5 ms | 56.5 ms | −40.8% |
+| 书架重开至首图显示 | 259.5 ms | 235 ms | −9.4% |
+
+基线六轮导入耗时为 145、73、84、119、107、74 ms，重开为 293、272、263、256、234、236 ms。修复版导入为 57、57、57、56、55、48 ms，重开为 233、266、293、236、234、234 ms。两组数字仅描述这份样本和这台模拟器。原始输出保存在本机 `artifacts/android-format-fidelity-20261203/` 下的 `baseline-idle-images.log`、`candidate-idle-images.log` 和 `final-device.log`，同目录的 `pdf-original-page.png` 是设备截取的 PDF 原页。

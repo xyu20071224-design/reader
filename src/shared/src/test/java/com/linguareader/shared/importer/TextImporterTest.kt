@@ -9,6 +9,32 @@ import kotlin.test.assertTrue
 
 class TextImporterTest {
     @Test
+    fun hardWrappedProseReflowsButVerseAndDialogueKeepTheirLines() {
+        val prose = "The railway station was quiet and the platforms were empty even after the first train arrived. " +
+            "The station master stood at the door and watched as three passengers slowly walked across the bridge."
+        val lines = mutableListOf("")
+        for (word in prose.split(' ')) {
+            if (lines.last().length + word.length + 1 > 54) lines.add("")
+            lines[lines.lastIndex] = if (lines.last().isEmpty()) word else lines.last() + " " + word
+        }
+        val wrapped = lines.joinToString("\n") + "\n\nAbove the hill\na small bird sings\n\n\"Who's there?\"\n\"A friend.\""
+        val html = textToXhtml("", wrapped, preserveLineBreaks = true)
+        assertTrue("<p>$prose</p>" in html)
+        assertTrue("Above the hill<br/>\na small bird sings" in html)
+        assertTrue("there?&quot;<br/>\n&quot;A friend." in html)
+    }
+
+    @Test
+    fun stepsRemainProseAndPrintedLinesSurviveImport() {
+        val sample = "Chapter I\nInstructions\n1. Open the book\n2. Close the book\n\n\"First speaker.\"\n\"Second speaker.\""
+        assertEquals(listOf("Chapter I"), splitChapters(sample).map { it.first })
+        assertEquals(1, splitChapters("1. Sit down\n\n2. Stand up\n\nThen continue.").size)
+        val html = textToXhtml("", splitChapters(sample).single().second, preserveLineBreaks = true)
+        assertTrue("book<br/>\n2. Close" in html)
+        assertTrue("&quot;First speaker.&quot;<br/>\n&quot;Second speaker.&quot;" in html)
+    }
+
+    @Test
     fun splitChaptersRecognizesCommonTitlePatterns() {
         val text = "Chapter 1: The Start\nHello world.\n\n第一章 新的开始\n第二段。\n\n3. Third Chapter\nThird body."
         val chapters = splitChapters(text)

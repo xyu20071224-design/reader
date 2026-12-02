@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -62,7 +61,8 @@ internal fun ReaderContentsSheet(
     book: Book,
     currentChapter: Int,
     onSelect: (Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onSelectSection: (Int, String) -> Unit = { i, _ -> onSelect(i) }
 ) {
     LinguaSheet(
         onDismiss = onDismiss,
@@ -74,7 +74,8 @@ internal fun ReaderContentsSheet(
         ContentsBody(
             book = book,
             currentChapter = currentChapter,
-            onSelect = onSelect
+            onSelect = onSelect,
+            onSelectSection = onSelectSection
         )
     }
 }
@@ -95,7 +96,8 @@ internal fun ContentsBody(
     book: Book,
     currentChapter: Int,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSelectSection: (Int, String) -> Unit = { i, _ -> onSelect(i) }
 ) {
     val t = LocalDesignTokens.current
     // ⚠️ 高度上限必须保留：迁移前是 `LazyColumn(Modifier.fillMaxHeight(.72f))`。
@@ -109,23 +111,28 @@ internal fun ContentsBody(
             .fillMaxHeight(ContentsMaxHeightFraction)
             .testTag(UiTags.READER_CONTENTS_SHEET)
     ) {
-        itemsIndexed(book.chapters) { index, chapter ->
-            Row(
-                Modifier.fillMaxWidth()
-                    .clickable { onSelect(index) }
-                    .defaultMinSize(minHeight = t.controlHeight)
-                    .padding(vertical = t.spacing.s)
-            ) {
-                // 序号作为标题文本一部分渲染（书源标题常不带编号，
-                // 纯序号列太淡易被当成没有序号）。
-                Text(
-                    "${index + 1}. ${chapter.title}",
-                    color = if (index == currentChapter) Accent else Ink,
-                    style = t.typography.body,
-                    fontWeight = if (index == currentChapter) FontWeight.Bold else FontWeight.Normal
-                )
+        book.chapters.forEachIndexed { chapterIndex, chapter ->
+            val sections = chapter.sections
+            items(maxOf(1, sections.size)) { sectionIndex ->
+                val section = sections.getOrNull(sectionIndex)
+                val number = if (sections.size > 1) "${chapterIndex + 1}.${sectionIndex + 1}" else "${chapterIndex + 1}"
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable {
+                            if (section == null) onSelect(chapterIndex) else onSelectSection(chapterIndex, section.fragment)
+                        }
+                        .defaultMinSize(minHeight = t.controlHeight)
+                        .padding(vertical = t.spacing.s)
+                ) {
+                    Text(
+                        "$number. ${section?.title ?: chapter.title}",
+                        color = if (chapterIndex == currentChapter) Accent else Ink,
+                        style = t.typography.body,
+                        fontWeight = if (chapterIndex == currentChapter) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+                SheetDivider()
             }
-            SheetDivider()
         }
     }
 }

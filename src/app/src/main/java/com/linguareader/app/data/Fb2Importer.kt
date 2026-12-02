@@ -18,7 +18,7 @@ class Fb2Importer(
         try {
             val book = com.linguareader.shared.importer.Fb2Importer(booksDir)
                 .import(source, ImportSupport.baseName(context, uri))
-            ImportSupport.retainSource(book, source)
+            ImportSupport.retainSource(book, source, consumeCopy = true)
             return book
         } finally {
             source.delete()
