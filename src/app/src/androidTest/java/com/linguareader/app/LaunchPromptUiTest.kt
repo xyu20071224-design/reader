@@ -44,15 +44,19 @@ class LaunchPromptUiTest {
 
     @Test
     fun updateDialogShowsOneTimeReleaseNotes() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val note = updateNoteFor(5, "1.2.0")
         composeRule.setContent {
             LaunchPromptDialog(
-                prompt = LaunchPromptUi.UpdatePrompt(updateNoteFor(5, "1.2.0")),
+                prompt = LaunchPromptUi.UpdatePrompt(note),
                 onDismiss = {}
             )
         }
 
-        composeRule.onNodeWithText("版本更新 1.2.0").assertIsDisplayed()
-        composeRule.onNodeWithText("知道了").assertIsDisplayed()
-        composeRule.onNodeWithText("· 新增深夜时段", substring = true).assertExists()
+        composeRule.onNodeWithText(context.getString(R.string.launch_update_note_title, note.versionName)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.common_got_it)).assertIsDisplayed()
+        for (item in note.items) {
+            composeRule.onNodeWithText("· " + context.getString(item), substring = true).assertExists()
+        }
     }
 }

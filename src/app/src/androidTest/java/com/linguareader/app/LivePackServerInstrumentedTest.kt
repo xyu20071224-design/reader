@@ -15,7 +15,7 @@ import android.telephony.TelephonyManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -381,12 +381,13 @@ class LivePackServerInstrumentedTest {
     private fun readyShelf(scenario: ActivityScenario<MainActivity>, viewModel: AppViewModel) {
         compose.waitUntil(20_000) { !viewModel.state.value.loading }
         scenario.onActivity { viewModel.dismissLaunchPrompt() }
-        compose.onNodeWithContentDescription(context.getString(R.string.storage_title)).assertIsDisplayed()
+        compose.onNodeWithTag(UiTags.SHELF_SETTINGS).assertIsDisplayed()
     }
     private fun openResourcePage() {
-        compose.onNodeWithContentDescription(context.getString(R.string.storage_title)).performClick()
+        compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
+        compose.onNodeWithText(context.getString(R.string.settings_storage)).performScrollTo().performClick()
         compose.onNodeWithText(context.getString(R.string.storage_packs_manage)).assertIsDisplayed().performClick()
-        compose.waitUntil(15_000) { compose.onAllNodesWithText(context.getString(R.string.packs_title)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithText(context.getString(R.string.packs_install)).fetchSemanticsNodes().isNotEmpty() }
     }
     private fun assertInstalledRow(viewModel: AppViewModel) {
         val item = viewModel.state.value.packs.items.single { it.packId == "ecdict" && it.active }

@@ -100,7 +100,7 @@ class PackVoiceFallbackUiInstrumentedTest {
                 provideLinguaTheme(SkinBuiltIns.light) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                         MultiVoiceSection(CloudTtsSettings(mode = TtsEngineMode.MIMO, multiVoiceEnabled = true),
-                            onSettingsChange = {}, books = listOf(book), preselectedBook = book)
+                            preselectedBook = book)
                     }
                 }
             }

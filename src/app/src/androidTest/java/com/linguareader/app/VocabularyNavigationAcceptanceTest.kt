@@ -1,6 +1,12 @@
 package com.linguareader.app
 
 import android.os.Process
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -40,26 +46,48 @@ class VocabularyNavigationAcceptanceTest {
 
     @Test
     fun vocabularyHidesEveryBookshelfOnlyActionAndKeepsItsOwnActions() {
-        val update = compose.runOnIdle { viewModel.state.value.update }
-        val updateDescription = if (update.updateAvailable) {
-            compose.activity.getString(R.string.update_available_title, update.info?.versionName.orEmpty())
-        } else text(R.string.update_sheet_title)
-        val descriptions = listOf(
-            text(R.string.sync_entry), text(R.string.storage_title),
-            text(R.string.shelf_appearance_title), updateDescription
-        )
-        // 正对照：先证明这些是当前书架的真实动作，再验证进入生词本后完全移除。
-        compose.onNodeWithTag(UiTags.SHELF_IMPORT).assertExists()
-        compose.onNodeWithTag(UiTags.SHELF_AI_CENTER).assertExists()
-        descriptions.forEach { compose.onNodeWithContentDescription(it).assertExists() }
+        listOf(UiTags.SHELF_IMPORT, UiTags.SHELF_SETTINGS, UiTags.SHELF_VOCABULARY).forEach { tag ->
+            compose.onNodeWithTag(tag).assertWidthIsAtLeast(48.dp)
+        }
+        listOf(R.string.sync_entry, R.string.storage_title, R.string.shelf_appearance_title).forEach { id ->
+            compose.onNodeWithContentDescription(text(id)).assertDoesNotExist()
+        }
 
         openVocabulary()
 
         compose.onNodeWithTag(UiTags.SHELF_IMPORT).assertDoesNotExist()
-        compose.onNodeWithTag(UiTags.SHELF_AI_CENTER).assertDoesNotExist()
-        descriptions.forEach { compose.onNodeWithContentDescription(it).assertDoesNotExist() }
+        compose.onNodeWithTag(UiTags.SHELF_SETTINGS).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.common_review)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.vocab_export)).assertIsDisplayed()
+    }
+
+    @Test
+    fun resourcePacksReturnToStorageThenSettingsThenBookshelf() {
+        compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
+        compose.onNodeWithText(text(R.string.settings_storage)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.storage_packs_manage)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.packs_install)).assertIsDisplayed()
+        Espresso.pressBack()
+        compose.onNodeWithText(text(R.string.packs_install)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.storage_packs_manage)).assertIsDisplayed()
+        Espresso.pressBack()
+        compose.onNodeWithText(text(R.string.settings_storage)).assertIsDisplayed()
+        Espresso.pressBack()
+        compose.onNodeWithTag(UiTags.SHELF_SETTINGS).assertIsDisplayed()
+    }
+
+    @Test
+    fun syncDetailsReturnToTheSameSettingsDraftAndScrollPosition() {
+        compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
+        compose.onNodeWithText(text(R.string.sync_entry)).performScrollTo().performClick()
+        compose.onNode(hasSetTextAction() and hasText(text(R.string.sync_username_label)))
+            .performTextReplacement("draft-user")
+        compose.onNodeWithText(text(R.string.sync_detail_entry)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.sync_detail_title)).assertIsDisplayed()
+        Espresso.pressBack()
+        compose.onNodeWithText(text(R.string.sync_detail_title)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.sync_detail_entry)).assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("draft-user")).assertExists()
     }
 
     @Test

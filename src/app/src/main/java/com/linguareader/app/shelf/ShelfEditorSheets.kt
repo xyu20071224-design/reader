@@ -5,7 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,7 +19,6 @@ import com.linguareader.app.MultiVoiceSection
 import com.linguareader.app.components.LinguaSheet
 import com.linguareader.app.data.Book
 import com.linguareader.app.tts.CloudTtsSettings
-import com.linguareader.app.tts.TtsPlaybackController
 
 /**
  * 该书的多角色/角色管理弹层（方向 A）：书卡「角色」入口打开，复用 [MultiVoiceSection]。
@@ -30,29 +32,30 @@ import com.linguareader.app.tts.TtsPlaybackController
 @Composable
 internal fun ShelfRosterSheet(
     book: Book,
-    books: List<Book>,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenListeningSettings: () -> Unit
 ) {
     val context = LocalContext.current
+    var voiceSettings by remember(context) { mutableStateOf(CloudTtsSettings.load(context)) }
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences(CloudTtsSettings.PREFS, Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            voiceSettings = CloudTtsSettings.load(context)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     // 外壳换成统一弹层 LinguaSheet（纸色 / 圆角 / 拖柄 / 底部留白一并统一）。
-    LinguaSheet(onDismiss = onDismiss, contentArrangement = Arrangement.Top) {
+    LinguaSheet(onDismiss = onDismiss, title = book.title, contentArrangement = Arrangement.Top) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
         ) {
-            var settings by remember(book.id) {
-                mutableStateOf(CloudTtsSettings.load(context))
-            }
             MultiVoiceSection(
-                settings = settings,
-                onSettingsChange = { next ->
-                    settings = next
-                    CloudTtsSettings.save(context, next)
-                    TtsPlaybackController.onCloudSettingsChanged(context)
-                },
-                books = books,
-                preselectedBook = book
+                settings = voiceSettings,
+                preselectedBook = book,
+                onOpenListeningSettings = onOpenListeningSettings
             )
         }
     }

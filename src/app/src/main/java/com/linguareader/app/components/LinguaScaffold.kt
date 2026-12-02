@@ -90,7 +90,7 @@ fun LinguaScaffold(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (onBack != null) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(t.iconSize)) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(t.controlHeight)) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             // 返回箭头是图标不是文字，用 inkSoft 与标题拉开层级
@@ -155,7 +155,7 @@ fun LinguaTopBarAction(
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.size(t.iconSize)
+        modifier = modifier.size(t.controlHeight)
     ) {
         Box(contentAlignment = Alignment.TopEnd) {
             Icon(
@@ -176,4 +176,3 @@ fun LinguaTopBarAction(
         }
     }
 }
-

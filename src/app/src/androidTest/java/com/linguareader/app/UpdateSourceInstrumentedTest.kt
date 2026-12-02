@@ -3,7 +3,8 @@ package com.linguareader.app
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -40,7 +41,9 @@ class UpdateSourceInstrumentedTest {
                         }
                     }
                 }
-                compose.onNodeWithContentDescription(context.getString(R.string.update_sheet_title)).performClick()
+                compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
+                compose.onNodeWithText(context.getString(R.string.settings_updates)).performScrollTo().performClick()
+                compose.onNodeWithText(context.getString(R.string.download_sources_title)).performScrollTo().performClick()
                 editSource()
                 compose.onNodeWithText(context.getString(R.string.update_source_mirror)).performClick()
                 compose.onNodeWithText(context.getString(R.string.update_source_catalog)).performTextInput("http://mirror.example/catalog.json")

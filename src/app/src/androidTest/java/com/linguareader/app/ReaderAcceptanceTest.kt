@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
@@ -383,6 +384,26 @@ class ReaderAcceptanceTest {
                 runBlocking { repository.load().none { it.id == unlistedWord } }
             }
             composeRule.onNodeWithText(add).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun backFromReaderPreferencesReturnsToTheSameSettingsRow() {
+        seedBook()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            openBook()
+            composeRule.onNodeWithText("Aa").performClick()
+            for ((entryId, titleId) in listOf(
+                R.string.review_pace_section to R.string.review_settings_title,
+                R.string.tts_settings_title to R.string.tts_settings_title
+            )) {
+                val entry = composeRule.onNodeWithText(context.getString(entryId))
+                entry.performScrollTo().performClick()
+                composeRule.onNodeWithText(context.getString(titleId)).assertIsDisplayed()
+                androidx.test.espresso.Espresso.pressBack()
+                composeRule.onNodeWithText(context.getString(R.string.reader_settings_title)).assertIsDisplayed()
+                entry.assertIsDisplayed()
+            }
         }
     }
 

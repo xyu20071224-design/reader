@@ -51,7 +51,7 @@ class AiSettingsDisclosureTest {
         compose.setContent {
             provideLinguaTheme(SkinBuiltIns.light) {
                 Box(Modifier.fillMaxSize()) {
-                    AiTranslationSettingsBody(settings, { settings = it; store.save(it) }, true)
+                    AiTranslationSettingsBody(settings, { settings = it; store.save(it) }, true, {})
                 }
             }
         }
@@ -138,7 +138,7 @@ class AiSettingsDisclosureTest {
         compose.setContent {
             provideLinguaTheme(SkinBuiltIns.light) {
                 Box(Modifier.fillMaxSize()) {
-                    AiTranslationSettingsBody(AiSettings(enabled = true), {}, false)
+                    AiTranslationSettingsBody(AiSettings(enabled = true), {}, false, {})
                 }
             }
         }

@@ -21,40 +21,7 @@ import com.linguareader.app.data.ReviewReminders
 import com.linguareader.app.res.resolve
 import com.linguareader.app.skin.LocalDesignTokens
 
-/**
- * 复习设置的**内容体**，与 sheet 外壳解耦。
- *
- * ## 职责
- *
- * 画「提醒方式 + 复习节奏」两段设置，把用户操作通过回调交回外壳。
- * **它不申请权限、不写盘、不做预设与提醒的联动**——那些全在
- * [com.linguareader.app.ReviewSettingsSheet]。
- *
- * ## 为什么可以独立
- *
- * 输入是三个值对象（preset / custom / reminders）+ 两个 UI 态 + 五个回调，
- * 没有任何 Android 平台依赖（对比外壳：那边要 `POST_NOTIFICATIONS` 与
- * `rememberLauncherForActivityResult`）。所以它可被渲染台单独画出
- * （见 `ReviewSettingsRenderTest`）。
- *
- * ⚠️ **单独使用时不自带宽度/背景约束**：真实场景继承 `LinguaSheet` 的纸色与留白。
- *
- * ## 🔴 联动规则不在这里
- *
- * 「选某个预设会自动套上它的一套提醒组合」是产品规则（F-137/F-138），
- * 由外壳在 `selectPreset` 里实现。本文件只管画与转交点击，
- * **不要**在这里补默认值逻辑，否则规则会有两个真相。
- */
-/**
- * 复习设置的**内容体**，与 sheet 外壳解耦。
- *
- * 理由同 `UpdateSheetContent`：`ModalBottomSheet` 在渲染台里画不进位图，
- * 抽出来才能做迁移前后的视觉对比。代价也一样——**不再自带宽度/背景约束**，
- * 单独使用时调用方必须补齐（渲染台见 `ReviewSettingsRenderTest`）。
- *
- * 通知权限那套 Activity 副作用留在外壳（[ReviewSettingsSheet]），这里只收状态与回调，
- * 所以它是纯展示、可渲染的。
- */
+/** 提醒渠道和调度节奏分别编辑，系统通知权限由弹层处理。 */
 @Composable
 internal fun ReviewSettingsContent(
     preset: ReviewMode?,
@@ -126,19 +93,12 @@ internal fun ReviewSettingsContent(
             title = stringResource(R.string.review_reminder_manual_title),
             subtitle = stringResource(R.string.review_reminder_manual_desc),
             checked = reminders.manualOnly,
-            // 原实现只处理「打开」：关掉「仅手动」不改任何渠道（各渠道仍是全 off），
-            // 这一行为原样保留。
             onCheckedChange = { enabled ->
-                if (enabled) {
-                    onChangeReminders(
-                        ReviewReminders(
-                            contextHighlight = false,
-                            pausePrompt = false,
-                            toolbarBadge = false,
-                            notifications = false
-                        )
-                    )
-                }
+                onChangeReminders(
+                    if (enabled) ReviewReminders(
+                        contextHighlight = false, pausePrompt = false, toolbarBadge = false, notifications = false
+                    ) else ReviewReminders.DEFAULT
+                )
             }
         )
 
@@ -146,14 +106,7 @@ internal fun ReviewSettingsContent(
         SheetDivider()
         Spacer(Modifier.height(t.spacing.s))
 
-        SectionHeader(text = stringResource(R.string.review_pace_section))
-        Text(
-            text = stringResource(R.string.review_preset_hint),
-            style = t.typography.caption,
-            color = t.colors.inkSoft
-        )
-        Spacer(Modifier.height(t.spacing.m))
-
+        SectionHeader(text = stringResource(R.string.review_schedule_heading))
         ReviewMode.entries.forEach { presetMode ->
             PaceOptionCard(
                 title = stringResource(presetMode.labelRes.resolve()),

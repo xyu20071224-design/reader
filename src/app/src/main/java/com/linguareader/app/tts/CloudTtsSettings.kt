@@ -95,7 +95,7 @@ data class CloudTtsSettings(
 
         /** 设置页可选的上限档位；0 = 不限。 */
         val CACHE_LIMIT_OPTIONS_MB = listOf(256, 512, 1024, 0)
-        private const val PREFS = "cloud_tts_settings"
+        internal const val PREFS = "cloud_tts_settings"
         private const val KEY_MODE = "mode"
         private const val KEY_NETWORK_AI_ENABLED = "network_ai_enabled"
         private const val KEY_SYSTEM_ZH_VOICE = "system_zh_voice"
