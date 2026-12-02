@@ -5,9 +5,12 @@ import com.linguareader.shared.app.PreferencesStore
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.BookScopedStore
 import com.linguareader.shared.data.Chapter
+import com.linguareader.shared.data.ContextualDictionaryEntry
 import com.linguareader.shared.data.LibraryRepository
+import com.linguareader.shared.data.PartOfSpeech
 import com.linguareader.shared.data.SavedWord
 import com.linguareader.shared.data.VocabularyRepository
+import com.linguareader.shared.data.WordLookup
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -63,6 +66,97 @@ class ScopedDeletionProtocolTest {
             sentence = "Fixture", bookId = book.id, bookTitle = book.title, chapterTitle = "One", addedAt = 1,
             updatedAt = at).also { vocabulary.upsert(it) }
         fun owners(): List<BookScopedStore> = listOf(library, vocabulary)
+    }
+
+    @Test fun offlineWordRemovalSurvivesRestartAndDeletesOnlyThatCardOnBothDevices() = runBlocking {
+        val server = Server()
+        val a = Device()
+        val b = Device()
+        val book = a.book()
+        val removed = a.word(book)
+        val keep = a.word(book, id = "keep")
+        a.coordinator(server).sync()
+        b.coordinator(server).sync()
+        a.state.enqueue(listOf(SyncPayloadCodec.savedWordRecord(removed)))
+
+        a.vocabulary.remove(removed.id)
+        val fact = a.state.readOutbox().single()
+        assertTrue(DeletionFacts.blocks(fact, SyncPayloadCodec.savedWordRecord(removed)))
+        assertFalse(fact.payload.getBoolean("bookWide"))
+        assertNull(a.state.deletionCutoff(book.id, book.addedAt))
+        server.capable = false
+        val restarted = Device(a.root)
+        assertThrows(SyncException::class.java) { runBlocking { restarted.coordinator(server).sync() } }
+        assertEquals(fact.key, restarted.state.readOutbox().single().key)
+        server.capable = true
+        restarted.coordinator(server).sync()
+        b.coordinator(server).sync()
+        assertTrue(restarted.state.readOutbox().isEmpty())
+        assertFalse(server.records.containsKey("vocabulary/" + removed.id))
+        assertEquals(listOf(keep.id), b.vocabulary.load().map { it.id })
+
+        val otherSource = removed.copy(bookId = "other-book")
+        val newerEdit = removed.copy(updatedAt = fact.updatedAt + 1)
+        for (word in listOf(otherSource, newerEdit)) {
+            val third = Device()
+            third.vocabulary.upsert(word)
+            third.source.apply(listOf(fact))
+            assertEquals(word, third.vocabulary.load().single())
+        }
+    }
+
+    @Test fun legacyWordWithoutSourceIsRemovedWithoutMaskingAnotherBooksCard() = runBlocking {
+        val a = Device()
+        val server = Server()
+        val json = a.word(a.book()).toJson().apply { remove("bookId") }
+        val legacy = SavedWord.fromJson(json)
+        a.vocabulary.upsert(legacy)
+        a.coordinator(server).sync()
+        val b = Device()
+        b.coordinator(server).sync()
+        a.vocabulary.remove(legacy.id)
+        val fact = a.state.readOutbox().single()
+        assertEquals(DeletionFacts.UNATTRIBUTED_WORD_SCOPE, DeletionFacts.bookId(fact))
+        a.coordinator(server).sync()
+        b.coordinator(server).sync()
+        assertTrue(b.vocabulary.load().isEmpty())
+        val sourced = legacy.copy(bookId = "book-b")
+        b.vocabulary.upsert(sourced)
+        b.source.apply(listOf(fact))
+        assertEquals(sourced, b.vocabulary.load().single())
+    }
+
+    @Test fun wordRecollectedAfterFutureDatedDeleteSurvivesStalePullAndCanBePushed() = runBlocking {
+        val a = Device()
+        val server = Server()
+        val book = a.book()
+        val word = a.word(book, at = System.currentTimeMillis() + 90_000L)
+        a.vocabulary.remove(word.id)
+        val fact = a.state.readOutbox().single()
+        val entry = ContextualDictionaryEntry(word.id, word.id, "", emptyList(), emptyList(), null, PartOfSpeech.NOUN)
+        val lookup = WordLookup(word.id, "", "", 0, 0f, 0f)
+        val recollected = a.vocabulary.save(book, "", lookup, entry).single()
+        assertTrue(recollected.updatedAt > fact.updatedAt)
+        a.source.apply(listOf(fact, SyncPayloadCodec.savedWordRecord(word)))
+        assertEquals(recollected, a.vocabulary.load().single())
+        a.coordinator(server).sync()
+        assertEquals(recollected.updatedAt, server.records.getValue("vocabulary/" + word.id).updatedAt)
+    }
+
+    @Test fun failedLocalWriteRetainsOneDeletionAndChangedCardCannotBeRemovedByOldSelection() = runBlocking {
+        val a = Device()
+        val original = a.word(a.book())
+        val current = a.word(a.book("other"), at = 200)
+        assertThrows(IllegalStateException::class.java) { runBlocking { a.vocabulary.remove(original.id, original) } }
+        assertEquals(current, a.vocabulary.load().single())
+        assertTrue(a.state.readOutbox().isEmpty())
+        val failing = VocabularyRepository(a.context) { _, _ -> throw IOException("cannot replace words") }
+        assertThrows(IOException::class.java) { runBlocking { failing.remove(current.id) } }
+        val fact = a.state.readOutbox().single()
+        assertEquals(current, a.vocabulary.load().single())
+        a.vocabulary.remove(current.id)
+        assertTrue(a.vocabulary.load().isEmpty())
+        assertEquals(fact.updatedAt, a.state.readOutbox().single().updatedAt)
     }
 
     @Test fun threeDevicesKeepOtherBooksSameWordAndRemoteBodiesAndPacks() = runBlocking {

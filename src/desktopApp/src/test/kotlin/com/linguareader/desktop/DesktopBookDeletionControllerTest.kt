@@ -6,6 +6,13 @@ import com.linguareader.shared.data.Chapter
 import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.data.SavedWord
 import com.linguareader.shared.data.VocabularyRepository
+import com.linguareader.shared.sync.AccountSyncSession
+import com.linguareader.shared.sync.InMemorySecretStore
+import com.linguareader.shared.sync.PullPage
+import com.linguareader.shared.sync.PushResult
+import com.linguareader.shared.sync.SyncApi
+import com.linguareader.shared.sync.SyncRecord
+import com.linguareader.shared.sync.SyncSettings
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
@@ -56,6 +63,48 @@ class DesktopBookDeletionControllerTest {
         assertEquals(original, File(temporary.root, "vocabulary.json").readText())
         assertTrue(File(target.extractedDir, "one.xhtml").isFile)
         assertTrue(File(other.extractedDir, "one.xhtml").isFile)
+    }
+
+    @Test fun oldRetryJournalSurvivesSwitchAndCannotDeleteSameBookInAnotherAccount() = runBlocking {
+        val app = context
+        val library = LibraryRepository(app)
+        val vocabulary = VocabularyRepository(app)
+        val session = AccountSyncSession(library.profiles, app.prefs(SyncSettings.PREFS_NAME),
+            InMemorySecretStore(), library, vocabulary) {
+            object : SyncApi {
+                override suspend fun login(username: String, password: String) = "test-$username"
+                override suspend fun pull(since: Long, limit: Int): PullPage = error("Unexpected pull")
+                override suspend fun push(records: List<SyncRecord>): PushResult = error("Unexpected push")
+                override suspend fun fullState(): PullPage = error("Unexpected state request")
+            }
+        }
+        val first = SyncSettings(serverUrl = "https://example.test", username = "first")
+        val second = first.copy(username = "second")
+        session.login(first, "test")
+        val oldBook = seed(library, "same")
+        var failCleanup = true
+        val extra = object : BookScopedStore {
+            override val storeId = "audio"
+            override fun storageRoots(): List<File> = emptyList()
+            override suspend fun deleteBookData(book: Book) {
+                if (failCleanup) throw IOException("Temporary fixture failure")
+            }
+        }
+        val old = DesktopBookDeletionController(library, vocabulary, listOf(extra))
+        old.request(oldBook)
+        assertFalse(old.confirm()!!.isComplete)
+        session.login(second, "test")
+        val newBook = seed(library, oldBook.id)
+        val current = DesktopBookDeletionController(library, vocabulary, listOf(extra))
+        assertNull(current.retry())
+        assertNull(old.retry())
+        assertEquals(newBook, library.loadBooks().single())
+        session.login(first, "test")
+        failCleanup = false
+        val reopened = DesktopBookDeletionController(library, vocabulary, listOf(extra))
+        assertTrue(reopened.retry()!!.isComplete)
+        session.login(second, "test")
+        assertEquals(newBook, library.loadBooks().single())
     }
 
     @Test fun partialCleanupCanRetryAfterBookDisappearsFromShelf() = runBlocking {

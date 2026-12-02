@@ -21,6 +21,11 @@ interface SyncStateStore {
     fun acknowledge(records: List<SyncRecord>)
     fun resolve(expected: SyncRecord, replacement: SyncRecord?)
     fun markSynced(records: List<SyncRecord>)
+    fun rememberMissingProgress(records: List<SyncRecord>)
+    fun pendingProgress(bookId: String): SyncRecord?
+    fun forgetProgress(record: SyncRecord)
+    fun needsProgressBackfill(): Boolean
+    fun finishProgressBackfill()
     fun readScopedDeletionBootstrap(): String?
     fun writeScopedDeletionBootstrap(context: String?)
 }
@@ -30,13 +35,32 @@ private class State(
     val outbox: LinkedHashMap<String, SyncRecord> = LinkedHashMap(),
     val synced: LinkedHashMap<String, Long> = LinkedHashMap(),
     val facts: LinkedHashMap<String, SyncRecord> = LinkedHashMap(),
+    val missingProgress: MutableMap<String, SyncRecord> = LinkedHashMap(),
+    var needsProgressBackfill: Boolean = false,
     val intents: LinkedHashMap<String, Long> = LinkedHashMap(),
     var scopedDeletionBootstrap: String? = null
 ) {
     fun retain(records: List<SyncRecord>) {
         records.forEach { r -> DeletionFacts.validate(r); facts[r.key] = facts[r.key]?.let { DeletionFacts.newer(it, r) } ?: r }
         outbox.entries.removeAll { DeletionFacts.blocked(it.value, facts.values.toList()) }
+        missingProgress.values.removeAll { DeletionFacts.blocked(it, records) }
     }
+    fun rememberMissingProgress(records: List<SyncRecord>) {
+        val deletionFacts = facts.values.toList()
+        for (record in records) {
+            require(record.collection == SyncCollections.PROGRESS)
+            if (DeletionFacts.blocked(record, deletionFacts)) continue
+            val prior = missingProgress[record.id]
+            missingProgress[record.id] = prior?.let { DeletionFacts.newer(it, record) } ?: record
+        }
+    }
+    fun forgetProgress(record: SyncRecord) {
+        if (missingProgress[record.id]?.toJson()?.toString() == record.toJson().toString()) {
+            missingProgress.remove(record.id)
+        }
+    }
+    fun pendingProgress(bookId: String): SyncRecord? =
+        missingProgress[bookId]?.takeUnless { DeletionFacts.blocked(it, facts.values.toList()) }
     fun add(records: List<SyncRecord>) {
         for (r in records) {
             val effective = if (DeletionFacts.isFact(r)) { retain(listOf(r)); facts.getValue(r.key) } else r
@@ -54,6 +78,8 @@ private class State(
         .put("outbox", SyncRecord.listToJson(outbox.values.toList()))
         .put("synced", JSONObject().apply { synced.forEach { (k, v) -> put(k, v) } })
         .put("deletions", SyncRecord.listToJson(facts.values.toList()))
+        .put("missingProgress", SyncRecord.listToJson(missingProgress.values.toList()))
+        .put("needsProgressBackfill", needsProgressBackfill)
         .put("intents", JSONObject().apply { intents.forEach { (k, v) -> put(k, v) } })
         .put("scopedDeletionBootstrap", scopedDeletionBootstrap ?: JSONObject.NULL)
 }
@@ -80,6 +106,7 @@ class FileSyncStateStore(
             s.cursor = legacy("cursor.json")?.getLong("cursor") ?: 0L
             legacy("outbox.json")?.let { j -> records(j, "records").forEach { s.outbox[it.key] = it } }
             legacy("synced.json")?.let { j -> for (k in j.keys()) s.synced[k] = j.getLong(k) }
+            s.needsProgressBackfill = s.cursor > 0
             return s
         }
         val json = JSONObject(file.readText()); require(json.getInt("version") == 1)
@@ -87,6 +114,13 @@ class FileSyncStateStore(
         records(json, "outbox").forEach { s.outbox[it.key] = it }
         val marks = json.getJSONObject("synced"); for (k in marks.keys()) s.synced[k] = marks.getLong(k)
         s.retain(records(json, "deletions"))
+        if (json.has("missingProgress")) {
+            for (record in records(json, "missingProgress")) {
+                require(record.collection == SyncCollections.PROGRESS)
+                s.missingProgress[record.id] = record
+            }
+        }
+        s.needsProgressBackfill = json.optBoolean("needsProgressBackfill", !json.has("missingProgress") && s.cursor > 0)
         json.optJSONObject("intents")?.let { j -> for (k in j.keys()) s.intents[k] = j.getLong(k) }
         val bootstrap = json.opt("scopedDeletionBootstrap")
         require(bootstrap == null || bootstrap === JSONObject.NULL || bootstrap is String && bootstrap.matches(Regex("[a-f0-9]{64}")))
@@ -129,6 +163,13 @@ class FileSyncStateStore(
         s.synced[r.key] = maxOf(s.synced[r.key] ?: 0L, r.updatedAt)
     } } }
     override fun readScopedDeletionBootstrap(): String? = access { it.scopedDeletionBootstrap }
+    override fun rememberMissingProgress(records: List<SyncRecord>) {
+        if (records.isNotEmpty()) access(true) { it.rememberMissingProgress(records) }
+    }
+    override fun pendingProgress(bookId: String): SyncRecord? = access { it.pendingProgress(bookId) }
+    override fun forgetProgress(record: SyncRecord) { access(true) { it.forgetProgress(record) } }
+    override fun needsProgressBackfill(): Boolean = access { it.needsProgressBackfill }
+    override fun finishProgressBackfill() { access(true) { it.needsProgressBackfill = false } }
     override fun writeScopedDeletionBootstrap(context: String?) { access(true) { it.scopedDeletionBootstrap = context } }
     companion object { private val locks = ConcurrentHashMap<String, Any>() }
 }
@@ -158,5 +199,10 @@ class InMemorySyncStateStore : SyncStateStore {
         state.synced[r.key] = maxOf(state.synced[r.key] ?: 0L, r.updatedAt)
     } }
     @Synchronized override fun readScopedDeletionBootstrap(): String? = state.scopedDeletionBootstrap
+    @Synchronized override fun rememberMissingProgress(records: List<SyncRecord>) = state.rememberMissingProgress(records)
+    @Synchronized override fun pendingProgress(bookId: String): SyncRecord? = state.pendingProgress(bookId)
+    @Synchronized override fun forgetProgress(record: SyncRecord) = state.forgetProgress(record)
+    @Synchronized override fun needsProgressBackfill(): Boolean = state.needsProgressBackfill
+    @Synchronized override fun finishProgressBackfill() { state.needsProgressBackfill = false }
     @Synchronized override fun writeScopedDeletionBootstrap(context: String?) { state.scopedDeletionBootstrap = context }
 }

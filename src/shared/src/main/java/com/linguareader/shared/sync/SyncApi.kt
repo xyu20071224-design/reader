@@ -12,6 +12,11 @@ interface SyncApi {
     /** 账号密码换令牌；失败抛 [SyncException]。 */
     suspend fun login(username: String, password: String): String
 
+    /** Revoke the bearer token installed on this transport. */
+    suspend fun revokeSession() {
+        throw UnsupportedOperationException("Remote session revocation is unavailable")
+    }
+
     /** 增量拉取 serverSeq > since 的记录。 */
     suspend fun pull(since: Long, limit: Int = 500): PullPage
 

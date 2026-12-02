@@ -37,14 +37,16 @@ class HttpSyncApi(
 
     private val base = baseUrl.trim().trimEnd('/')
     override fun endpointIdentity(): String = base
-    private var scopedDeletionVerified = false
+    private var verifiedCapabilities = emptySet<String>()
 
-    override suspend fun supportsScopedDeletions(): Boolean {
-        if (scopedDeletionVerified) return true
+    override suspend fun supportsScopedDeletions(): Boolean = supports(DeletionFacts.CAPABILITY)
+
+    private suspend fun supports(capability: String): Boolean {
+        if (capability in verifiedCapabilities) return true
         val health = request("GET", "/api/v1/health", null)
         val capabilities = health.optJSONArray("capabilities") ?: return false
-        scopedDeletionVerified = (0 until capabilities.length()).any { capabilities.optString(it) == DeletionFacts.CAPABILITY }
-        return scopedDeletionVerified
+        verifiedCapabilities = (0 until capabilities.length()).mapTo(mutableSetOf()) { capabilities.getString(it) }
+        return capability in verifiedCapabilities
     }
 
     fun currentToken(): String = token
@@ -61,6 +63,10 @@ class HttpSyncApi(
         return token
     }
 
+    override suspend fun revokeSession() {
+        request("POST", "/api/v1/auth/logout", null)
+    }
+
     override suspend fun pull(since: Long, limit: Int): PullPage {
         val json = request("GET", "/api/v1/changes?since=$since&limit=$limit", null)
         return parsePage(json)
@@ -72,6 +78,10 @@ class HttpSyncApi(
         }
         if (records.any { DeletionFacts.isFact(it) } && !supportsScopedDeletions()) {
             throw SyncException("scoped-deletion-v1 required; durable deletions were not uploaded", 426, SyncErrorKind.SERVER)
+        }
+        if (records.any { DeletionFacts.isFact(it) && DeletionFacts.bookId(it) == DeletionFacts.UNATTRIBUTED_WORD_SCOPE } &&
+            !supports(DeletionFacts.UNATTRIBUTED_CAPABILITY)) {
+            throw SyncException("unattributed-word-deletion-v1 required", 426, SyncErrorKind.SERVER)
         }
         val body = JSONObject()
             .put("baseSeq", 0)
@@ -175,6 +185,7 @@ class HttpSyncApi(
     ): RawResponse = withContext(Dispatchers.IO) {
         val connection = URL(base + path).openConnection() as HttpURLConnection
         try {
+            connection.instanceFollowRedirects = false
             applyPinning(connection)
             connection.requestMethod = method
             connection.connectTimeout = connectTimeoutMs
@@ -225,6 +236,7 @@ class HttpSyncApi(
         withContext(Dispatchers.IO) {
             val connection = (URL(base + path).openConnection() as HttpURLConnection)
             try {
+                connection.instanceFollowRedirects = false
                 applyPinning(connection)
                 connection.requestMethod = method
                 connection.connectTimeout = connectTimeoutMs

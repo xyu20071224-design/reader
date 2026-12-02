@@ -115,6 +115,9 @@ class ReaderVocabularyPersistenceTest {
             viewModel.removeSavedWord("mithril") { removed = it }
             await { removed != null }
             assertEquals(false, removed)
+            val state = com.linguareader.shared.sync.SyncProfiles.forFiles(context.filesDir).activeState()
+            assertTrue(state.readDeletionFacts().isEmpty())
+            assertTrue(state.readOutbox().isEmpty())
             assertEquals("mithril", viewModel.state.value.savedWords.single().id)
             assertEquals("mithril", runBlocking { VocabularyRepository(context).load().single().id })
             assertEquals(StatusTone.DANGER, viewModel.state.value.noticeTone)

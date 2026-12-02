@@ -6,10 +6,7 @@ import androidx.compose.runtime.setValue
 import com.linguareader.shared.app.AppContext
 import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.data.VocabularyRepository
-import com.linguareader.shared.sync.FileSyncStateStore
-import com.linguareader.shared.sync.HttpSyncApi
-import com.linguareader.shared.sync.LocalSyncSource
-import com.linguareader.shared.sync.SyncCoordinator
+import com.linguareader.shared.sync.AccountSyncSession
 import com.linguareader.shared.sync.SyncSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -27,8 +24,12 @@ class DesktopSyncController(
     private val scope: CoroutineScope
 ) {
     private val prefs = context.prefs(SyncSettings.PREFS_NAME)
-    private val stateStore = FileSyncStateStore(File(home, "sync"))
     private val secrets = DesktopSecretStore(home)
+    private val sessions = AccountSyncSession(library.profiles, prefs, secrets, library, vocabulary)
+    var activeProfile by mutableStateOf(sessions.activeId)
+        private set
+    var canClaimLegacyData by mutableStateOf(sessions.canClaimLegacyData)
+        private set
 
     var settings by mutableStateOf(SyncSettings.load(prefs))
         private set
@@ -43,44 +44,42 @@ class DesktopSyncController(
     val secureStorage: Boolean get() = secrets.secure
 
     fun update(newSettings: SyncSettings) {
+        if (busy) return
         settings = newSettings
         SyncSettings.save(prefs, newSettings)
     }
 
-    fun login(password: String) {
-        val current = settings
+    fun login(password: String, current: SyncSettings = settings, claimLegacyData: Boolean = false) {
         if (current.serverUrl.isBlank() || current.username.isBlank()) {
             status = "请先填写服务器地址与用户名"
             return
         }
-        run("登录中…") { coordinator ->
-            coordinator.login(current.username, password)
+        run("登录中…", current) {
+            settings = sessions.login(current, password, claimLegacyData)
+            activeProfile = sessions.activeId
+            canClaimLegacyData = sessions.canClaimLegacyData
             "已登录：" + current.username
         }
     }
 
     fun syncNow() {
-        run("同步中…") { coordinator ->
-            if (!coordinator.restoreSession()) error("未登录，请先登录")
-            val report = coordinator.sync()
+        val current = settings
+        run("同步中…") {
+            val report = sessions.withSession(current) { _, coordinator -> coordinator.sync() }
             val tail = if (report.unresolved.isEmpty()) "" else "，未收敛 " + report.unresolved.size + " 条"
             "同步完成：上传 " + report.uploaded + "，下载 " + report.downloaded + "，待推送 " + report.pending + tail
         }
     }
 
     fun logout() {
-        coordinator().logout()
-        status = "已登出"
+        run("登出中…", requireAddress = false) {
+            if (sessions.logout()) "已登出" else "已在本机退出，未能确认服务器撤销。"
+        }
     }
 
-    private fun coordinator(): SyncCoordinator {
-        val current = settings
-        val api = HttpSyncApi(current.serverUrl, pinnedCertSha256 = current.pinnedCertSha256)
-        return SyncCoordinator(api, LocalSyncSource(library, vocabulary, stateStore), stateStore, secrets)
-    }
-
-    private fun run(busyText: String, block: suspend (SyncCoordinator) -> String) {
-        if (settings.serverUrl.isBlank()) {
+    private fun run(busyText: String, target: SyncSettings = settings, requireAddress: Boolean = true, block: suspend () -> String) {
+        if (busy) return
+        if (requireAddress && target.serverUrl.isBlank()) {
             status = "请先填写服务器地址"
             return
         }
@@ -88,7 +87,7 @@ class DesktopSyncController(
         status = busyText
         scope.launch {
             status = try {
-                block(coordinator())
+                block()
             } catch (error: Throwable) {
                 "失败：" + (error.message ?: error.javaClass.simpleName)
             }

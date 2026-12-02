@@ -74,6 +74,7 @@ fun AppUiState.split(): AppSlices = AppSlices(
         storage = storage,
         storageScanning = storageScanning,
         syncSettings = syncSettings,
+        canClaimLegacySyncData = canClaimLegacySyncData,
         syncStatus = syncStatus,
         syncBusy = syncBusy,
         cloudBooks = cloudBooks,

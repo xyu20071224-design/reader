@@ -6,6 +6,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 应用侧编排：令牌、变更入队、水位、两端收敛。 */
@@ -24,6 +25,8 @@ class SyncCoordinatorTest {
         val pushBatches = mutableListOf<List<SyncRecord>>()
         var seq = 0L
         private var tokenValue = ""
+        var revokedToken: String? = null
+        var revokeFailure: SyncException? = null
 
         /** 只读对外，避免与 SyncApi.setToken 产生 JVM 签名冲突。 */
         val token: String get() = tokenValue
@@ -35,6 +38,11 @@ class SyncCoordinatorTest {
 
         override fun setToken(token: String) {
             tokenValue = token
+        }
+
+        override suspend fun revokeSession() {
+            revokedToken = tokenValue
+            revokeFailure?.let { throw it }
         }
 
         override suspend fun fullState(): PullPage = PullPage(server.values.toList(), seq, false)
@@ -108,9 +116,25 @@ class SyncCoordinatorTest {
         val secrets = InMemorySecretStore()
         val coord = coordinator(api, FakeSource(), secrets = secrets)
         coord.login("alice", "secret-password")
-        coord.logout()
+        coord.logoutAndRevoke()
+        assertEquals("tok-alice", api.revokedToken)
         assertFalse(coord.hasSession())
         assertEquals(null, secrets.get(SyncCoordinator.TOKEN_KEY))
+    }
+
+    @Test
+    fun logoutAfterRestartHandlesExpiredAndUnreachableServer() = runBlocking {
+        for (status in listOf(401, 503)) {
+            val secrets = InMemorySecretStore()
+            coordinator(FakeServerApi(), FakeSource(), secrets = secrets).login("alice", "password")
+            val api = FakeServerApi().apply { revokeFailure = SyncException("unavailable", status) }
+            val restarted = coordinator(api, FakeSource(), secrets = secrets)
+            if (status == 401) restarted.logoutAndRevoke()
+            else assertFailsWith<SyncException> { restarted.logoutAndRevoke() }
+            assertEquals("tok-alice", api.revokedToken)
+            assertFalse(restarted.hasSession())
+            assertEquals("", api.token)
+        }
     }
 
     @Test

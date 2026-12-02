@@ -4170,3 +4170,11 @@ FB2 导入回归覆盖内嵌图片、表格、重复图片引用、旧书重导�
 Windows Android JVM 首轮运行 961 项（23 失败、2 跳过），Lint 为 0 错误、107 条警告。同环境在 `c0975aa` 上复跑涉及的 14 个测试类，22 个同名失败可以重现，另有一个主线资源包失败项在合并版通过。合并版独有的失败是仪器测试文案扫描遗漏资源引用，GitHub Linux JVM 的首轮报告也只有这一项失败。扫描现覆盖直接使用的字符串资源和测试中的字面量。
 
 两份代码各用同一份人工核准样本回放，核准标准原样保留。两版均有 s30、s37、s39、s64 四条偏离既有句级核准，逐条比较，这四项在主线和合并版显示的中文及段落级别完全一致。其他定向验证中，合并版的对齐、查询、相邻句和合成样本共 57 项全部通过。
+
+## 2026-12-03 账号同步隔离与跨端恢复
+
+- 登录身份由服务器基址和用户名确定。已认证的地址和证书指纹共同约束令牌使用。旧版本保存的未绑定令牌需要重新登录。已有同步痕迹、无法确认所属账号的旧书库、词表和待传队列留在原处；用户可在登录时明确接续。默认登录使用独立的账号目录。
+- 两端退出会向登录时的服务端撤销令牌。离线退出会清除本机凭据，并提示服务端撤销尚未确认。普通书籍的单词删除沿用已有删除协议。无来源的历史词卡要求服务端支持 `unattributed-word-deletion-v1`，遇到旧服务时保留队列。
+- 在 `sync-server/` 用 Python 3.12.10 执行 [服务端测试](sync-server/test_server.py)，15 项全部通过。共享层的 10 项 Kotlin 与 Python HTTP 集成测试均已实际执行。
+- 从 `lr35` 复制临时 AVD，使用项目 SDK 启动 Android 35（Android 15）并显式选择 `adb -s emulator-5574`。在回环测试服务上运行 [账号切换仪器用例](src/app/src/androidTest/java/com/linguareader/app/sync/AccountSyncLifecycleTest.kt)，验证 A 的未上传生词在换号后保留、B 的同键词卡独立、先同步后下载 TXT 能恢复阅读与听书位置、单词删除同步，以及登出后原令牌返回 HTTP 401。
+- 使用 [宿主 JVM 步骤](src/shared/src/test/java/com/linguareader/shared/sync/HostSideSyncStepTest.kt) 写入测试数据，运行 [Android 跨端交换](src/app/src/androidTest/java/com/linguareader/app/sync/AndroidSyncE2ETest.kt)，再由宿主读取 Android 更新后的进度、生词复习记录和术语备注。三个步骤均通过。宿主在 Windows 上运行，使用项目 JDK 17。

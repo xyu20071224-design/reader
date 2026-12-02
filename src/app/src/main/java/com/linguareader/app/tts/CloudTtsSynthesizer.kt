@@ -74,7 +74,7 @@ class CloudTtsSynthesizer internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val mainHandler = Handler(Looper.getMainLooper())
     /** 缓存路径的唯一知情者（见 TtsAudioCache 的类注释：这条路径以前被写了两遍）。 */
-    private val cache = TtsAudioCache(appContext)
+    private val cache = TtsAudioCache(appContext).forCurrentProfile()
 
     /**
      * 预生成音频包（M3）。与 UI 侧各自持有一个实例：两边都读同一份 registry.json，

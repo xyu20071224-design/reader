@@ -53,7 +53,7 @@ class VocabularyRepository(context: Context) : BookScopedStore {
 
     suspend fun removeByBook(bookId: String): List<SavedWord> = shared.removeByBook(bookId)
 
-    suspend fun remove(id: String): List<SavedWord> = shared.remove(id)
+    suspend fun remove(id: String, expected: SavedWord? = null): List<SavedWord> = shared.remove(id, expected)
 
     suspend fun review(id: String, remembered: Boolean, pace: ReviewPace): List<SavedWord> =
         shared.review(id, remembered, pace)

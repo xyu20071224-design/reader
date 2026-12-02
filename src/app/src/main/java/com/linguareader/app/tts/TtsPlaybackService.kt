@@ -254,7 +254,7 @@ class TtsPlaybackService : Service() {
                 val key = Triple(book.id, index, voiceSettingsVersion)
                 if (key in resolvedTagChapters) return@withLock loaded
                 val settings = voiceSettings()
-                val cached = speakerTags.cachedSpeakers(book.id, index, loaded.sentenceCount)
+                val cached = speakerTags.cachedSpeakers(book.id, index, loaded.sentenceCount, book)
                 if (cached != null) extractor.applySpeakers(book.id, index, cached)
                 val chapter = if (cached == null) loaded else loaded.withSpeakers(cached)
                 // Resolve local MiMo voices before the first slice is queued.
@@ -283,6 +283,7 @@ class TtsPlaybackService : Service() {
             val speakers = runCatching {
                 speakerTags.tagChapter(
                     bookId = book.id,
+                    book = book,
                     chapterIndex = chapterIndex,
                     chapterTitle = chapter.title,
                     blocks = chapter.blocks,

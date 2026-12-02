@@ -1,6 +1,13 @@
 package com.linguareader.shared.data
 
 import com.linguareader.shared.app.AppContext
+import com.linguareader.shared.sync.SyncProfiles
+import com.linguareader.shared.sync.ConflictResolver
+import com.linguareader.shared.sync.DeletionFacts
+import com.linguareader.shared.sync.SyncPayloadCodec
+import com.linguareader.shared.sync.SyncRecord
+import com.linguareader.shared.sync.SyncStateStore
+import com.linguareader.shared.sync.TieBreak
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -21,15 +28,17 @@ class LibraryRepository(
 ) : BookScopedStore {
     // v1 stored every book inside a single library.json; v2 keeps one
     // metadata.json per book so progress writes touch one small file only.
-    private val legacyMetadataFile = File(appContext.filesDir, "library.json")
-    val booksDir: File = File(appContext.filesDir, "books").apply { mkdirs() }
-    private val mutex = RepositoryFileLocks.forFile(booksDir)
+    val profiles = SyncProfiles.forFiles(appContext.filesDir)
+    private val legacyMetadataFile get() = File(profiles.dataDir, "library.json")
+    val booksDir: File get() = File(profiles.dataDir, "books").apply { if (!isDirectory) mkdirs() }
+    private val mutex = profiles.bookLock
 
     suspend fun assertSameGeneration(book: Book): Book? = withContext(Dispatchers.IO) {
         mutex.withLock { currentForDeletion(book) }
     }
 
     private fun currentForDeletion(book: Book): Book? {
+        profiles.requireActiveBook(book)
         require(book.id.isNotBlank() && book.id != "." && book.id != ".." && !book.id.contains('/') && !book.id.contains('\\'))
         val file = File(File(booksDir, book.id), "metadata.json")
         val current = if (file.exists()) Book.fromJson(JSONObject(file.readText())) else null
@@ -76,6 +85,7 @@ class LibraryRepository(
     /** 导入器产出 Book 后的登记口（Android facade 的 importBook 与桌面共用）。 */
     suspend fun registerImportedBook(book: Book): Book = withContext(Dispatchers.IO) {
         mutex.withLock {
+            profiles.requireActiveBook(book)
             // FB2 reimport can upgrade legacy, text-only chapters for the same source hash.
             val previous = if (book.sourceFormat == "fb2") readMetadata(book.id) else null
             val registered = if (previous?.sourceFormat == "fb2") {
@@ -86,9 +96,50 @@ class LibraryRepository(
                     addedAt = maxOf(book.addedAt, previous.addedAt + 1)
                 )
             } else book
-            writeMetadata(registered)
-            registered
+            val state = profiles.activeState()
+            val pending = state.pendingProgress(registered.id)
+            val restored = if (pending == null) registered else {
+                // Metadata may already exist if a previous import committed but cache cleanup failed.
+                val existing = previous ?: readMetadata(book.id)
+                val local = existing?.let { ConflictResolver.mergeProgress(registered, it) } ?: registered
+                withSyncedProgress(local, pending)
+            }
+            writeMetadata(restored)
+            // A failed metadata write leaves the durable position available for a retry.
+            if (pending != null) state.forgetProgress(pending)
+            restored
         }
+    }
+
+    /** Import registration and the lookup/defer decision share the repository's file lock. */
+    internal suspend fun applySyncedProgress(records: List<SyncRecord>, state: SyncStateStore) {
+        if (records.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val books = readBooks().associateBy { it.id }.toMutableMap()
+                val facts = state.readDeletionFacts()
+                val missing = mutableListOf<SyncRecord>()
+                for (record in records) {
+                    if (DeletionFacts.blocked(record, facts)) continue
+                    val book = books[record.id]
+                    if (book == null) {
+                        missing.add(record)
+                    } else {
+                        val updated = withSyncedProgress(book, record)
+                        if (updated != book) {
+                            writeMetadata(updated)
+                            books[book.id] = updated
+                        }
+                    }
+                }
+                state.rememberMissingProgress(missing)
+            }
+        }
+    }
+
+    private fun withSyncedProgress(book: Book, record: SyncRecord): Book {
+        if (record.deletedAt > 0) return book
+        return ConflictResolver.mergeProgress(book, SyncPayloadCodec.bookFromProgress(record), TieBreak.KEEP_REMOTE)
     }
 
     /**
@@ -125,7 +176,7 @@ class LibraryRepository(
     ) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val latest = readMetadata(book.id) ?: throw IOException("Book no longer exists; progress was not saved")
-            if (latest.addedAt != book.addedAt) throw IOException("Book was reimported; old progress was not saved")
+            if (latest.addedAt != book.addedAt || latest.extractedDir != book.extractedDir) throw IOException("Book was reimported; old progress was not saved")
             val hasNewLocus = locusBlockIndex >= 0 || locusAnchor != Book.ANCHOR_EXACT
             // 换章时锚点会先变成 chapter-start/end 再落到具体块：章号变了就必须
             // 接受新锚点，否则会拿上一章的块下标去定位新章。
@@ -192,7 +243,7 @@ class LibraryRepository(
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val latest = readMetadata(book.id) ?: throw IOException("Book no longer exists; listening position was not saved")
-                if (latest.addedAt != book.addedAt) throw IOException("Book was reimported; old listening position was not saved")
+                if (latest.addedAt != book.addedAt || latest.extractedDir != book.extractedDir) throw IOException("Book was reimported; old listening position was not saved")
                 writeMetadata(
                     latest.copy(
                         ttsChapterIndex = chapterIndex.coerceAtLeast(0),
@@ -214,7 +265,8 @@ class LibraryRepository(
         mutex.withLock {
             // 整本对齐/AI 翻译要跑几十秒到几分钟，期间用户多半在读；
             // 用旧快照回写会把这段时间的阅读进度整体抹掉。
-            val latest = readMetadata(book.id) ?: book
+            val latest = currentForDeletion(book) ?: throw IOException("Book no longer exists")
+            require(latest.extractedDir == book.extractedDir) { "Book directory does not match its stored path" }
             writeMetadata(
                 latest.copy(
                     translationBookId = translationBookId,
@@ -233,8 +285,7 @@ class LibraryRepository(
 
     suspend fun deleteBook(book: Book) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val latest = readMetadata(book.id)
-            if (latest != null && latest.addedAt != book.addedAt) throw IOException("Book was reimported; deletion refused")
+            currentForDeletion(book)
             // The per-book directory holds both the extracted content and its
             // metadata.json, so removing it atomically drops metadata too.
             BookDeletionPaths.deleteBookDirectory(booksDir, book)

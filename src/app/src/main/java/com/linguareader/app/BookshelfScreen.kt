@@ -169,7 +169,7 @@ internal fun BookshelfScreen(
     onAnimSpeedChange: (UiAnimSpeed) -> Unit,
     /** 云同步（F-160）：设置保存、登录、立即同步、登出。 */
     onSaveSyncSettings: (SyncSettings) -> Unit = {},
-    onSyncLogin: (SyncSettings, String) -> Unit = { _, _ -> },
+    onSyncLogin: (SyncSettings, String, Boolean) -> Unit = { _, _, _ -> },
     onSyncNow: () -> Unit = {},
     onSyncLogout: () -> Unit = {},
     /** 云端书单（书籍正文 blob）：拉取与点选下载。 */
@@ -521,6 +521,7 @@ internal fun BookshelfScreen(
     if (showSyncSheet) {
         SyncSheet(
             settings = state.syncSettings,
+            canClaimLegacyData = state.canClaimLegacySyncData,
             status = state.syncStatus,
             busy = state.syncBusy,
             onSave = onSaveSyncSettings,

@@ -7,12 +7,15 @@ import com.linguareader.shared.data.Chapter
 import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.data.SavedWord
 import com.linguareader.shared.data.VocabularyRepository
+import com.linguareader.shared.importer.TextImporter
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -153,16 +156,93 @@ class LocalSyncSourceTest {
     }
 
     @Test
-    fun bookMissingLocallyIsSkippedWithoutError() = runBlocking {
+    fun missingBookRestoresReadingAndListeningPositionsWhenImportedOfflineAfterRestart() = runBlocking {
         val api = FakeServerApi()
-        val a = device(api)
         val b = device(api)
-        seedBook(a, chapterIndex = 3, progress = 0.3f, updatedAt = 100)
-        a.coordinator.sync()
-        // B 没导入这本书：拉到的进度记录应被安全跳过
+        val a = device(api)
+        val source = File(a.library.booksDir.parentFile, "reading.txt").apply {
+            writeText("The lantern was still burning.\n\nThey returned to the library.")
+        }
+        val original = TextImporter(a.library.booksDir).import(source, "original")
+        val remote = original.copy(title = "remote title", chapterIndex = 3, progress = .3f, pageIndex = 6,
+            locusBlockIndex = 7, locusCharOffset = 11, ttsChapterIndex = 4, ttsSentenceIndex = 8, progressUpdatedAt = 200)
+        api.push(listOf(SyncPayloadCodec.progressRecord(remote)))
         val report = b.coordinator.sync()
-        assertTrue(report.downloaded >= 1)
-        assertEquals(0, b.library.loadBooks().size)
+        assertEquals(1, report.downloaded)
+        assertTrue(b.library.loadBooks().isEmpty())
+        val restarted = LibraryRepository(TestAppContext(b.library.booksDir.parentFile))
+        val downloaded = TextImporter(restarted.booksDir).import(source, "local import title")
+        val restored = restarted.registerImportedBook(downloaded)
+        assertEquals(remote.copy(title = downloaded.title, extractedDir = downloaded.extractedDir, addedAt = downloaded.addedAt), restored)
+        assertEquals(restored, restarted.loadBooks().single())
+        assertEquals(null, restarted.profiles.activeState().pendingProgress(original.id))
+        assertEquals(0, b.coordinator.sync().uploaded)
+    }
+
+    private fun importedBook(library: LibraryRepository): Book {
+        val dir = File(library.booksDir, "downloaded-book").apply { mkdirs() }
+        return Book("downloaded-book", "local title", "", dir.absolutePath, null,
+            listOf(Chapter("Local chapter", "local.xhtml")), addedAt = 1_000L)
+    }
+
+    @Test
+    fun deletionBeforeImportDropsTheCachedPositionAndBlocksOldReplays() = runBlocking {
+        val device = device(FakeServerApi())
+        val book = importedBook(device.library)
+        val source = LocalSyncSource(device.library, device.vocabulary)
+        val record = SyncPayloadCodec.progressRecord(book.copy(pageIndex = 5, progressUpdatedAt = 100))
+        source.apply(listOf(record))
+        source.apply(listOf(DeletionFacts.create(SyncCollections.PROGRESS, book.id, book.id, 10, 150)))
+        source.apply(listOf(record))
+        assertEquals(book, device.library.registerImportedBook(book))
+    }
+
+    @Test
+    fun olderCachedOrReplayedPositionPreservesNewerLocalPosition() = runBlocking {
+        val device = device(FakeServerApi())
+        val book = importedBook(device.library)
+        val source = LocalSyncSource(device.library, device.vocabulary)
+        val record = SyncPayloadCodec.progressRecord(book.copy(pageIndex = 5, progressUpdatedAt = 100))
+        source.apply(listOf(record))
+        val newer = book.copy(pageIndex = 10, progressUpdatedAt = 300)
+        assertEquals(newer, device.library.registerImportedBook(newer))
+        source.apply(listOf(record))
+        assertEquals(newer, device.library.loadBooks().single())
+    }
+
+    @Test
+    fun upgradedClientBackfillsProgressThatAnOlderCursorAlreadySkipped() = runBlocking {
+        val api = FakeServerApi()
+        val device = device(api)
+        val book = importedBook(device.library)
+        val remote = book.copy(pageIndex = 4, progressUpdatedAt = 100)
+        val seq = api.push(listOf(SyncPayloadCodec.progressRecord(remote))).nextSeq
+        val syncDir = File(device.library.booksDir.parentFile, "sync").apply { mkdirs() }
+        File(syncDir, "cursor.json").writeText(JSONObject().put("cursor", seq).toString())
+        File(syncDir, "synced.json").writeText(JSONObject().put("progress/" + book.id, 100).toString())
+
+        assertEquals(1, device.coordinator.sync().downloaded)
+        assertEquals(remote, device.library.registerImportedBook(book))
+        assertEquals(0, device.coordinator.sync().downloaded)
+    }
+
+    @Test
+    fun switchedAccountCannotConsumePriorAccountsPositionOrRegisterAnInFlightImport() = runBlocking {
+        val device = device(FakeServerApi())
+        val profiles = device.library.profiles
+        val first = SyncProfiles.identity(SyncSettings(serverUrl = "https://example.test", username = "first"))!!
+        val second = SyncProfiles.identity(SyncSettings(serverUrl = "https://example.test", username = "second"))!!
+        profiles.activate(first)
+        val original = importedBook(device.library)
+        val remote = original.copy(pageIndex = 8, progressUpdatedAt = 200)
+        LocalSyncSource(device.library, device.vocabulary).apply(listOf(SyncPayloadCodec.progressRecord(remote)))
+
+        profiles.activate(second)
+        assertFailsWith<IOException> { device.library.registerImportedBook(original) }
+        val newImport = importedBook(device.library)
+        assertEquals(newImport, device.library.registerImportedBook(newImport))
+        profiles.activate(first)
+        assertEquals(remote, device.library.registerImportedBook(original))
     }
 
     @Test

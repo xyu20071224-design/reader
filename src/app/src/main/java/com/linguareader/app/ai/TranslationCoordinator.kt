@@ -81,6 +81,7 @@ class TranslationCoordinator(
     private val host: TranslationHost
 ) {
     private val appContext = context.applicationContext
+    private val bookFiles = com.linguareader.app.data.BookProfileFiles(context)
 
     /** 整本翻译的在跑任务，按书 id 取消用。抽出来之后这里是它的唯一知情者。 */
     private val aiTranslationJobs = mutableMapOf<String, Job>()
@@ -108,8 +109,8 @@ class TranslationCoordinator(
      * 原实现里这一步是 `AppViewModel.deleteBook` 直接 `aiTranslationJobs.remove(id)?.cancel()`；
      * job 表搬到这里之后它是唯一知情者，所以对外开了这个入口。
      */
-    fun cancelForBookDeletion(bookId: String) {
-        aiTranslationJobs.remove(bookId)?.cancel()
+    fun cancelForBookDeletion(book: Book) {
+        aiTranslationJobs.remove(book.extractedDir)?.cancel()
     }
 
     private fun setAiTranslationProgress(bookId: String, progress: AiTranslationProgress) {
@@ -138,7 +139,7 @@ class TranslationCoordinator(
             host.updateState { it.copy(notice = string(R.string.notice_translation_ai_need_key)) }
             return
         }
-        host.scope.launch {
+        host.scope.launch(bookFiles.binding(book)) {
             setAiTranslationProgress(book.id, AiTranslationProgress(percent = 0, preparing = true))
             runCatching {
                 var glossary = glossaryRepository.load(book.id)
@@ -206,7 +207,7 @@ class TranslationCoordinator(
         }
         val polish = safeMode == AiTranslationRepository.MODE_POLISH
         aiTranslationPrefs.edit().putString(KEY_TRANSLATION_MODE, safeMode).apply()
-        aiTranslationJobs[book.id] = host.scope.launch {
+        aiTranslationJobs[book.extractedDir] = host.scope.launch(bookFiles.binding(book)) {
             val startedAt = System.currentTimeMillis()
             runCatching { aiTranslationRepository.saveStyle(book.id, styleNotes) }
             setAiTranslationProgress(book.id, AiTranslationProgress(percent = 0, polish = polish))
@@ -290,7 +291,7 @@ class TranslationCoordinator(
                     )
                 }
             } finally {
-                aiTranslationJobs.remove(book.id)
+                aiTranslationJobs.remove(book.extractedDir)
                 clearAiTranslationProgress(book.id)
             }
         }
@@ -298,7 +299,7 @@ class TranslationCoordinator(
 
     /** 取消在跑的整本翻译；已完成批次的检查点保留，下次直接续跑。 */
     fun cancelAiTranslation(book: Book) {
-        aiTranslationJobs.remove(book.id)?.cancel()
+        aiTranslationJobs.remove(book.extractedDir)?.cancel()
     }
 
     // --- 手动 AI 全书翻译（导出任务文件 / 导入外部 agent 结果） -----------------
@@ -312,7 +313,7 @@ class TranslationCoordinator(
     fun prepareManualTranslation(book: Book) {
         if (book.id in host.snapshot().aiTranslationProgress) return
         if (book.hasTranslation && !book.isAiTranslation) return
-        aiTranslationJobs[book.id] = host.scope.launch {
+        aiTranslationJobs[book.extractedDir] = host.scope.launch(bookFiles.binding(book)) {
             setAiTranslationProgress(book.id, AiTranslationProgress(percent = 0, preparing = true))
             try {
                 val coverage = aiTranslationRepository.manualCoverage(book)
@@ -349,7 +350,7 @@ class TranslationCoordinator(
                     )
                 }
             } finally {
-                aiTranslationJobs.remove(book.id)
+                aiTranslationJobs.remove(book.extractedDir)
                 clearAiTranslationProgress(book.id)
             }
         }
@@ -375,7 +376,7 @@ class TranslationCoordinator(
     fun buildManualExport(book: Book, styleNotes: String) {
         dismissManualTranslationPrepare()
         if (book.id in host.snapshot().aiTranslationProgress) return
-        aiTranslationJobs[book.id] = host.scope.launch {
+        aiTranslationJobs[book.extractedDir] = host.scope.launch(bookFiles.binding(book)) {
             setAiTranslationProgress(book.id, AiTranslationProgress(percent = 0, preparing = true))
             try {
                 aiTranslationRepository.saveStyle(book.id, styleNotes)
@@ -404,7 +405,7 @@ class TranslationCoordinator(
                     )
                 }
             } finally {
-                aiTranslationJobs.remove(book.id)
+                aiTranslationJobs.remove(book.extractedDir)
                 clearAiTranslationProgress(book.id)
             }
         }
@@ -466,7 +467,7 @@ class TranslationCoordinator(
     fun importManualResults(book: Book, uris: List<Uri>) {
         dismissManualTranslationPrepare()
         if (book.id in host.snapshot().aiTranslationProgress) return
-        aiTranslationJobs[book.id] = host.scope.launch {
+        aiTranslationJobs[book.extractedDir] = host.scope.launch(bookFiles.binding(book)) {
             var readyToComplete = false
             setAiTranslationProgress(book.id, AiTranslationProgress(percent = 0, preparing = true))
             try {
@@ -527,7 +528,7 @@ class TranslationCoordinator(
                     )
                 }
             } finally {
-                aiTranslationJobs.remove(book.id)
+                aiTranslationJobs.remove(book.extractedDir)
                 if (!readyToComplete) clearAiTranslationProgress(book.id)
             }
             // finally 已摘掉本 job，这里才能过 completeManualTranslation 的防重闸。
@@ -540,8 +541,8 @@ class TranslationCoordinator(
      * 进度条与取消复用在线翻译的 [aiTranslationProgress] 机制。
      */
     private fun completeManualTranslation(book: Book) {
-        if (book.id in aiTranslationJobs) return
-        aiTranslationJobs[book.id] = host.scope.launch {
+        if (book.extractedDir in aiTranslationJobs) return
+        aiTranslationJobs[book.extractedDir] = host.scope.launch(bookFiles.binding(book)) {
             val startedAt = System.currentTimeMillis()
             setAiTranslationProgress(book.id, AiTranslationProgress(percent = 100, aligning = true))
             try {
@@ -579,7 +580,7 @@ class TranslationCoordinator(
                     )
                 }
             } finally {
-                aiTranslationJobs.remove(book.id)
+                aiTranslationJobs.remove(book.extractedDir)
                 clearAiTranslationProgress(book.id)
             }
         }
@@ -602,13 +603,13 @@ class TranslationCoordinator(
         if (!settings.powerEnabled || !settings.remoteReady ||
             !book.isAiTranslation ||
             result.matchLevel != TranslationMatchLevel.SENTENCE || result.pairIndex < 0 ||
-            book.id in retranslateInFlight || book.id in host.snapshot().aiTranslationProgress
+            book.extractedDir in retranslateInFlight || book.id in host.snapshot().aiTranslationProgress
         ) {
             onDone(false)
             return
         }
-        retranslateInFlight.add(book.id)
-        host.scope.launch {
+        retranslateInFlight.add(book.extractedDir)
+        host.scope.launch(bookFiles.binding(book)) {
             val ok = runCatching {
                 val newZh = aiTranslationRepository.retranslateText(
                     book,
@@ -619,7 +620,7 @@ class TranslationCoordinator(
                 )
                 translationRepository.replaceSentenceTranslation(book.id, result.pairIndex, newZh) != null
             }.isSuccess
-            retranslateInFlight.remove(book.id)
+            retranslateInFlight.remove(book.extractedDir)
             onDone(ok)
         }
     }

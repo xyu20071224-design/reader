@@ -22,6 +22,17 @@ class SyncCoordinator(
         invalidateBootstrapCache()
     }
     fun logout() { secrets.remove(TOKEN_KEY); api.setToken(""); invalidateBootstrapCache() }
+
+    /** A missing or expired token is already signed out. Other failures are reported to the UI. */
+    suspend fun logoutAndRevoke() {
+        try {
+            if (restoreSession()) api.revokeSession()
+        } catch (error: SyncException) {
+            if (error.status != 401) throw error
+        } finally {
+            logout()
+        }
+    }
     private fun invalidateBootstrapCache() {
         // This cache is also token-bound. If damaged state cannot be rewritten, it stays intact
         // and cannot match a subsequent session; logging out must still revoke the local token.

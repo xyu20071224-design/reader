@@ -1,14 +1,13 @@
 package com.linguareader.desktop
 
 import com.linguareader.shared.data.Book
-import com.linguareader.shared.data.BookDeletionCoordinator
 import com.linguareader.shared.data.BookDeletionResult
 import com.linguareader.shared.data.BookDeletionFailure
 import com.linguareader.shared.data.BookScopedStore
 import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.data.VocabularyRepository
 import com.linguareader.shared.sync.BookDeletionSync
-import com.linguareader.shared.sync.FileSyncStateStore
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,8 +41,9 @@ class DesktopBookDeletionController(
 ) {
     private data class Pending(val book: Book, val result: BookDeletionResult)
     private val owners = listOf(library, vocabulary) + additionalStores
-    private val deletionSync = BookDeletionSync(library, vocabulary, FileSyncStateStore(File(library.booksDir.parentFile, "sync")))
-    private val journal = File(library.booksDir.parentFile, "book-deletion-pending.json")
+    private val deletionSync = BookDeletionSync(library, vocabulary)
+    private val profileDirectory = library.profiles.dataDir
+    private val journal = File(profileDirectory, "book-deletion-pending.json")
     private var journalError: String? = null
     private var unfinished: Pending? = readPending()
     private val mutableState = MutableStateFlow(idleState(journalError))
@@ -56,6 +56,7 @@ class DesktopBookDeletionController(
 
     /** Reads a count only. Merely opening or cancelling the prompt never calls a data owner. */
     suspend fun request(book: Book) = mutex.withLock {
+        if (profileDirectory != library.profiles.dataDir) return@withLock
         if (journalError != null) {
             mutableState.value = idleState(journalError)
             return@withLock
@@ -81,6 +82,7 @@ class DesktopBookDeletionController(
     }
 
     suspend fun confirm(): BookDeletionResult? = mutex.withLock {
+        if (profileDirectory != library.profiles.dataDir) return@withLock null
         val prompt = mutableState.value.pending ?: return@withLock null
         mutableState.value = mutableState.value.copy(busy = true, error = null)
         val count = try {
@@ -103,6 +105,7 @@ class DesktopBookDeletionController(
     }
 
     suspend fun retry(): BookDeletionResult? = mutex.withLock {
+        if (profileDirectory != library.profiles.dataDir) return@withLock null
         val pending = unfinished ?: return@withLock null
         val currentBook = try {
             library.loadBooks().firstOrNull { it.id == pending.book.id }
@@ -122,6 +125,8 @@ class DesktopBookDeletionController(
     private suspend fun runDeletion(book: Book, previous: BookDeletionResult?): BookDeletionResult? {
         mutableState.value = mutableState.value.copy(busy = true, error = null)
         return try {
+            // This also checks ownership when the previous attempt already removed metadata.
+            library.assertSameGeneration(book)
             val intent = Pending(book, previous ?: BookDeletionResult(
                 book.id, emptyList(), owners.map { BookDeletionFailure(it.storeId, "上次操作尚未确认完成") }
             ))

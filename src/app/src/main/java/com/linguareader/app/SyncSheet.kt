@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.linguareader.app.components.LinguaSheet
@@ -60,10 +63,11 @@ internal fun SyncSheet(
     status: String?,
     busy: Boolean,
     onSave: (SyncSettings) -> Unit,
-    onLogin: (SyncSettings, String) -> Unit,
+    onLogin: (SyncSettings, String, Boolean) -> Unit,
     onSyncNow: () -> Unit,
     onLogout: () -> Unit,
     onDismiss: () -> Unit,
+    canClaimLegacyData: Boolean = false,
     /** 打开「同步明细」二级页面（调用方负责关弹层 + 开二级页）。 */
     onOpenDetail: () -> Unit = {},
     /** 云端书单（书籍正文 blob）：远端有、本机没有的书。 */
@@ -88,7 +92,10 @@ internal fun SyncSheet(
     var fullUrl by remember { mutableStateOf(if (simpleAddress == null) initial.serverUrl else "") }
     var fingerprint by remember { mutableStateOf(initial.pinnedCertSha256) }
     var username by remember { mutableStateOf(settings.username) }
-    var password by remember { mutableStateOf("") }
+    var password by remember(address, fullUrl, username, fingerprint, initial.serverUrl) { mutableStateOf("") }
+    var claimLegacyData by remember(address, fullUrl, username, fingerprint, initial.serverUrl, canClaimLegacyData) {
+        mutableStateOf(false)
+    }
     // 无已保存值也无默认值 → 展开高级区提示手填；否则收起，日常只填用户名+密码。
     var advanced by remember { mutableStateOf(initial.needsManualAddress) }
     var error by remember { mutableStateOf<ServerAddressError?>(null) }
@@ -140,7 +147,8 @@ internal fun SyncSheet(
                 fingerprint = fingerprint,
                 advanced = advanced,
                 needsManualAddress = initial.needsManualAddress,
-                errorText = errorText
+                errorText = errorText,
+                claimLegacyData = claimLegacyData.takeIf { canClaimLegacyData }
             ),
             busy = busy,
             status = status,
@@ -162,7 +170,16 @@ internal fun SyncSheet(
             // 登录用「当前输入」推导的设置（不是已保存的旧值）：改了地址没点保存也能登录；
             // 只有登录成功才由 AndroidSyncController 落库（失败不写设置）。
             onSave = { submit { onSave(it) } },
-            onLogin = { submit { settings -> onLogin(settings, password) } },
+            onLogin = {
+                submit { target ->
+                    val submittedPassword = password
+                    val claim = claimLegacyData && canClaimLegacyData
+                    password = ""
+                    claimLegacyData = false
+                    onLogin(target, submittedPassword, claim)
+                }
+            },
+            onClaimLegacyDataChange = { claimLegacyData = it },
             onSyncNow = onSyncNow,
             onLogout = onLogout,
             onOpenDetail = onOpenDetail,
@@ -186,7 +203,8 @@ internal data class SyncSheetForm(
     val fingerprint: String = "",
     val advanced: Boolean = false,
     val needsManualAddress: Boolean = false,
-    val errorText: String? = null
+    val errorText: String? = null,
+    val claimLegacyData: Boolean? = null
 ) {
     /** 高级区非空时 compose 只认完整 URL，行内报错要落在真正出错的那个框上。 */
     val addressInvalid: Boolean get() = errorText != null && fullUrl.isBlank()
@@ -226,7 +244,8 @@ internal fun SyncSheetContent(
     onLogout: () -> Unit,
     onOpenDetail: () -> Unit,
     onRefreshCloudBooks: () -> Unit,
-    onDownloadCloudBook: (CloudBook) -> Unit
+    onDownloadCloudBook: (CloudBook) -> Unit,
+    onClaimLegacyDataChange: (Boolean) -> Unit = {}
 ) {
     val t = LocalDesignTokens.current
     // 弹层里的输入框没有原语组件，配色统一走 token（与 VocabularyScreen 搜索框同一打法）。
@@ -322,6 +341,19 @@ internal fun SyncSheetContent(
                 style = t.typography.caption,
                 color = t.colors.danger
             )
+        }
+
+        form.claimLegacyData?.let { claim ->
+            Row(
+                modifier = Modifier.fillMaxWidth().toggleable(
+                    value = claim, enabled = !busy, role = Role.Checkbox, onValueChange = onClaimLegacyDataChange
+                ),
+                horizontalArrangement = Arrangement.spacedBy(t.spacing.s),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = claim, onCheckedChange = null, enabled = !busy)
+                Text(stringResource(R.string.sync_claim_legacy_library))
+            }
         }
 
         // 四个按钮排一行会在手机宽度下溢出（实机 dump 时「登出」跑到屏幕外），

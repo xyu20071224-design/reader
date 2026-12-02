@@ -27,6 +27,7 @@ data class SettingsState(
     val storage: StorageReport? = null,
     val storageScanning: Boolean = false,
     val syncSettings: SyncSettings = SyncSettings(),
+    val canClaimLegacySyncData: Boolean = false,
     /** 同步最近一次状态文案。 */
     val syncStatus: String? = null,
     val syncBusy: Boolean = false,

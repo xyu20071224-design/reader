@@ -1,6 +1,7 @@
 package com.linguareader.app.ai
 
 import com.linguareader.app.data.BookScopedStore
+import com.linguareader.app.data.BookProfileFiles
 import android.content.Context
 import com.linguareader.app.data.Book
 import kotlinx.coroutines.CancellationException
@@ -61,10 +62,11 @@ class BookContextRepository(
     private val context: Context,
     private val settingsStore: AiSettingsStore
 ) : BookScopedStore {
-    private val profilesDir = File(context.filesDir, "ai/book-context").apply { mkdirs() }
+    private val files = BookProfileFiles(context)
+    private val profilesDir get() = File(files.root, "ai/book-context").apply { mkdirs() }
     private val mutex = Mutex()
 
-    suspend fun profileFor(book: Book): BookContextProfile? = withContext(Dispatchers.IO) {
+    suspend fun profileFor(book: Book): BookContextProfile? = withContext(files.io(book)) {
         val file = profileFile(book.id)
         if (!file.isFile) return@withContext null
         runCatching { BookContextProfile.fromJson(JSONObject(file.readText())) }.getOrNull()
@@ -74,7 +76,7 @@ class BookContextRepository(
      * Whether a profile file exists on disk. Feeds the shelf's ready label
      * after process death without parsing JSON (refresh checks every book).
      */
-    suspend fun hasProfile(bookId: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun hasProfile(bookId: String): Boolean = withContext(files.io()) {
         profileFile(bookId).isFile
     }
 
@@ -85,7 +87,7 @@ class BookContextRepository(
      * key is not reported as "AI 语境：就绪" after a process restart. The file is
      * small and parsed only for books that already have a profile.
      */
-    suspend fun sourceOf(bookId: String): String? = withContext(Dispatchers.IO) {
+    suspend fun sourceOf(bookId: String): String? = withContext(files.io()) {
         val file = profileFile(bookId)
         if (!file.isFile) return@withContext null
         runCatching {
@@ -93,9 +95,9 @@ class BookContextRepository(
         }.getOrNull()
     }
 
-    suspend fun generate(book: Book, force: Boolean = false): BookContextProfile {
+    suspend fun generate(book: Book, force: Boolean = false): BookContextProfile = withContext(files.io(book)) {
         val existing = if (force) null else profileFor(book)
-        if (existing != null) return existing
+        if (existing != null) return@withContext existing
 
         val profile = withContext(Dispatchers.IO) {
             val chapters = ChapterTextExtractor().extract(book)
@@ -117,7 +119,7 @@ class BookContextRepository(
                 }
             }
         }
-        return profile
+        profile
     }
 
     /**
@@ -143,7 +145,7 @@ class BookContextRepository(
 
     override fun storageRoots(): List<File> = listOf(profilesDir)
 
-    override suspend fun deleteBookData(book: Book) { delete(book.id) }
+    override suspend fun deleteBookData(book: Book) = withContext(files.io(book)) { delete(book.id) }
 
     fun delete(bookId: String) {
         profileFile(bookId).delete()

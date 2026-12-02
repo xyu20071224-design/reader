@@ -7,6 +7,9 @@ import java.security.MessageDigest
 object DeletionFacts {
     const val COLLECTION = SyncCollections.DELETION
     const val CAPABILITY = "scoped-deletion-v1"
+    const val UNATTRIBUTED_CAPABILITY = "unattributed-word-deletion-v1"
+    // A real source-book directory cannot contain NUL. Older records can have no bookId.
+    const val UNATTRIBUTED_WORD_SCOPE = "\u0000"
     fun create(collection: String, id: String, bookId: String, bookAddedAt: Long, at: Long, bookWide: Boolean = false): SyncRecord {
         require(collection == SyncCollections.PROGRESS || collection == SyncCollections.VOCABULARY)
         require(id.isNotBlank() && bookId.isNotBlank() && at > 0)
@@ -23,7 +26,11 @@ object DeletionFacts {
         require(record.id == create(p.getString("collection"), p.getString("id"), p.getString("bookId"),
             p.optLong("bookAddedAt"), record.updatedAt, p.optBoolean("bookWide")).id)
     }
-    fun bookId(record: SyncRecord): String = if (record.collection == SyncCollections.PROGRESS) record.payload.optString("bookId", record.id) else record.payload.optString("bookId")
+    fun bookId(record: SyncRecord): String = when (record.collection) {
+        SyncCollections.PROGRESS -> record.payload.optString("bookId", record.id)
+        SyncCollections.VOCABULARY -> record.payload.optString("bookId").ifBlank { UNATTRIBUTED_WORD_SCOPE }
+        else -> record.payload.optString("bookId")
+    }
     fun applies(fact: SyncRecord, record: SyncRecord): Boolean = isFact(fact) && !isFact(record) &&
         fact.payload.optString("collection") == record.collection && fact.payload.optString("bookId") == bookId(record) &&
         (fact.payload.optString("id") == record.id || fact.payload.optBoolean("bookWide"))

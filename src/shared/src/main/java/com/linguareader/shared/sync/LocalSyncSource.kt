@@ -2,13 +2,12 @@ package com.linguareader.shared.sync
 
 import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.data.VocabularyRepository
-import java.io.File
 
 /** Progress and words only; remote deletion never removes a device's book body or any blob/pack. */
 class LocalSyncSource(
     private val library: LibraryRepository,
     private val vocabulary: VocabularyRepository,
-    private val state: SyncStateStore = FileSyncStateStore(File(library.booksDir.parentFile, "sync"))
+    private val state: SyncStateStore = library.profiles.activeState()
 ) : SyncSource {
     override suspend fun snapshot(): List<SyncRecord> {
         val facts = state.readDeletionFacts()
@@ -32,17 +31,9 @@ class LocalSyncSource(
                 current?.takeUnless { DeletionFacts.blocked(SyncPayloadCodec.savedWordRecord(it), state.readDeletionFacts()) }
             }
         }
+        library.applySyncedProgress(remote.filter { it.collection == SyncCollections.PROGRESS }, state)
         for (record in remote.filterNot { DeletionFacts.isFact(it) }) {
             when (record.collection) {
-                SyncCollections.PROGRESS -> {
-                    if (record.deletedAt > 0 || DeletionFacts.blocked(record, state.readDeletionFacts())) continue
-                    val book = library.loadBooks().firstOrNull { it.id == record.id } ?: continue
-                    val remoteBook = SyncPayloadCodec.bookFromProgress(record)
-                    library.saveProgressFromRemote(book, remoteBook.chapterIndex, remoteBook.pageIndex, remoteBook.progress,
-                        remoteBook.locusBlockIndex, remoteBook.locusCharOffset, remoteBook.locusAnchor,
-                        remoteBook.ttsChapterIndex, remoteBook.ttsSentenceIndex, record.updatedAt,
-                        acceptIf = { !DeletionFacts.blocked(record, state.readDeletionFacts()) }, acceptEqual = true)
-                }
                 SyncCollections.VOCABULARY -> {
                     // Old unscoped global tombstones are not allowed to delete another book's card.
                     if (record.deletedAt > 0) continue

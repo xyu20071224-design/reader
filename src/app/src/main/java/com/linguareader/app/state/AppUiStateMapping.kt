@@ -60,6 +60,7 @@ object AppUiStateMapping {
         "storage",
         "storageScanning",
         "syncSettings",
+        "canClaimLegacySyncData",
         "syncStatus",
         "syncBusy",
         "cloudBooks",
