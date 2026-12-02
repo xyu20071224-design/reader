@@ -161,11 +161,12 @@ class LocalSyncSourceTest {
         val b = device(api)
         val a = device(api)
         val source = File(a.library.booksDir.parentFile, "reading.txt").apply {
-            writeText("The lantern was still burning.\n\nThey returned to the library.")
+            writeText("Chapter 1\nThe library was quiet.\n\nChapter 2\nThe lantern was still burning.\n\n" +
+                "Chapter 3\nThey returned to the library. The clock struck two.")
         }
         val original = TextImporter(a.library.booksDir).import(source, "original")
-        val remote = original.copy(title = "remote title", chapterIndex = 3, progress = .3f, pageIndex = 6,
-            locusBlockIndex = 7, locusCharOffset = 11, ttsChapterIndex = 4, ttsSentenceIndex = 8, progressUpdatedAt = 200)
+        val remote = original.copy(title = "remote title", chapterIndex = 1, progress = .3f, pageIndex = 6,
+            locusBlockIndex = 1, locusCharOffset = 11, ttsChapterIndex = 2, ttsSentenceIndex = 1, progressUpdatedAt = 200)
         api.push(listOf(SyncPayloadCodec.progressRecord(remote)))
         val report = b.coordinator.sync()
         assertEquals(1, report.downloaded)
@@ -173,8 +174,22 @@ class LocalSyncSourceTest {
         val restarted = LibraryRepository(TestAppContext(b.library.booksDir.parentFile))
         val downloaded = TextImporter(restarted.booksDir).import(source, "local import title")
         val restored = restarted.registerImportedBook(downloaded)
-        assertEquals(remote.copy(title = downloaded.title, extractedDir = downloaded.extractedDir, addedAt = downloaded.addedAt), restored)
-        assertEquals(restored, restarted.loadBooks().single())
+        val expected = downloaded.copy(
+            chapterIndex = remote.chapterIndex, pageIndex = remote.pageIndex, progress = remote.progress,
+            locusBlockIndex = remote.locusBlockIndex, locusCharOffset = remote.locusCharOffset, locusAnchor = remote.locusAnchor,
+            ttsChapterIndex = remote.ttsChapterIndex, ttsSentenceIndex = remote.ttsSentenceIndex,
+            progressUpdatedAt = remote.progressUpdatedAt
+        )
+        assertEquals(expected, restored)
+        val persisted = restarted.loadBooks().single()
+        assertEquals(expected, persisted)
+        val readingChapter = File(persisted.extractedDir, persisted.chapters[persisted.chapterIndex].relativePath)
+        val listeningChapter = File(persisted.extractedDir, persisted.chapters[persisted.ttsChapterIndex].relativePath)
+        assertTrue("The lantern was still burning." in readingChapter.readText())
+        assertTrue("They returned to the library." in listeningChapter.readText())
+        val stale = SyncPayloadCodec.progressRecord(original.copy(progressUpdatedAt = 100))
+        LocalSyncSource(restarted, b.vocabulary).apply(listOf(stale))
+        assertEquals(expected, restarted.loadBooks().single())
         assertEquals(null, restarted.profiles.activeState().pendingProgress(original.id))
         assertEquals(0, b.coordinator.sync().uploaded)
     }

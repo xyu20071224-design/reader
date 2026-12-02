@@ -18,12 +18,12 @@ import com.linguareader.shared.sync.SyncSettings
 import java.io.File
 
 class AndroidSyncController(context: Context) {
-    private val appContext = AndroidAppContext(context.applicationContext)
+    private val appContext = AndroidAppContext(context)
     private val prefs = appContext.prefs(SyncSettings.PREFS_NAME)
     val library = LibraryRepository(appContext)
     val vocabulary = VocabularyRepository(appContext)
     private val profiles = library.profiles
-    private val sessions = AccountSyncSession(profiles, prefs, AndroidSecretStore(context.applicationContext), library, vocabulary)
+    private val sessions = AccountSyncSession(profiles, prefs, AndroidSecretStore(context), library, vocabulary)
     val deletions = BookDeletionSync(library, vocabulary)
     val activeProfile: String? get() = sessions.activeId
     val canClaimLegacyData: Boolean get() = sessions.canClaimLegacyData

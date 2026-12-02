@@ -4207,4 +4207,4 @@ Android 15、WebView 124.0.6367.219 上的 7 项功能验收耗时 15.764 秒，
 - 使用 [宿主 JVM 步骤](src/shared/src/test/java/com/linguareader/shared/sync/HostSideSyncStepTest.kt) 写入测试数据，运行 [Android 跨端交换](src/app/src/androidTest/java/com/linguareader/app/sync/AndroidSyncE2ETest.kt)，再由宿主读取 Android 更新后的进度、生词复习记录和术语备注。三个步骤均通过。宿主在 Windows 上运行，使用项目 JDK 17。
 - 最终构建使用项目 JDK 17、Android SDK 35 与 Gradle 参数 `-PverifyBuild`。在同一隔离设备上显式运行 `adb -s emulator-5574 install -r -t` 安装应用和测试包，账号生命周期 2 项、跨端交换 1 项全部通过。新增的升级用例模拟旧版最后登录 A、随后仅将设置改为 B，验证默认登录 B 后仍可由 A 明确认领原书库和待传队列。宿主 JVM 在设备运行前写入两条记录，运行后读回结果，两步都通过。
 - 本地 `:desktopApp:test` 为 102/102 通过。`:shared:test` 共 1,074 项，1,068 通过、2 跳过、4 失败。失败的四个语料路径与符号链接用例均在同环境的干净主线 `24f0766` 复现。账号会话 6 项、同步数据源 7 项、删除数据保护 10 项均通过。全量套件中跳过的宿主跨端步骤另行使用回环服务实测通过。
-- Windows 的 Android JVM 全量运行出现词典包安装、译本归档等失败。主线与修复分支另对照运行相同 26 项测试，均为 21 通过、5 失败，失败方法、异常类型和消息一致。PR 的 Ubuntu JVM 与 Android Lint 检查单独记录在 GitHub。
+- Windows 全量运行 Android、共享与桌面三个模块共 2,140 项，2,110 通过、26 失败、4 跳过。其中 Android 为 964 项，940 通过、22 失败、2 跳过。对照初始主线 `24f0766`，全部 26 个失败方法和原因均可复现，涉及语料路径、符号链接、SQLite、译本归档、词典包和更新等。翻译回放的四条展示差异也一致。修复实现 `a0cf4c9` 的 GitHub Ubuntu JVM、Android Lint、资源工具和三平台桌面检查全部通过。

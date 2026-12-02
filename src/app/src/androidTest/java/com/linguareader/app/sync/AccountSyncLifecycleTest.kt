@@ -1,9 +1,5 @@
 package com.linguareader.app.sync
 
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.SharedPreferences
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.linguareader.app.data.AndroidAppContext
@@ -24,6 +20,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -31,6 +28,8 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class AccountSyncLifecycleTest {
+    @get:Rule val device = SyncDeviceFixture()
+
     @Test
     fun upgradeWithEditedUsernameKeepsTheOldOutboxUntilExplicitlyClaimed() = runBlocking {
         val args = InstrumentationRegistry.getArguments()
@@ -39,44 +38,31 @@ class AccountSyncLifecycleTest {
         val first = SyncSettings(enabled = true, serverUrl = base!!, username = requireNotNull(args.getString("first")))
         val second = first.copy(username = requireNotNull(args.getString("second")))
         val password = requireNotNull(args.getString("fixturePassword"))
-        val app = ApplicationProvider.getApplicationContext<Context>()
+        val context = device.context
         val tag = UUID.randomUUID().toString()
-        val root = File(app.cacheDir, "upgrade-$tag").apply { mkdirs() }
-        val context = object : ContextWrapper(app) {
-            override fun getApplicationContext(): Context = this
-            override fun getFilesDir(): File = root
-            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
-                app.getSharedPreferences("upgrade-$tag-$name", mode)
-        }
-        try {
-            val local = AndroidAppContext(context)
-            val firstApi = HttpSyncApi(base)
-            val legacyToken = firstApi.login(first.username, password)
-            val word = SavedWord(id = tag, headword = tag, phonetic = "", meaning = "legacy offline card",
-                sentence = "", bookId = "legacy-book", bookTitle = "", chapterTitle = "", addedAt = System.currentTimeMillis())
-            com.linguareader.shared.data.VocabularyRepository(local).upsert(word)
-            FileSyncStateStore(File(root, "sync")).enqueue(listOf(SyncPayloadCodec.savedWordRecord(word)))
-            AndroidSecretStore(context).put(SyncCoordinator.TOKEN_KEY, legacyToken)
-            SyncSettings.save(local.prefs(SyncSettings.PREFS_NAME), second)
+        val local = AndroidAppContext(context)
+        val firstApi = HttpSyncApi(base)
+        val legacyToken = firstApi.login(first.username, password)
+        val word = SavedWord(id = tag, headword = tag, phonetic = "", meaning = "legacy offline card",
+            sentence = "", bookId = "legacy-book", bookTitle = "", chapterTitle = "", addedAt = System.currentTimeMillis())
+        com.linguareader.shared.data.VocabularyRepository(local).upsert(word)
+        FileSyncStateStore(File(context.filesDir, "sync")).enqueue(listOf(SyncPayloadCodec.savedWordRecord(word)))
+        AndroidSecretStore(context).put(SyncCoordinator.TOKEN_KEY, legacyToken)
+        SyncSettings.save(local.prefs(SyncSettings.PREFS_NAME), second)
 
-            val controller = AndroidSyncController(context)
-            controller.login(second, password)
-            controller.sync(second)
-            assertFalse(controller.vocabulary.load().any { it.id == tag })
-            val secondApi = HttpSyncApi(base).apply { login(second.username, password) }
-            assertFalse(secondApi.fullState().records.any { it.id == tag })
+        val controller = AndroidSyncController(context)
+        controller.login(second, password)
+        controller.sync(second)
+        assertFalse(controller.vocabulary.load().any { it.id == tag })
+        val secondApi = HttpSyncApi(base).apply { login(second.username, password) }
+        assertFalse(secondApi.fullState().records.any { it.id == tag })
 
-            controller.login(first, password, claimLegacyData = true)
-            assertTrue(controller.vocabulary.load().any { it.id == tag })
-            controller.sync(first)
-            firstApi.login(first.username, password)
-            assertTrue(firstApi.fullState().records.any { it.id == tag })
-            assertFalse(secondApi.fullState().records.any { it.id == tag })
-        } finally {
-            root.deleteRecursively()
-            app.deleteSharedPreferences("upgrade-$tag-" + SyncSettings.PREFS_NAME)
-            app.deleteSharedPreferences("upgrade-$tag-sync_secrets")
-        }
+        controller.login(first, password, claimLegacyData = true)
+        assertTrue(controller.vocabulary.load().any { it.id == tag })
+        controller.sync(first)
+        firstApi.login(first.username, password)
+        assertTrue(firstApi.fullState().records.any { it.id == tag })
+        assertFalse(secondApi.fullState().records.any { it.id == tag })
     }
 
     /** Requires a test server with two accounts. The runner passes their names and fixture password. */
@@ -88,7 +74,7 @@ class AccountSyncLifecycleTest {
         val first = SyncSettings(enabled = true, serverUrl = base!!, username = requireNotNull(args.getString("first")))
         val second = first.copy(username = requireNotNull(args.getString("second")))
         val password = requireNotNull(args.getString("fixturePassword"))
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context = device.context
         val controller = AndroidSyncController(context)
         val suffix = UUID.randomUUID().toString()
         val content = "A cloud book for this account. " + suffix

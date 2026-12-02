@@ -1,7 +1,5 @@
 package com.linguareader.app.sync
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.linguareader.shared.data.Book
@@ -15,6 +13,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -31,6 +30,7 @@ import java.io.File
  */
 @RunWith(AndroidJUnit4::class)
 class AndroidSyncE2ETest {
+    @get:Rule val device = SyncDeviceFixture()
 
     private val args = InstrumentationRegistry.getArguments()
 
@@ -44,7 +44,7 @@ class AndroidSyncE2ETest {
         // 远端 HTTPS（自签证书）部署时传入证书 SHA-256 指纹。
         val pin = args.getString("pin") ?: ""
 
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context = device.context
         val controller = AndroidSyncController(context)
         val settings = SyncSettings(enabled = true, serverUrl = base, username = user, pinnedCertSha256 = pin)
         controller.login(settings, pass)
