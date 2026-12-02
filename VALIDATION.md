@@ -4109,3 +4109,31 @@ Android WebView 在多列分页里将原来的图片高度上限 72vh 计算成 
 - 对两组 JUnit XML 逐项比较。最终 24 项失败的用例名、异常类型和首个项目栈帧一致。候选新增的 6 项 JVM 用例全部通过。导入器、阅读脚本、格式识别和源文件相关的 62 项共享测试、2 项 Android DOCX 导入测试均通过。
 - 首轮候选的更新界面用例曾收到上一个 TTS 测试遗留的协程异常，最终完整复跑在两边均通过。Windows 商店版 Python 的启动别名也造成过失败或跳过。使用独立 CPython 3.12.10 对两个提交的已编译测试补跑 `PackLifecycleContractTest`、`AudioPackGeneratorContractTest` 和 `PythonServerE2ETest`，两边各 18 项通过、0 项跳过。补跑不改写上表的全量结果。
 - 候选的 `:desktopApp:test` 全部 101 项通过，`:app:assembleDebugAndroidTest` 编译通过，`:app:lintDebug` 为 0 个错误、107 个警告。合并时 ADB 未连接设备；图片实际显示与打开耗时使用前一节的 [PKB110 真机截图](artifacts/book-open-benchmark-20261202/charts-image-fix-pkb110.png) 和 [逐次测量](artifacts/book-open-benchmark-20261202/charts-image-fix-pkb110.csv)。
+
+## 2026-12-02 · 单句重译后关书与冷启动读回（PKB110）
+
+在本地 `main` 的 `781675a46500` 提交上，以独立应用 ID `com.linguareader.app.retranslationqa2302` 运行 Android instrumentation 测试。设备 PKB110，Android 16 / API 36。测试通过 MainActivity 使用的 AppViewModel 调用阅读器的打开、重译、关闭和查询入口。翻译服务绑定手机的 127.0.0.1，给唯一的目标请求返回固定译文。
+
+| 阶段 | 真机结果 |
+| --- | --- |
+| 单句重译后关书、从书库重开 | 1/1 通过。初译“他于1926年离开小镇。”，重译“1926年，他离开了那座小镇。”，立即查回和重开读回均与重译一致。 |
+| 停止进程后重开 | 1/1 通过。前后 PID 为 24764 和 25540，关闭 AI 后仍读到新译文，句对索引为 1，相邻句均为“你好，世界。”。 |
+
+以下命令以验证工作树的 `src/` 为当前目录。该工作树位于原工作区的 `toolchain/tmp/book-formats-local-merge-20261202/merged-main/`，ADB 使用本次唯一连接的 PKB110。
+
+```powershell
+.\gradlew.bat --offline --console=plain --max-workers=4 -I '../../phone-retranslate-2302/phone.gradle' :app:assembleDebug :app:assembleDebugAndroidTest
+adb install -t app/build/outputs/apk/debug/app-debug.apk
+adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -r -e class 'com.linguareader.app.phoneqa.PhoneRetranslationTest#rewriteAndClose' com.linguareader.app.retranslationqa2302.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am force-stop com.linguareader.app.retranslationqa2302
+adb shell am instrument -w -r -e class 'com.linguareader.app.phoneqa.PhoneRetranslationTest#readAfterProcessRestart' com.linguareader.app.retranslationqa2302.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+本次覆盖 Android 文件系统的实际写入与读回。在线服务商、界面按钮操作、其他 Android 版本及其余 JVM 失败尚未在本次覆盖。
+
+原始证据保存在本机原工作区中：
+
+- 重译测试日志 `toolchain/tmp/book-formats-local-merge-20261202/phone-retranslate-2302/rewrite.log`
+- 跨进程测试日志 `toolchain/tmp/book-formats-local-merge-20261202/phone-retranslate-2302/cold-read.log`
+- 两次进程的设备读数 `toolchain/tmp/book-formats-local-merge-20261202/phone-retranslate-2302/device-result.json`
