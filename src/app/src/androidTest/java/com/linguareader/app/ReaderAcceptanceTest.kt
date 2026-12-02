@@ -1,6 +1,10 @@
 package com.linguareader.app
 
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -16,6 +20,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.GeneralClickAction
+import androidx.test.espresso.action.Press
+import androidx.test.espresso.action.Tap
+import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.linguareader.app.data.Book
@@ -23,7 +32,9 @@ import com.linguareader.app.data.Chapter
 import com.linguareader.app.data.DictionaryRepository
 import com.linguareader.app.data.VocabularyRepository
 import com.linguareader.app.data.WordLookup
+import com.linguareader.app.tts.TtsPlaybackController
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -47,15 +58,13 @@ class ReaderAcceptanceTest {
         runBlocking { VocabularyRepository(context).remove(unlistedWord) }
     }
 
-    private fun ActivityScenario<MainActivity>.readerJs(script: String): String {
-        fun findWebView(view: android.view.View): android.webkit.WebView? {
-            if (view is android.webkit.WebView) return view
-            if (view is android.view.ViewGroup) for (i in 0 until view.childCount) {
-                findWebView(view.getChildAt(i))?.let { return it }
-            }
-            return null
-        }
+    private fun findWebView(view: View): WebView? = when (view) {
+        is WebView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { findWebView(view.getChildAt(it)) }
+        else -> null
+    }
 
+    private fun ActivityScenario<MainActivity>.readerJs(script: String): String {
         val ready = java.util.concurrent.CountDownLatch(1)
         var result = ""
         onActivity { activity ->
@@ -64,6 +73,22 @@ class ReaderAcceptanceTest {
         }
         assertTrue("WebView callback timed out", ready.await(5, java.util.concurrent.TimeUnit.SECONDS))
         return result
+    }
+
+    private fun ActivityScenario<MainActivity>.tapReaderAt(cssPoint: String) {
+        // The DOM supplies layout coordinates only. Android dispatches the actual touch.
+        val point = JSONArray(readerJs("(() => { const [x, y] = $cssPoint; return [x, y, innerWidth]; })()"))
+        onView(isAssignableFrom(WebView::class.java)).perform(
+            GeneralClickAction(Tap.SINGLE, { web ->
+                check(web.hasWindowFocus()) { "Reader window lost focus before the tap" }
+                val origin = IntArray(2).also(web::getLocationOnScreen)
+                val scale = web.width / point.getDouble(2)
+                val x = (point.getDouble(0) * scale).toFloat()
+                val y = (point.getDouble(1) * scale).toFloat()
+                check(x >= 0 && x < web.width && y >= 0 && y < web.height) { "Point $point is outside the WebView" }
+                floatArrayOf(origin[0] + x, origin[1] + y)
+            }, Press.FINGER, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        )
     }
 
     @Test
@@ -98,7 +123,7 @@ class ReaderAcceptanceTest {
 
     @Test
     fun controlsHideTogetherWithoutChangingTextViewport() {
-        seedBook(firstParagraph = "<p id=\"short-line\" style=\"text-align:center\">Short line.</p>")
+        seedBook(firstParagraph = SHORT_LINE)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             openBook()
             waitForPageIndicator()
@@ -106,59 +131,51 @@ class ReaderAcceptanceTest {
             val metricsScript = "JSON.stringify([getComputedStyle(document.documentElement).getPropertyValue('--lr-chrome-top'), getComputedStyle(document.documentElement).getPropertyValue('--lr-chrome-bottom'), document.getElementById('lr-scroller').clientHeight])"
             val initialViewport = js(metricsScript)
             val initialPage = pageNumber()
-            fun tapBlank(x: String, y: String) {
-                // Send the tap through the WebView pointer handlers and ReaderBridge.
-                assertEquals("true", js("window.lrLookupAt($x, $y, false) === null"))
-                assertEquals("true", js("window.lrLookupAt($x, $y, true) === null"))
-                js("""
-                    (function() {
-                      const clientX = $x, clientY = $y;
-                      const target = document.elementFromPoint(clientX, clientY);
-                      for (const type of ['pointerdown', 'pointerup']) {
-                        target.dispatchEvent(new PointerEvent(type, {clientX, clientY, bubbles: true}));
-                      }
-                    })()
-                """.trimIndent())
-            }
-            val firstLineRect = """
-                (function() {
-                  const range = document.createRange();
-                  range.selectNodeContents(document.getElementById('short-line'));
-                  return range.getClientRects()[0];
-                })()
-            """.trimIndent()
-            val lineY = "($firstLineRect.top + $firstLineRect.bottom) / 2"
-            val blankPoints = listOf(
-                "innerWidth / 2" to "4",
-                "4" to lineY,
-                "innerWidth - 4" to lineY,
-                "$firstLineRect.left - 8" to lineY,
-                "$firstLineRect.right + 8" to lineY
-            )
-            for ((x, y) in blankPoints) {
+            for ((label, point) in blankPoints) {
                 composeRule.mainClock.advanceTimeBy(4_500)
-                composeRule.waitUntil(5_000) {
-                    composeRule.onAllNodesWithContentDescription(context.getString(R.string.reader_page_indicator))
-                        .fetchSemanticsNodes().isEmpty()
-                }
-                composeRule.waitForIdle()
-                assertTrue(composeRule.onAllNodesWithContentDescription(context.getString(R.string.reader_back))
-                    .fetchSemanticsNodes().isEmpty())
+                waitForHiddenControls()
                 assertEquals(initialViewport, js(metricsScript))
-                tapBlank(x, y)
+                scenario.tapReaderAt(point)
                 waitForPageIndicator()
-                assertEquals(initialPage, pageNumber())
+                composeRule.onNodeWithContentDescription(context.getString(R.string.reader_back)).assertIsDisplayed()
+                assertTrue("$label opened lookup", composeRule.onAllNodesWithTag(UiTags.READER_LOOKUP_SHEET)
+                    .fetchSemanticsNodes().isEmpty())
+                assertEquals("$label changed the page", initialPage, pageNumber())
+                assertEquals("$label changed the viewport", initialViewport, js(metricsScript))
             }
-            assertEquals(initialViewport, js(metricsScript))
             composeRule.onNodeWithContentDescription(context.getString(R.string.reader_next_page)).performClick()
-            composeRule.waitUntil(5_000) {
-                composeRule.onAllNodesWithContentDescription(context.getString(R.string.reader_page_indicator))
-                    .fetchSemanticsNodes().isEmpty()
-            }
-            tapBlank("innerWidth / 2", "4")
+            waitForHiddenControls()
+            scenario.tapReaderAt(PAGE_MARGIN)
             waitForPageIndicator()
             assertTrue("page turn must advance text", pageNumber() > initialPage)
             assertEquals(initialViewport, js(metricsScript))
+        }
+    }
+
+    @Test
+    fun blankTapsKeepListeningStartSelectionPending() {
+        seedBook(firstParagraph = SHORT_LINE)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            openBook()
+            waitForPageIndicator()
+            val back = context.getString(R.string.reader_back)
+            val hint = context.getString(R.string.player_choose_start_hint)
+            try {
+                composeRule.onNodeWithText(context.getString(R.string.reader_listening)).performClick()
+                composeRule.waitUntil(5_000) { composeRule.onAllNodesWithText(hint).fetchSemanticsNodes().isNotEmpty() }
+                var toolbarVisible = true
+                for ((label, point) in blankPoints) {
+                    composeRule.waitForIdle()
+                    scenario.tapReaderAt(point)
+                    toolbarVisible = !toolbarVisible
+                    composeRule.waitUntil("Toolbar did not toggle at $label", 5_000) {
+                        composeRule.onAllNodesWithContentDescription(back).fetchSemanticsNodes().isNotEmpty() == toolbarVisible
+                    }
+                    composeRule.onNodeWithText(hint).assertIsDisplayed()
+                }
+            } finally {
+                TtsPlaybackController.stop(context)
+            }
         }
     }
 
@@ -172,11 +189,8 @@ class ReaderAcceptanceTest {
             composeRule.onNodeWithContentDescription(context.getString(R.string.reader_next_page)).performClick()
             // Page turns intentionally hide the controls. Reveal them through the real
             // document handler before inspecting the new page; viewport geometry stays fixed.
-            composeRule.waitUntil(5_000) {
-                composeRule.onAllNodesWithContentDescription(context.getString(R.string.reader_page_indicator))
-                    .fetchSemanticsNodes().isEmpty()
-            }
-            revealReaderControls(scenario)
+            waitForHiddenControls()
+            scenario.tapReaderAt(PAGE_MARGIN)
             waitForPageIndicator()
             composeRule.waitUntil(5_000) { pageNumber() != 1 }
             val secondPage = pageNumber()
@@ -214,24 +228,15 @@ class ReaderAcceptanceTest {
 
     @Test
     fun readerWordTapOpensLookupSheet() {
-        seedBook()
-        ActivityScenario.launch(MainActivity::class.java).use {
+        seedBook(firstParagraph = SHORT_LINE)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             openBook()
             waitForPageIndicator()
 
-            val metrics = context.resources.displayMetrics
-            val x = metrics.widthPixels / 2
-            var y = (metrics.heightPixels * 0.25).toInt()
-            var found = false
-            val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
-            while (y < metrics.heightPixels * 0.55 && !found) {
-                ui.executeShellCommand("input tap $x $y").close()
-                SystemClock.sleep(700L)
-                found = composeRule.onAllNodesWithText(context.getString(R.string.reader_add_to_vocab))
-                    .fetchSemanticsNodes().isNotEmpty()
-                y += 60
+            scenario.tapReaderAt(pointAtLine("(line.left + line.right) / 2"))
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithTag(UiTags.READER_LOOKUP_SHEET).fetchSemanticsNodes().isNotEmpty()
             }
-            assertTrue("lookup sheet did not open after tapping text", found)
             composeRule.onNodeWithText(context.getString(R.string.reader_add_to_vocab)).assertIsDisplayed()
             composeRule.onNodeWithText(context.getString(R.string.common_speak)).assertIsDisplayed()
         }
@@ -335,24 +340,28 @@ class ReaderAcceptanceTest {
         composeRule.onNodeWithText("Acceptance Book").performClick()
     }
 
-    private fun revealReaderControls(scenario: ActivityScenario<MainActivity>) {
-        val done = java.util.concurrent.CountDownLatch(1)
-        var revealed = false
-        scenario.onActivity { activity ->
-            fun find(view: android.view.View): android.webkit.WebView? = when (view) {
-                is android.webkit.WebView -> view
-                is android.view.ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
-                else -> null
-            }
-            requireNotNull(find(activity.window.decorView)).evaluateJavascript("""(() => {
-                if (window.lrLookupAt(innerWidth / 2, 4, false) !== null) return false;
-                ['pointerdown','pointerup'].forEach(type => document.dispatchEvent(new PointerEvent(type,
-                  {clientX:innerWidth/2,clientY:4,bubbles:true})));
-                return true;
-            })()""") { revealed = it == "true"; done.countDown() }
-        }
-        assertTrue("Blank-area reader event did not complete", done.await(5, java.util.concurrent.TimeUnit.SECONDS))
-        assertTrue("The reveal action must target a blank area", revealed)
+    private companion object {
+        const val PAGE_MARGIN = "[4, innerHeight / 2]"
+        const val SHORT_LINE = """<p id="short-line" style="text-align:center;margin-top:5em">lantern</p>"""
+
+        fun pointAtLine(x: String, y: String = "(line.top + line.bottom) / 2") = """
+            (() => {
+              const range = document.createRange();
+              range.selectNodeContents(document.getElementById('short-line'));
+              const line = range.getClientRects()[0];
+              return [$x, $y];
+            })()
+        """.trimIndent()
+
+        // In listening mode the first tap hides the toolbar, exposing the top margin for the second tap.
+        val blankPoints = listOf(
+            "before short line" to pointAtLine("line.left - 8"),
+            "top margin" to pointAtLine("innerWidth / 2",
+                "(document.getElementById('lr-scroller').getBoundingClientRect().top + line.top) / 2"),
+            "left page margin" to pointAtLine("4"),
+            "right page margin" to pointAtLine("innerWidth - 4"),
+            "after short line" to pointAtLine("line.right + 8")
+        )
     }
 
     private fun dismissLaunchPromptIfShown() {
@@ -362,6 +371,15 @@ class ReaderAcceptanceTest {
                 composeRule.onNodeWithText(label).performClick()
                 composeRule.waitForIdle()
             }
+        }
+    }
+
+    private fun waitForHiddenControls() {
+        val indicator = context.getString(R.string.reader_page_indicator)
+        val back = context.getString(R.string.reader_back)
+        composeRule.waitUntil("Reader controls did not finish hiding", 5_000) {
+            composeRule.onAllNodesWithContentDescription(indicator).fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithContentDescription(back).fetchSemanticsNodes().isEmpty()
         }
     }
 

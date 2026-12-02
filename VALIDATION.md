@@ -1,3 +1,20 @@
+## 2026-12-02 Android 阅读页原生触控验收
+
+在 PKB110 真机（Android 16，API 36）上，从 `e84fb293` 构建独立验收包 `com.linguareader.app.verify.nativetouch`。下列四项连续运行两轮，两轮均为 `OK (4 tests)`，分别用时 38.597 秒和 38.482 秒。构建任务 `:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 通过，Lint 为 0 个错误、107 条警告。
+
+- 普通阅读时，依次点击短行左侧、页顶留白、左右页边和短行右侧，每次都唤回上下操作栏。五处均保持页码、正文容器高度和上下留白，查词面板保持关闭。点下一页后，操作栏隐藏，再点页边能读到已推进的页码。
+- 选择听书起点时，五处空白点击各切换一次工具栏，界面始终显示待选提示。点击同一测试短行的单词 `lantern` 则在普通阅读模式打开查词面板。另一用例确认原生点击唤回控件后，重建 Activity 仍停在刚翻到的页码。
+- [设备测试](src/app/src/androidTest/java/com/linguareader/app/ReaderAcceptanceTest.kt) 用 DOM Range 读取短行边界，以 WebView 屏幕原点、实际宽度和 CSS 视口宽度换算触点。Espresso 通过 `SOURCE_TOUCHSCREEN` 注入单次手指点击。页顶触点位于系统栏下方、短行上方的空白处。
+
+在安装了本轮独立验收包和测试包的设备上，用 PowerShell 复跑：
+
+```powershell
+$suite = 'com.linguareader.app.ReaderAcceptanceTest'
+$methods = 'controlsHideTogetherWithoutChangingTextViewport', 'blankTapsKeepListeningStartSelectionPending', 'readerKeepsCurrentPageAfterConfigurationChange', 'readerWordTapOpensLookupSheet'
+$cases = ($methods | ForEach-Object { "$suite#$_" }) -join ','
+adb shell am instrument -w -r -e class $cases com.linguareader.app.verify.nativetouch.test/androidx.test.runner.AndroidJUnitRunner
+```
+
 ## 2026-12-01 Android v2.3.4 全屏术语表候选
 
 - 从干净的 `c365b62` 构建，补入书架全屏术语表、分类和别名处理。渲染图覆盖人物、地点与机构、其他术语和待分类四组。
