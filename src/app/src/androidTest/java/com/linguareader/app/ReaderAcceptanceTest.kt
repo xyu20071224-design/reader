@@ -660,7 +660,7 @@ class ReaderAcceptanceTest {
         seedBook()
         ActivityScenario.launch(MainActivity::class.java).use {
             openBook()
-            composeRule.onNodeWithText("Aa").performClick()
+            composeRule.onNodeWithContentDescription(context.getString(R.string.reader_settings_title)).performClick()
             for ((entryId, sectionId) in listOf(
                 R.string.review_pace_section to R.string.review_reminder_section,
                 R.string.tts_settings_title to R.string.tts_engine_section

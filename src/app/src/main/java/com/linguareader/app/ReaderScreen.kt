@@ -821,7 +821,11 @@ internal fun ReaderScreen(
                     }
                     // 「Aa」是设置入口的图形化表达（不是文字）。文字色保持 TextButton 的
                     // 默认强调色（迁移前就是这个观感，不要改成 Ink）。
-                    TextButton(onClick = { overlays = overlays.copy(settings = true) }) {
+                    val settingsLabel = stringResource(R.string.reader_settings_title)
+                    TextButton(
+                        onClick = { overlays = overlays.copy(settings = true) },
+                        modifier = Modifier.semantics { contentDescription = settingsLabel }
+                    ) {
                         Text("Aa", style = t.typography.body, fontWeight = FontWeight.Bold)
                     }
                 }
