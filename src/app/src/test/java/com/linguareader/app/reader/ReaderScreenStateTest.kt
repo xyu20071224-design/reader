@@ -384,8 +384,8 @@ class ReaderScreenStateTest {
     @Test fun activeControlsSuspendAutomaticHiding() {
         assertFalse(ReaderOverlays().hasOpenControls)
         for (open in listOf(ReaderOverlays(contents = true), ReaderOverlays(settings = true),
-            ReaderOverlays(listeningSettings = true), ReaderOverlays(pageJump = true),
-            ReaderOverlays(reviewSettings = true), ReaderOverlays(reviewPrompt = true),
+            ReaderOverlays(pageJump = true),
+            ReaderOverlays(reviewPrompt = true),
             ReaderOverlays(choosingStart = true))) assertTrue(open.hasOpenControls)
     }
 

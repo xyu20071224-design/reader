@@ -2,15 +2,16 @@ package com.linguareader.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -36,7 +37,7 @@ import com.linguareader.shared.data.ReaderTheme
  * 主题入口原本只在阅读页、约 4 次点击；书架处此前没有入口）。
  *
  * 每个选项是「色块 + 标签」整列可点 —— 真机实测过只让色块可点会「点文字落空且易误触相邻项」，
- * 所以 `clickable` 必须放在外层容器上。
+ * 整列向辅助功能暴露当前选中状态。
  *
  * ## 配色来源：色块跟 ReaderTheme，选中/文字跟 token
  *
@@ -48,28 +49,20 @@ import com.linguareader.shared.data.ReaderTheme
  *
  * ## 几何值为什么仍用常量
  *
- * 48dp 色块 / 56dp 列宽 / 18dp 列距沿用原选择器的四列排布。
+ * 色块为 48dp，选项保留最小宽度；较长的名称和窄窗口会自然换行。
  */
 @Composable
 internal fun ReaderThemePicker(
     selected: ReaderTheme,
     onSelect: (ReaderTheme) -> Unit
 ) {
-    val (plainThemes, artworkThemes) = ReaderTheme.entries.partition { it.artworkMode == null }
-    (plainThemes.chunked(4) + artworkThemes.chunked(4)).forEach { rowThemes ->
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(ThemeSwatchGap),
-            verticalAlignment = Alignment.Top
-        ) {
-            rowThemes.forEach { theme ->
-                ReaderThemeSwatch(
-                    theme = theme,
-                    selected = theme == selected,
-                    onSelect = { onSelect(theme) }
-                )
-            }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(ThemeSwatchGap),
+        verticalArrangement = Arrangement.spacedBy(SpacingAfterRow)
+    ) {
+        ReaderTheme.entries.forEach { theme ->
+            ReaderThemeSwatch(theme, selected = theme == selected, onSelect = { onSelect(theme) })
         }
-        Spacer(Modifier.height(SpacingAfterRow))
     }
 }
 
@@ -82,7 +75,7 @@ private fun ReaderThemeSwatch(
     val t = LocalDesignTokens.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(SwatchColumnWidth).clickable(onClick = onSelect)
+        modifier = Modifier.widthIn(min = SwatchColumnWidth).selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
     ) {
         Box(
             Modifier

@@ -59,19 +59,17 @@ class InstrumentedTestTextContractTest {
         }
     }
 
-    /** 提取字面量，以及 onNodeWithText(context.getString(R.string.…)) 直接使用的资源名。 */
+    /** 检查文本字面量、使用资源的文本或无障碍选择器，以及 text(R.string.… ) 文案辅助函数。 */
     private fun assertedTexts(): Map<String, List<TextAssertion>> {
-        val selector = Regex("""onNodeWithText\(\s*(?:"([^"]+)"|context\.getString\(\s*R\.string\.(\w+)\s*\))\s*\)""")
+        val literalSelector = Regex("""onNodeWithText\(\s*"([^"]+)"\s*\)""")
+        val resourceSelector = Regex("""(?:onNodeWith(?:Text|ContentDescription)\(\s*context\.getString\(\s*|(?<!\w)text\(\s*)R\.string\.(\w+)""")
         val result = mutableMapOf<String, List<TextAssertion>>()
         androidTestDir.walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .forEach { file ->
-                val texts = selector.findAll(file.readText())
-                    .map { match ->
-                        val id = match.groups[2]?.value
-                        if (id != null) TextAssertion(id, true) else TextAssertion(match.groupValues[1], false)
-                    }
-                    .toList()
+                val source = file.readText()
+                val texts = (literalSelector.findAll(source).map { TextAssertion(it.groupValues[1], false) } +
+                    resourceSelector.findAll(source).map { TextAssertion(it.groupValues[1], true) }).toList()
                 if (texts.isNotEmpty()) result[file.name] = texts
             }
         return result

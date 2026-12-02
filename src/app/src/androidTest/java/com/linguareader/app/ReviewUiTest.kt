@@ -1,5 +1,7 @@
 package com.linguareader.app
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +19,9 @@ class ReviewUiTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private fun text(id: Int) = composeRule.onNodeWithText(context.getString(id))
+
     @Test
     fun reviewSettingsSheetListsReminderChannelsPresetsAndCustom() {
         composeRule.setContent {
@@ -31,33 +36,34 @@ class ReviewUiTest {
             )
         }
 
-        composeRule.onNodeWithText("语境浮现").assertIsDisplayed()
-        composeRule.onNodeWithText("仅手动").assertExists()
-        composeRule.onNodeWithText("沉浸阅读").assertExists()
-        composeRule.onNodeWithText("温和节奏").assertExists()
-        composeRule.onNodeWithText("勤学模式").assertExists()
-        composeRule.onNodeWithText("默认").assertExists()
-        composeRule.onNodeWithText("自定义").assertExists()
+        text(R.string.review_reminder_context_title).assertIsDisplayed()
+        text(R.string.review_reminder_manual_title).assertExists()
+        text(R.string.review_mode_immersive).assertExists()
+        text(R.string.review_mode_gentle).assertExists()
+        text(R.string.review_mode_diligent).assertExists()
+        text(R.string.review_default_badge).assertExists()
+        text(R.string.review_pace_custom).assertExists()
     }
 
     @Test
-    fun reviewSettingsSheetReportsSelectedPreset() {
+    fun changingToDiligentPreservesManualOnlyWithoutRequestingNotifications() {
         var selected: ReviewMode? = null
+        val manual = ReviewReminders(false, false, false, false)
         composeRule.setContent {
             ReviewSettingsSheet(
                 preset = ReviewMode.GENTLE,
                 custom = ReviewPace.defaultCustom(),
-                reminders = ReviewReminders.DEFAULT,
+                reminders = manual,
                 onChangePreset = { selected = it },
                 onChangeCustom = {},
-                onChangeReminders = {},
+                onChangeReminders = { throw AssertionError("Changing pace modified reminder channels") },
                 onDismiss = {}
             )
         }
 
-        composeRule.onNodeWithText("沉浸阅读").performScrollTo().performClick()
+        text(R.string.review_mode_diligent).performScrollTo().performClick()
 
-        assertEquals(ReviewMode.IMMERSIVE, selected)
+        composeRule.runOnIdle { assertEquals(ReviewMode.DILIGENT, selected) }
     }
 
     @Test
@@ -75,10 +81,10 @@ class ReviewUiTest {
             )
         }
 
-        composeRule.onNodeWithText("语境浮现").assertIsDisplayed()
-        composeRule.onNodeWithText("复习时约剩 85% 记忆").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("定时轻提醒").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("保存并启用").performScrollTo().performClick()
+        text(R.string.review_reminder_context_title).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.review_retention_label, 85)).performScrollTo().assertIsDisplayed()
+        text(R.string.review_reminder_notification_title).performScrollTo().assertIsDisplayed()
+        text(R.string.review_save_enable).performScrollTo().performClick()
 
         assertEquals(ReviewPace.defaultCustom(), saved)
     }
@@ -98,7 +104,7 @@ class ReviewUiTest {
             )
         }
 
-        composeRule.onNodeWithText("语境浮现").performClick()
+        text(R.string.review_reminder_context_title).performClick()
         assertEquals(
             ReviewReminders(
                 contextHighlight = false,
@@ -109,7 +115,7 @@ class ReviewUiTest {
             updated
         )
 
-        composeRule.onNodeWithText("仅手动").performScrollTo().performClick()
+        text(R.string.review_reminder_manual_title).performScrollTo().performClick()
         assertEquals(
             ReviewReminders(
                 contextHighlight = false,
@@ -133,8 +139,8 @@ class ReviewUiTest {
             )
         }
 
-        composeRule.onNodeWithText("有 3 个词可快速复习").assertIsDisplayed()
-        composeRule.onNodeWithText("开始").performClick()
+        composeRule.onNodeWithText(context.resources.getQuantityString(R.plurals.review_banner_due, 3, 3)).assertIsDisplayed()
+        text(R.string.review_banner_start).performClick()
         assertEquals(true, started)
     }
 }

@@ -80,6 +80,8 @@ internal fun PacksSheet(
     /** Q2-c03：下载并安装选中的远端资源包。 */
     onInstallRemotePack: (RemotePack) -> Unit,
     onCancelRemotePacks: () -> Unit,
+    ubuntuMirrorEnabled: Boolean,
+    onOpenDownloadSource: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -101,7 +103,9 @@ internal fun PacksSheet(
             onCleanResiduals = onCleanResiduals,
             onLoadRemotePacks = onLoadRemotePacks,
             onInstallRemotePack = onInstallRemotePack,
-            onCancelRemotePacks = onCancelRemotePacks
+            onCancelRemotePacks = onCancelRemotePacks,
+            ubuntuMirrorEnabled = ubuntuMirrorEnabled,
+            onOpenDownloadSource = onOpenDownloadSource
         )
     }
 
@@ -137,7 +141,9 @@ internal fun PacksContent(
     onCleanResiduals: () -> Unit,
     onLoadRemotePacks: (Boolean) -> Unit,
     onInstallRemotePack: (RemotePack) -> Unit,
-    onCancelRemotePacks: () -> Unit = {}
+    onCancelRemotePacks: () -> Unit = {},
+    ubuntuMirrorEnabled: Boolean = false,
+    onOpenDownloadSource: () -> Unit = {}
 ) {
     val t = LocalDesignTokens.current
 
@@ -240,6 +246,7 @@ internal fun PacksContent(
         // Q2-c03：从 GitHub Releases 获取资源包。离线优先不破 —— 不点这个按钮
         // 就不会联网；下载完成后复用同一条安装管线。
         SectionHeader(text = stringResource(R.string.packs_remote_title))
+        DownloadSourceLink(ubuntuMirrorEnabled, onOpenDownloadSource)
         Text(
             text = stringResource(R.string.packs_remote_hint),
             style = t.typography.caption,

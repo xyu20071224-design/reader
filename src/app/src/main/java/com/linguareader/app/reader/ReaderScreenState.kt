@@ -326,9 +326,7 @@ internal data class ReaderOverlays(
     val choosingStart: Boolean = false,
     val contents: Boolean = false,
     val settings: Boolean = false,
-    val listeningSettings: Boolean = false,
     val pageJump: Boolean = false,
-    val reviewSettings: Boolean = false,
     /** 到期生词提示条。 */
     val reviewPrompt: Boolean = false,
     /** 用户按了返回但被复习提示拦下：提示消失后要继续执行关闭。 */
@@ -341,7 +339,7 @@ internal data class ReaderOverlays(
     fun onReadingInteraction(): ReaderOverlays = copy(toolbarVisible = false)
 
     val hasOpenControls: Boolean
-        get() = contents || settings || listeningSettings || pageJump || reviewSettings || reviewPrompt || choosingStart
+        get() = contents || settings || pageJump || reviewPrompt || choosingStart
 
     /**
      * 返回键优先级：查词弹层 > 设置 > 目录 > 跳页 > 退出阅读器。

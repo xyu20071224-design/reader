@@ -9,7 +9,6 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -35,8 +33,6 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -64,7 +60,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.linguareader.app.components.LinguaTextButton
 import com.linguareader.app.components.SectionHeader
@@ -132,9 +127,9 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun MultiVoiceSection(
     settings: CloudTtsSettings,
-    onSettingsChange: (CloudTtsSettings) -> Unit,
-    books: List<Book>,
-    preselectedBook: Book?
+    onSettingsChange: (CloudTtsSettings) -> Unit = {},
+    preselectedBook: Book? = null,
+    onOpenListeningSettings: (() -> Unit)? = null
 ) {
     val t = LocalDesignTokens.current
     val context = LocalContext.current
@@ -159,9 +154,7 @@ internal fun MultiVoiceSection(
     val systemMode = settings.mode == TtsEngineMode.SYSTEM
     val auditionFailed = stringResource(R.string.multivoice_audition_failed)
 
-    var bookId by remember(preselectedBook?.id) {
-        mutableStateOf(preselectedBook?.id ?: books.firstOrNull()?.id.orEmpty())
-    }
+    val bookId = preselectedBook?.id.orEmpty()
     var library by remember { mutableStateOf(VoiceLibrary()) }
     var voiceMap by remember { mutableStateOf<BookVoiceMap?>(null) }
     var characters by remember { mutableStateOf<List<VoiceCharacter>>(emptyList()) }
@@ -182,8 +175,6 @@ internal fun MultiVoiceSection(
     var editTargetName by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<VoiceCharacter?>(null) }
     val editTarget = characters.firstOrNull { it.name == editTargetName }
-
-    val bookTitle = (preselectedBook ?: books.firstOrNull { it.id == bookId })?.title
 
     suspend fun reload() {
         if (!settings.multiVoiceEnabled || !engineSupported || bookId.isBlank()) return
@@ -433,136 +424,84 @@ internal fun MultiVoiceSection(
     Spacer(Modifier.height(SectionRuleGap))
     HorizontalDivider(color = t.colors.outline)
     Spacer(Modifier.height(SectionGap))
-    // 「多角色朗读」总开关行：标题 + 随状态变化的说明 + 尾部开关，由 SettingRow 统一
-    // 行高与开关配色。**开关走 trailing 槽而不是 checked 槽**：SettingRow 的 checked 槽
-    // 不支持 enabled，而这一行的开关在引擎不支持时必须置灰（MultiVoiceSupport 判定）。
-    // 与 AiDrawerSheet 的「联网语境翻译」行同一写法。
-    SettingRow(
-        title = stringResource(R.string.multivoice_title),
-        subtitle = when {
-            settings.mode == TtsEngineMode.MIMO -> stringResource(R.string.multivoice_mimo_local_hint)
-            engineSupported -> stringResource(R.string.multivoice_subtitle)
-            systemMode -> stringResource(R.string.multi_voice_annotate_hint)
-            else -> stringResource(R.string.multivoice_unsupported)
-        },
-        trailing = {
-            Switch(
-                checked = settings.multiVoiceEnabled && engineSupported,
-                enabled = engineSupported,
-                onCheckedChange = { onSettingsChange(settings.copy(multiVoiceEnabled = it)) },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = t.colors.onAccent,
-                    checkedTrackColor = t.colors.accent,
-                    checkedBorderColor = t.colors.accent,
-                    uncheckedThumbColor = t.colors.inkSoft,
-                    uncheckedTrackColor = t.colors.paperDeep,
-                    uncheckedBorderColor = t.colors.outline
-                )
-            )
-        }
-    )
-
-    // 放在「不支持即提前 return」之前：标注保存成功、引擎不支持时的操作反馈
-    // 也必须能展示出来（历史上对话框渲染点就吃过提前 return 的亏）。
     inlineNotice?.let {
         Spacer(Modifier.height(LabelGap))
         SettingsStatusText(it)
     }
 
-    // M5c（§13.5）：SYSTEM 模式三态引导（推荐 / 可切换 / 未安装），纯提示不自动切换。
-    if (systemMode) {
-        val openSettingsFailed = stringResource(R.string.multi_voice_system_settings_open_failed)
-        SystemEngineGuidance(
-            onOpenSettingsFailed = { notify(SettingsStatus.danger(openSettingsFailed)) }
-        )
-    }
-
-    if (systemMode && !engineSupported) {
-        LinguaTextButton(
-            text = stringResource(R.string.multi_voice_annotate_entry),
-            onClick = { annotating = true }
-        )
-    }
-
-    // 标注对话框必须放在提前 return 之前：SYSTEM 引擎未完成标注时 engineSupported == false，
-    // 否则入口按钮点了也不会弹出对话框。
-    if (annotating) {
-        SystemVoiceAnnotateDialog(
-            playingVoice = playingVoice,
-            onAudition = { voice -> auditionSystemVoice(voice) },
-            onSave = { annotations ->
-                scope.launch {
-                    val enginePackage = SystemTtsVoices.currentEngine(context)
-                    if (enginePackage.isNotBlank()) {
-                        // 以 voiceName 为 key 覆盖合并（对话框已把存量标注并入草稿）。
-                        SystemVoiceStore.saveAnnotations(context, enginePackage, annotations)
-                        SystemVoiceStore.setCurrentEngine(context, enginePackage)
-                    }
-                    notify(SettingsStatus.success(context.getString(R.string.multi_voice_saved)))
-                    annotating = false
-                    reloadToken++
-                }
-            },
-            onDismiss = { annotating = false }
-        )
-    }
-
-    if (!engineSupported || !settings.multiVoiceEnabled) return
-
-    Spacer(Modifier.height(FieldGap))
     if (preselectedBook == null) {
-        if (books.isEmpty()) {
-            Text(stringResource(R.string.multivoice_no_books), color = t.colors.inkSoft)
-            return
-        }
-        var bookMenu by remember { mutableStateOf(false) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(R.string.multivoice_book_label),
-                style = t.typography.label,
-                color = t.colors.inkSoft
-            )
-            Spacer(Modifier.width(FieldGap))
-            Box(Modifier.weight(1f)) {
-                // 刻意保留 Material TextButton：内容是「占满宽度的书名 + 下拉箭头」复合行，
-                // 需要同时放**两段可伸缩文本 + 一个尾部图标**，不是「图标 + 一段文字」。
-                // `LinguaIconTextButton` 是后者（icon 在左、text 单段），套不上这个结构。
-                // 配色/字级全取 token。
-                TextButton(
-                    onClick = { bookMenu = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColors(contentColor = t.colors.ink)
-                ) {
-                    Text(
-                        bookTitle ?: stringResource(R.string.multivoice_pick_book),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                        color = t.colors.ink
+        SettingRow(
+            title = stringResource(R.string.multivoice_title),
+            subtitle = when {
+                settings.mode == TtsEngineMode.MIMO -> stringResource(R.string.multivoice_mimo_local_hint)
+                engineSupported -> stringResource(R.string.multivoice_subtitle)
+                systemMode -> stringResource(R.string.multi_voice_annotate_hint)
+                else -> stringResource(R.string.multivoice_unsupported)
+            },
+            trailing = {
+                Switch(
+                    checked = settings.multiVoiceEnabled && engineSupported,
+                    enabled = engineSupported,
+                    onCheckedChange = { onSettingsChange(settings.copy(multiVoiceEnabled = it)) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = t.colors.onAccent,
+                        checkedTrackColor = t.colors.accent,
+                        checkedBorderColor = t.colors.accent,
+                        uncheckedThumbColor = t.colors.inkSoft,
+                        uncheckedTrackColor = t.colors.paperDeep,
+                        uncheckedBorderColor = t.colors.outline
                     )
-                    Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = t.colors.inkSoft)
-                }
-                DropdownMenu(expanded = bookMenu, onDismissRequest = { bookMenu = false }) {
-                    books.forEach { candidate ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(candidate.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            },
-                            onClick = {
-                                bookId = candidate.id
-                                bookMenu = false
-                            }
-                        )
-                    }
-                }
+                )
             }
-        }
-    } else {
-        Text(
-            stringResource(R.string.multivoice_current_book, preselectedBook.title),
-            style = t.typography.caption,
-            color = t.colors.inkSoft
         )
+
+        // M5c（§13.5）：SYSTEM 模式三态引导（推荐 / 可切换 / 未安装），纯提示不自动切换。
+        if (systemMode) {
+            val openSettingsFailed = stringResource(R.string.multi_voice_system_settings_open_failed)
+            SystemEngineGuidance(
+                onOpenSettingsFailed = { notify(SettingsStatus.danger(openSettingsFailed)) }
+            )
+        }
+
+        if (systemMode && !engineSupported) {
+            LinguaTextButton(
+                text = stringResource(R.string.multi_voice_annotate_entry),
+                onClick = { annotating = true }
+            )
+        }
+
+        // 标注对话框必须放在提前 return 之前：SYSTEM 引擎未完成标注时 engineSupported == false，
+        // 否则入口按钮点了也不会弹出对话框。
+        if (annotating) {
+            SystemVoiceAnnotateDialog(
+                playingVoice = playingVoice,
+                onAudition = { voice -> auditionSystemVoice(voice) },
+                onSave = { annotations ->
+                    scope.launch {
+                        val enginePackage = SystemTtsVoices.currentEngine(context)
+                        if (enginePackage.isNotBlank()) {
+                            // 以 voiceName 为 key 覆盖合并（对话框已把存量标注并入草稿）。
+                            SystemVoiceStore.saveAnnotations(context, enginePackage, annotations)
+                            SystemVoiceStore.setCurrentEngine(context, enginePackage)
+                        }
+                        notify(SettingsStatus.success(context.getString(R.string.multi_voice_saved)))
+                        annotating = false
+                        reloadToken++
+                    }
+                },
+                onDismiss = { annotating = false }
+            )
+        }
+        Text(stringResource(R.string.book_voice_location), style = t.typography.caption, color = t.colors.inkSoft)
+        return
+    }
+
+    if (!engineSupported || !settings.multiVoiceEnabled) {
+        Text(stringResource(R.string.book_voice_needs_setup), style = t.typography.caption, color = t.colors.inkSoft)
+        if (onOpenListeningSettings != null) {
+            LinguaTextButton(text = stringResource(R.string.tts_settings_title), onClick = onOpenListeningSettings)
+        }
+        return
     }
 
     status?.let {
@@ -644,14 +583,6 @@ internal fun MultiVoiceSection(
             }
         }
     )
-    if (bookId.isBlank()) {
-        Text(
-            stringResource(R.string.multivoice_book_required),
-            style = t.typography.label,
-            color = t.colors.inkSoft
-        )
-        return
-    }
     if (addingCharacter) {
         AddCharacterDialog(
             onConfirm = { name, gender ->

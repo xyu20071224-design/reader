@@ -40,7 +40,7 @@ import javax.swing.JFileChooser
  * ReviewScheduler / ReviewPace，与 Android 侧同一套参数与持久化键。
  */
 @Composable
-fun ReviewPane(vocabulary: VocabularyRepository, reviewPrefs: PreferencesStore) {
+fun ReviewPane(vocabulary: VocabularyRepository, reviewPrefs: PreferencesStore, onOpenLibrary: () -> Unit) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var words by remember { mutableStateOf<List<SavedWord>>(emptyList()) }
     var cursor by remember { mutableStateOf(0) }
@@ -71,11 +71,11 @@ fun ReviewPane(vocabulary: VocabularyRepository, reviewPrefs: PreferencesStore) 
         val current = due.getOrNull(cursor)
         when {
             loading -> Text("加载中…")
-            current == null -> Text(
-                if (words.isEmpty()) "生词本为空。桌面端导入与查词将在下一刀接通；" +
-                    "当前可把 Android 侧的 vocabulary.json 拷入数据目录体验。"
-                else "本轮到期词已清完，稍后再来。"
-            )
+            words.isEmpty() -> {
+                Text("还没有收藏的单词。打开书架中的电子书，在正文点词后选择“收藏”。")
+                Button(onClick = onOpenLibrary) { Text("去书架") }
+            }
+            current == null -> Text("本轮到期词已清完，稍后再来。")
             else -> ReviewCard(
                 word = current,
                 revealed = revealed,

@@ -265,15 +265,17 @@ private fun VocabHeader(
                 style = t.typography.display,
                 color = t.colors.ink
             )
-            Text(
-                text = if (state.dueWords.isEmpty()) {
-                    stringResource(R.string.vocab_due_done)
-                } else {
-                    pluralStringResource(R.plurals.vocab_due_count, state.dueWords.size, state.dueWords.size)
-                },
-                color = if (state.dueWords.isEmpty()) t.colors.inkSoft else t.colors.accent,
-                style = t.typography.label
-            )
+            if (state.words.isNotEmpty()) {
+                Text(
+                    text = if (state.dueWords.isEmpty()) {
+                        stringResource(R.string.vocab_due_done)
+                    } else {
+                        pluralStringResource(R.plurals.vocab_due_count, state.dueWords.size, state.dueWords.size)
+                    },
+                    color = if (state.dueWords.isEmpty()) t.colors.inkSoft else t.colors.accent,
+                    style = t.typography.label
+                )
+            }
         }
         // 顶栏行内动作：用 [TextButtonLayout.INLINE] 而不是默认的 PAGE。
         //

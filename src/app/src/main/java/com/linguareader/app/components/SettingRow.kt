@@ -1,6 +1,7 @@
 package com.linguareader.app.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,8 +43,12 @@ fun SettingRow(
         .fillMaxWidth()
         .defaultMinSize(minHeight = t.controlHeight)
         .then(
-            if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick)
-            else Modifier
+            when {
+                onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
+                checked != null && onCheckedChange != null ->
+                    Modifier.toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange)
+                else -> Modifier
+            }
         )
         .padding(vertical = t.spacing.xs)
 
@@ -85,7 +90,7 @@ fun SettingRow(
         when {
             checked != null && onCheckedChange != null -> Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
+                onCheckedChange = if (onClick == null) null else onCheckedChange,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = t.colors.onAccent,
                     checkedTrackColor = t.colors.accent,
