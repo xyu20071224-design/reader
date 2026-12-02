@@ -84,7 +84,8 @@ internal fun PacksSheet(
     introduction: @Composable () -> Unit = {},
     onUse: ((PackUiItem) -> Unit)? = null,
     emptyLabel: Int = R.string.packs_empty,
-    showBookCompatibility: Boolean = false
+    showBookCompatibility: Boolean = false,
+    allInstalled: List<PackUiItem> = state.items
 ) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onInstall(uri)
@@ -109,6 +110,7 @@ internal fun PacksSheet(
             introduction = introduction,
             emptyLabel = emptyLabel,
             showBookCompatibility = showBookCompatibility,
+            allInstalled = allInstalled,
             onUse = onUse
         )
     }
@@ -149,8 +151,10 @@ internal fun PacksContent(
     introduction: @Composable () -> Unit = {},
     onUse: ((PackUiItem) -> Unit)? = null,
     emptyLabel: Int = R.string.packs_empty,
-    showBookCompatibility: Boolean = false
+    showBookCompatibility: Boolean = false,
+    allInstalled: List<PackUiItem> = state.items
 ) {
+    val installedVersions = remember(allInstalled) { allInstalled.associate { it.packId to it.version } }
     val t = LocalDesignTokens.current
 
     // 这一屏的内容在 891dp 高的手机上远超一屏（四个分区 + 远端列表 + 残留），
@@ -298,11 +302,16 @@ internal fun PacksContent(
             )
         }
         state.remote.assets.forEach { asset ->
+            val localVersion = asset.packId?.let(installedVersions::get)
+            val installed = localVersion != null && localVersion == asset.version
             Spacer(Modifier.height(t.spacing.s))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(text = asset.packId?.let { id -> "$id · ${asset.version}" } ?: asset.name,
                         style = t.typography.body, color = t.colors.ink)
+                    if (installed) {
+                        StatusChip(text = stringResource(R.string.pack_remote_installed_version), tone = StatusChipTone.SUCCESS)
+                    }
                     if (onUse != null) {
                         if (asset.packId != null) Text(asset.name, style = t.typography.label)
                         asset.type?.let { Text(stringResource(packTypeLabel(it)), style = t.typography.label) }
@@ -330,10 +339,11 @@ internal fun PacksContent(
                 }
                 LinguaTextButton(
                     text = stringResource(
-                        if (state.remote.downloading == asset.name) {
-                            R.string.packs_remote_downloading
-                        } else {
-                            if (onUse != null) R.string.pack_download_preview else R.string.packs_remote_download
+                        when {
+                            state.remote.downloading == asset.name -> R.string.packs_remote_downloading
+                            installed -> R.string.pack_remote_redownload
+                            onUse != null -> R.string.pack_download_preview
+                            else -> R.string.packs_remote_download
                         }
                     ),
                     onClick = { onInstallRemotePack(asset) },

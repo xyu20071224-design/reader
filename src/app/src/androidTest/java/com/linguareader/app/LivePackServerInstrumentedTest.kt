@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
 import android.telephony.TelephonyManager
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -212,6 +213,10 @@ class LivePackServerInstrumentedTest {
                     // The dedicated live fixture currently serves one download row; don't click an
                     // arbitrary action if that catalogue changes and makes the selector ambiguous.
                     val download = context.getString(R.string.pack_download_preview)
+                    val installedVersion = context.getString(R.string.pack_remote_installed_version)
+                    val redownload = context.getString(R.string.pack_remote_redownload)
+                    compose.onNodeWithText(installedVersion).assertDoesNotExist()
+                    compose.onNodeWithText(redownload).assertDoesNotExist()
                     assertEquals("Live ECDICT fixture needs an unambiguous real download action", 1,
                         compose.onAllNodesWithText(download).fetchSemanticsNodes().size)
                     compose.onNodeWithText(download).performScrollTo().performClick()
@@ -228,8 +233,24 @@ class LivePackServerInstrumentedTest {
                         viewModel.packDialog.value.outcome?.installed?.packId == "ecdict" &&
                             !snapshot.packs.installing && snapshot.packs.items.any { it.packId == "ecdict" && it.active }
                     }
+                    compose.onNodeWithText(installedVersion).performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithText(redownload).performScrollTo().assertIsDisplayed().assertHasClickAction()
+                    compose.onNodeWithText(download).assertDoesNotExist()
                     assertInstalledRow(viewModel)
                     writeScreenshot("phase2-installed")
+                    val activeBeforeRetry = requireNotNull(viewModel.state.value.packs.dictionaryPack)
+                    assertNull(viewModel.packDialog.value.preview)
+                    compose.onNodeWithText(redownload).performScrollTo().performClick()
+                    compose.waitUntil(180_000) {
+                        viewModel.packDialog.value.error?.let { throw AssertionError(it) }
+                        viewModel.state.value.packs.remote.error?.let { throw AssertionError(it) }
+                        val manifest = viewModel.packDialog.value.preview?.manifest
+                        manifest?.packId == activeBeforeRetry.packId && manifest.version == activeBeforeRetry.version &&
+                            !viewModel.state.value.packs.installing
+                    }
+                    compose.onNodeWithText(context.getString(R.string.packs_cancel)).performClick()
+                    compose.waitUntil(15_000) { viewModel.packDialog.value.preview == null }
+                    assertEquals(activeBeforeRetry, viewModel.state.value.packs.dictionaryPack)
                     assertTrue("Real download state must be observed", downloadSeen.get())
                     assertTrue("Real install state must be observed", installSeen.get())
                     assertTrue("A genuine intermediate percentage must be emitted", percentages.any { it in 1..99 })
@@ -238,6 +259,7 @@ class LivePackServerInstrumentedTest {
                     val registry = repository.reload()
                     assertEquals("ecdict", registry.activeDictionary)
                     val installed = registry.packs.single { it.packId == "ecdict" }
+                    assertEquals(activeBeforeRetry.installedAt, installed.installedAt)
                     assertEquals(requireNotNull(asset).version, installed.version)
                     assertEquals(PackType.DICTIONARY, installed.type)
                     assertTrue(PackValidator.validateFiles(installed.manifest, installed.root(repository.packsRoot)).ok)

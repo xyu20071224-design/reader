@@ -52,4 +52,6 @@
     <string name="pack_empty_dictionary">尚未安装额外词典</string>
     <string name="pack_check_book_preview">可在下载预览中核对适用书籍。</string>
     <string name="pack_matches_book">适用于本书</string>
+    <string name="pack_remote_installed_version">此版本已安装</string>
+    <string name="pack_remote_redownload">重新下载并预览</string>
 </resources>

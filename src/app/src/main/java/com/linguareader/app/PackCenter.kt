@@ -115,6 +115,7 @@ internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus,
             PackFocus.DICTIONARY -> R.string.pack_empty_dictionary
         },
         showBookCompatibility = focus == PackFocus.BOOK,
+        allInstalled = state.packs.items,
         state = selected, onInstall = vm::previewPack, onSetActiveDictionary = vm::setActiveDictionary,
         onUninstall = vm::uninstallPack, onVerify = vm::verifyPack, onCleanResiduals = vm::cleanPackResiduals,
         onLoadRemotePacks = vm::loadRemotePacks, onInstallRemotePack = vm::installRemotePack,

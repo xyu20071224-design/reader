@@ -52,4 +52,6 @@
     <string name="pack_empty_dictionary">No additional dictionaries installed</string>
     <string name="pack_check_book_preview">Check the book in the download preview.</string>
     <string name="pack_matches_book">For this book</string>
+    <string name="pack_remote_installed_version">This version is installed</string>
+    <string name="pack_remote_redownload">Download again and preview</string>
 </resources>
