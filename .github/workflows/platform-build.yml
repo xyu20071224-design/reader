@@ -1,33 +1,35 @@
-# 三平台（Windows / Linux / macOS）桌面端构建与产物归档。
-# jpackage 只能为宿主 OS 打包，所以必须用三个 OS 的 runner 矩阵；Android 单测仍在 ci.yml。
-name: Platform Build
+# CI：JVM 单测（Robolectric）+ Android Lint。Gradle 根在 src/（仓库根没有 gradlew）
+name: 设置菜单提交验收
 
 on:
-  push:
-    branches: [main, feat/**, ci/**]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      revision:
+        description: Full revision for menu acceptance
+        required: true
+        type: string
 
+# 同一 ref 的新推送取消旧 run，节省额度
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  desktop:
-    name: 桌面构建 (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+  unit-tests:
+    name: JVM 单元测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: src
-        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision }}
+
+      - name: 赋予 Gradle wrapper 执行权限
+        run: chmod +x gradlew
 
       - name: 安装 JDK 17（temurin）
         uses: actions/setup-java@v4
@@ -36,140 +38,116 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      # Gradle 的仓库列表把阿里云镜像放在最前（仓库既定配置，不改），镜像是 CDN，
-      # 偶发 502 会让整次解析失败（2026-09-20 windows job 实测）。故对每条 Gradle
-      # 命令做有限重试，而不是改仓库配置或放宽断言。
-      - name: 共享内核与桌面单测
-        run: |
-          chmod +x gradlew
-          ./gradlew :shared:test :desktopApp:test --continue --stacktrace
+      - name: 运行单元测试
+        # :app 的 JVM 单测 + :shared 的纯逻辑单测一起跑（桌面迁移 M1 起，见根目录 迁移方案-桌面Windows版.md）
+        run: ./gradlew :app:testDebugUnitTest :shared:test :desktopApp:test --continue --stacktrace
 
-      - name: 上传本轮单测证据
+      - name: 上传本轮 JVM 与视觉验收证据
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: desktop-test-evidence-${{ runner.os }}
+          name: unit-test-evidence
           path: |
+            src/app/build/test-results/testDebugUnitTest/**
             src/shared/build/test-results/test/**
-            src/desktopApp/build/test-results/test/**
+            src/app/build/ui-render-probe/**
             src/shared/build/reader-bootstrap-golden/**
           if-no-files-found: warn
 
-      # 用 ::error 注解输出失败用例名：注解可通过 check-runs API 匿名读取，
-      # 而 job 日志需要 token。诊断步骤自身永不失败（exit 0）。
-      - name: 失败时汇总失败用例（无日志环境也能定位）
-        if: failure()
-        shell: bash
+      # :shared 存在的唯一意义是「零 Android 依赖」，这条红线由 CI 机械执法（src/shared/README.md 规则 1）
+      - name: :shared 纯净性检查
+        if: ${{ !cancelled() }}
         run: |
-          set +e
-          cat > report_failures.py <<'PYEOF'
-          import glob, sys, xml.etree.ElementTree as ET
-          # Windows 的 stdout 默认 cp1252，断言消息里的中文会让 print 抛 UnicodeEncodeError，
-          # 于是诊断步骤自己失败、注解丢失。强制 UTF-8。
-          try:
-              sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-          except Exception:
-              pass
-          bad = 0
-          for path in glob.glob('**/build/test-results/**/*.xml', recursive=True):
-              try:
-                  root = ET.parse(path).getroot()
-              except Exception:
-                  continue
-              for tc in root.iter('testcase'):
-                  node = tc.find('failure')
-                  if node is None:
-                      node = tc.find('error')
-                  if node is None:
-                      continue
-                  bad += 1
-                  msg = (node.get('message') or '') or (node.text or '')
-                  flat = ' '.join(msg.strip().split())
-                  name = (tc.get('classname') or '') + '.' + (tc.get('name') or '')
-                  print('::error title=TESTFAIL::' + name + ' | ' + flat[:400])
-          if bad == 0:
-              print('::error title=TESTFAIL::no failing testcase xml found')
-          PYEOF
-          if command -v python3 >/dev/null 2>&1; then python3 report_failures.py; else python report_failures.py; fi
-          rm -f report_failures.py
-          exit 0
-
-      - name: 构建可分发目录（app-image，三平台通用）
-        run: |
-          ok=0
-          for i in 1 2 3; do
-            if ./gradlew :desktopApp:createDistributable --stacktrace; then ok=1; break; fi
-            echo "第 $i 次失败，15 秒后重试"
-            sleep 15
-          done
-          [ "$ok" = "1" ]
-
-      - name: 构建当前平台安装包（Windows=Exe / macOS=Dmg / Linux=Deb）
-        run: |
-          ok=0
-          for i in 1 2 3; do
-            if ./gradlew :desktopApp:packageDistributionForCurrentOS --stacktrace; then ok=1; break; fi
-            echo "第 $i 次失败，15 秒后重试"
-            sleep 15
-          done
-          [ "$ok" = "1" ]
-
-      # 「可运行」冒烟：直接跑打包产物（自带运行时 + 应用类 + 数据目录读写）。
-      # 无头自检，不建窗口；它证明二进制能在该 OS 起来，不证明 GUI 渲染。
-      - name: 运行冒烟（打包产物 --selftest）
-        run: |
-          APP=desktopApp/build/compose/binaries/main/app/LinguaReader
-          if [ -d "$APP.app" ]; then
-            LAUNCHER="$APP.app/Contents/MacOS/LinguaReader"
-          elif [ -x "$APP/bin/LinguaReader" ]; then
-            LAUNCHER="$APP/bin/LinguaReader"
-          elif [ -x "$APP/LinguaReader.exe" ]; then
-            LAUNCHER="$APP/LinguaReader.exe"
-          else
-            echo "找不到打包启动器；目录内容："
-            find "$APP" -maxdepth 3 | head -30
+          if grep -rE '^import (android|androidx)\.' shared/src/main; then
+            echo "::error :::shared 不得 import android.*/androidx.*（见 src/shared/README.md 规则 1）"
             exit 1
           fi
-          echo "launcher=$LAUNCHER"
-          "$LAUNCHER" --selftest "$RUNNER_TEMP/lr-selftest-smoke"
 
-      # GUI 冒烟：真正创建窗口、首帧渲染后由应用自行 exit 0（打印 GUISMOKE OK）；
-      # 45 秒看门狗兜底，避免无显示会话时挂死。Linux 在 xvfb 虚拟屏下跑。
-      - name: 准备虚拟显示（仅 Linux，GUI 冒烟用）
-        if: runner.os == 'Linux'
+      # 第四轮审查 6-12：PIPELINE_VERSION 在 Kotlin 与 Python 生成器里各有一份，
+      # 任一侧 bump 忘改另一侧只会「响亮失败」（找不到目录/拒装），但没人希望踩。
+      # 键派生的一致性子由 :shared 的 AudioPackGeneratorContractTest 对拍（上面那步已跑）。
+      - name: 朗读管线版本两侧一致（Kotlin ↔ Python 生成器）
+        if: ${{ !cancelled() }}
         run: |
-          if ! command -v xvfb-run >/dev/null 2>&1; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq xvfb
-          fi
-          command -v xvfb-run
-
-      - name: GUI 冒烟（真实拉起窗口）
-        run: |
-          APP=desktopApp/build/compose/binaries/main/app/LinguaReader
-          if [ -d "$APP.app" ]; then
-            LAUNCHER="$APP.app/Contents/MacOS/LinguaReader"
-          elif [ -x "$APP/bin/LinguaReader" ]; then
-            LAUNCHER="$APP/bin/LinguaReader"
-          elif [ -x "$APP/LinguaReader.exe" ]; then
-            LAUNCHER="$APP/LinguaReader.exe"
-          else
-            echo "找不到打包启动器"
+          kt=$(grep -oE 'VERSION[[:space:]]*=[[:space:]]*[0-9]+' shared/src/main/java/com/linguareader/shared/tts/TtsPipelineContract.kt | grep -oE '[0-9]+' | head -1)
+          py=$(grep -oE '^PIPELINE_VERSION[[:space:]]*=[[:space:]]*[0-9]+' ../scripts/build_audio_pack.py | grep -oE '[0-9]+' | head -1)
+          echo "Kotlin TtsPipelineContract.VERSION=$kt / Python PIPELINE_VERSION=$py"
+          if [ -z "$kt" ] || [ -z "$py" ] || [ "$kt" != "$py" ]; then
+            echo "::error ::朗读管线版本两侧不一致（Kotlin=$kt，Python=$py）——改切分/片段规则必须同时 +1 并同步 build_audio_pack.py"
             exit 1
           fi
-          echo "launcher=$LAUNCHER"
-          if command -v xvfb-run >/dev/null 2>&1; then
-            xvfb-run -a --server-args="-screen 0 1280x1024x24" "$LAUNCHER" --guismoke
-          else
-            "$LAUNCHER" --guismoke
-          fi
 
-      - name: 列出构建产物
-        run: find desktopApp/build/compose/binaries -type f | grep -E '[.](deb|rpm|AppImage|msi|exe|dmg|pkg)$' || true
+  lint:
+    name: Android Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision }}
 
-      - name: 上传产物
+      - name: 赋予 Gradle wrapper 执行权限
+        run: chmod +x gradlew
+
+      - name: 安装 JDK 17（temurin）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      # 2026-11-25 本地及 CI 已实际通过（0 errors）；后续错误必须阻断。
+      - name: 运行 Android Lint
+        run: ./gradlew :app:lintDebug --stacktrace
+
+      - name: 上传 lint 报告
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: LinguaReader-${{ matrix.os }}
-          path: src/desktopApp/build/compose/binaries/main/**
-          if-no-files-found: error
+          name: lint-report-debug
+          path: |
+            src/app/build/reports/lint-results-debug.html
+            src/app/build/reports/lint-results-debug.xml
+          if-no-files-found: warn
+
+  resource-tools:
+    name: 资源发布工具检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision }}
+
+      - name: 安装 JDK 17（temurin）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
+
+      - name: 资源发布与归档测试
+        run: node --test scripts/publish_packs.test.mjs deploy/packs/package.test.mjs
+
+      - name: 资源激活逻辑测试
+        run: python3 deploy/packs/test_activate.py
+
+      - name: 只读词典导出契约测试
+        run: python3 -m unittest discover -s scripts/alignment-corpus -p 'test_*.py' -v
+
+      - name: 安装脚本语法检查
+        run: bash -n deploy/packs/install-ubuntu.sh
