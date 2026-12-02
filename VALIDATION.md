@@ -4178,3 +4178,6 @@ Windows Android JVM 首轮运行 961 项（23 失败、2 跳过），Lint 为 0 
 - 在 `sync-server/` 用 Python 3.12.10 执行 [服务端测试](sync-server/test_server.py)，15 项全部通过。共享层的 10 项 Kotlin 与 Python HTTP 集成测试均已实际执行。
 - 从 `lr35` 复制临时 AVD，使用项目 SDK 启动 Android 35（Android 15）并显式选择 `adb -s emulator-5574`。在回环测试服务上运行 [账号切换仪器用例](src/app/src/androidTest/java/com/linguareader/app/sync/AccountSyncLifecycleTest.kt)，验证 A 的未上传生词在换号后保留、B 的同键词卡独立、先同步后下载 TXT 能恢复阅读与听书位置、单词删除同步，以及登出后原令牌返回 HTTP 401。
 - 使用 [宿主 JVM 步骤](src/shared/src/test/java/com/linguareader/shared/sync/HostSideSyncStepTest.kt) 写入测试数据，运行 [Android 跨端交换](src/app/src/androidTest/java/com/linguareader/app/sync/AndroidSyncE2ETest.kt)，再由宿主读取 Android 更新后的进度、生词复习记录和术语备注。三个步骤均通过。宿主在 Windows 上运行，使用项目 JDK 17。
+- 最终构建使用项目 JDK 17、Android SDK 35 与 Gradle 参数 `-PverifyBuild`。在同一隔离设备上显式运行 `adb -s emulator-5574 install -r -t` 安装应用和测试包，账号生命周期 2 项、跨端交换 1 项全部通过。新增的升级用例模拟旧版最后登录 A、随后仅将设置改为 B，验证默认登录 B 后仍可由 A 明确认领原书库和待传队列。宿主 JVM 在设备运行前写入两条记录，运行后读回结果，两步都通过。
+- 本地 `:desktopApp:test` 为 102/102 通过。`:shared:test` 共 1,074 项，1,068 通过、2 跳过、4 失败。失败的四个语料路径与符号链接用例均在同环境的干净主线 `24f0766` 复现。账号会话 6 项、同步数据源 7 项、删除数据保护 10 项均通过。全量套件中跳过的宿主跨端步骤另行使用回环服务实测通过。
+- Windows 的 Android JVM 全量运行出现词典包安装、译本归档等失败。主线与修复分支另对照运行相同 26 项测试，均为 21 通过、5 失败，失败方法、异常类型和消息一致。PR 的 Ubuntu JVM 与 Android Lint 检查单独记录在 GitHub。
