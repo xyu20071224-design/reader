@@ -25,6 +25,35 @@ class ReaderController {
         webView.get()?.evaluateJavascript("window.lrTurn && window.lrTurn(-1)", null)
     }
 
+    /** Physical PDF page belonging to the first visible paragraph in either reading mode. */
+    fun readPdfPage(callback: (Int?) -> Unit) {
+        val view = webView.get() ?: return callback(null)
+        val script = """
+            (() => {
+              const scroller = document.getElementById('lr-scroller');
+              if (!scroller) return null;
+              const blocks = scroller.querySelectorAll('[data-pdf-page]');
+              if (!blocks.length) return null;
+              const raw = window.lrLocusHere && window.lrLocusHere();
+              if (raw) {
+                const locus = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                const block = blocks[locus.blockIndex];
+                if (block) return Number(block.dataset.pdfPage);
+              }
+              const box = scroller.getBoundingClientRect();
+              for (const block of blocks) {
+                for (const rect of block.getClientRects()) {
+                  if (rect.bottom > box.top && rect.top < box.bottom &&
+                      rect.right > box.left && rect.left < box.right && rect.width && rect.height)
+                    return Number(block.dataset.pdfPage);
+                }
+              }
+              return null;
+            })()
+        """.trimIndent()
+        view.evaluateJavascript(script) { callback(it?.toIntOrNull()) }
+    }
+
     /** Leaves scroll (roller) mode and restores paginated layout at the same position. */
     fun exitScrollMode() {
         webView.get()?.evaluateJavascript("window.lrExitScrollMode && window.lrExitScrollMode()", null)
@@ -32,6 +61,11 @@ class ReaderController {
 
     fun jumpToPage(page: Int) {
         webView.get()?.evaluateJavascript("window.lrSetPage && window.lrSetPage($page)", null)
+    }
+
+    fun scrollToFragment(fragment: String) {
+        val encoded = JSONObject.quote(fragment)
+        webView.get()?.evaluateJavascript("window.lrScrollToFragment && window.lrScrollToFragment($encoded)", null)
     }
 
     private var lastSavedWords: String? = null

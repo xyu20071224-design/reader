@@ -129,8 +129,10 @@ fun EpubPage(
     onScrollModeChanged: (Boolean) -> Unit = {},
     onScrollProgress: (Float, Int, Int) -> Unit = { _, _, _ -> },
     /** 朗读句离屏/回到视口（用户接管期间的主动提示）。 */
-    onSpeakingOffscreen: (Boolean) -> Unit = {}
+    onSpeakingOffscreen: (Boolean) -> Unit = {},
+    onBookLink: (Uri) -> Boolean = { false }
 ) {
+    val latestBookLink by rememberUpdatedState(onBookLink)
     val latestPreferences by rememberUpdatedState(preferences)
     val latestReady by rememberUpdatedState(onReady)
     val latestPageChanged by rememberUpdatedState(onPageChanged)
@@ -225,8 +227,17 @@ fun EpubPage(
                         view: WebView,
                         request: WebResourceRequest
                     ): Boolean {
-                        val scheme = request.url.scheme.orEmpty()
-                        return scheme != "file" && scheme != "about"
+                        return if (request.isForMainFrame) handleNavigation(request.url)
+                            else request.url.scheme !in listOf("file", "about")
+                    }
+
+                    @Deprecated("Used by Android 6")
+                    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+                        handleNavigation(Uri.parse(url))
+
+                    private fun handleNavigation(uri: Uri): Boolean {
+                        if (uri.scheme == "file") return latestBookLink(uri)
+                        return uri.scheme != "about"
                     }
 
                     override fun shouldInterceptRequest(

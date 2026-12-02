@@ -18,7 +18,7 @@ class TextImporter(
         try {
             val book = com.linguareader.shared.importer.TextImporter(booksDir)
                 .import(source, ImportSupport.baseName(context, uri).ifBlank { "未命名图书" })
-            ImportSupport.retainSource(book, source)
+            ImportSupport.retainSource(book, source, consumeCopy = true)
             return book
         } finally {
             source.delete()

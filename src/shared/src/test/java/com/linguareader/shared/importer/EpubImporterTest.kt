@@ -44,7 +44,7 @@ class EpubImporterTest {
         <script>alert('x')</script></body></html>
     """.trimIndent()
 
-    private fun epub(vararg extra: Pair<String, String>): File {
+    private fun epub(vararg extra: Pair<String, String>, packageXml: String = opf, chapterName: String = "chapter1.xhtml"): File {
         val file = File.createTempFile("book-", ".epub")
         file.deleteOnExit()
         ZipOutputStream(file.outputStream()).use { out ->
@@ -55,11 +55,34 @@ class EpubImporterTest {
             }
             put("mimetype", "application/epub+zip")
             put("META-INF/container.xml", container)
-            put("OEBPS/content.opf", opf)
-            put("OEBPS/chapter1.xhtml", chapter)
+            put("OEBPS/content.opf", packageXml)
+            put("OEBPS/$chapterName", chapter)
             extra.forEach { (name, text) -> put(name, text) }
         }
         return file
+    }
+
+    @Test
+    fun keepsPlusPathsAndEveryNavigationFragment() {
+        val xml = opf.replace("chapter1.xhtml", "chapter+%231.xhtml")
+            .replace("</manifest>", """<item id="nav" href="nav/toc.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>""")
+        val nav = """<html><body><nav epub:type="toc"><a href="../chapter+%231.xhtml#one">First section</a><a href="../chapter+%231.xhtml#a%2Bb">Second section</a></nav></body></html>"""
+        val book = EpubImporter(kotlin.io.path.createTempDirectory().toFile()).import(
+            epub("OEBPS/nav/toc.xhtml" to nav, packageXml = xml, chapterName = "chapter+#1.xhtml")
+        )
+        val ch = book.chapters.single()
+        assertEquals("chapter+#1.xhtml", File(ch.relativePath).name)
+        assertEquals(listOf("First section", "Second section"), ch.sections.map { it.title })
+        assertEquals(listOf("one", "a+b"), ch.sections.map { it.fragment })
+        assertEquals(ch, com.linguareader.shared.data.Chapter.fromJson(ch.toJson()))
+    }
+
+    @Test
+    fun rejectsMissingChapterInsteadOfPublishingPartialBook() {
+        val xml = opf.replace("</spine>", """<itemref idref="missing"/></spine>""")
+        assertFailsWith<IllegalArgumentException> {
+            EpubImporter(kotlin.io.path.createTempDirectory().toFile()).import(epub(packageXml = xml))
+        }
     }
 
     @Test

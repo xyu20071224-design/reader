@@ -2,16 +2,20 @@ package com.linguareader.app.data
 
 import android.content.Context
 import android.net.Uri
+import com.linguareader.app.R
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.linguareader.shared.importer.publishGeneratedBook
 import com.linguareader.shared.importer.chapterPatterns
 import com.linguareader.shared.importer.escapeHtml
-import com.linguareader.shared.importer.textToXhtml
+import com.linguareader.shared.importer.chapterXhtml
 import java.io.File
+import java.io.StringWriter
 
 /** Imports a text-layer PDF into the same chapter-based book model. */
 class PdfImporter(
@@ -24,7 +28,7 @@ class PdfImporter(
         val source = ImportSupport.copySource(context, uri)
         try {
             val book = importFile(source, ImportSupport.baseName(context, uri))
-            ImportSupport.retainSource(book, source)
+            ImportSupport.retainSource(book, source, consumeCopy = true)
             return book
         } finally {
             source.delete()
@@ -38,32 +42,31 @@ class PdfImporter(
     fun importFile(source: File, fallbackTitle: String): Book {
         PDFBoxResourceLoader.init(context)
         val id = ImportSupport.sha256(source).take(20)
-        val destination = File(booksDir, id)
-        if (destination.exists()) destination.deleteRecursively()
-        destination.mkdirs()
         try {
-            val parsed = extractPdf(source, scratchDir = context.cacheDir)
-            val title = parsed.title.ifBlank { fallbackTitle.trim() }.ifBlank { "未命名图书" }
-            val chapters = parsed.chapters.mapIndexed { index, chapter ->
-                val file = File(destination, "chapter_%03d.xhtml".format(index + 1))
-                file.writeText(textToXhtml(chapter.title, chapter.body), Charsets.UTF_8)
-                Chapter(
-                    title = chapter.title.ifBlank { "第 ${index + 1} 章" },
-                    relativePath = file.relativeTo(destination).invariantSeparatorsPath
+            return publishGeneratedBook(booksDir, id, "pdf") { output ->
+                val parsed = extractPdf(source, scratchDir = context.cacheDir)
+                val title = parsed.title.ifBlank { fallbackTitle.trim() }.ifBlank { "未命名图书" }
+                val chapters = parsed.chapters.mapIndexed { index, chapter ->
+                    val file = File(output, "chapter_%03d.xhtml".format(index + 1))
+                    val chapterTitle = chapter.displayTitle(context.getString(R.string.pdf_front_matter))
+                    file.writeText(chapter.xhtml(chapterTitle, context.getString(R.string.pdf_image_page)), Charsets.UTF_8)
+                    Chapter(
+                        title = chapterTitle,
+                        relativePath = file.relativeTo(output).invariantSeparatorsPath
+                    )
+                }
+                Book(
+                    id = id,
+                    title = title,
+                    author = parsed.author.ifBlank { "未知作者" },
+                    extractedDir = output.absolutePath,
+                    coverRelativePath = null,
+                    chapters = chapters,
+                    addedAt = System.currentTimeMillis(),
+                    sourceFormat = "pdf"
                 )
             }
-            return Book(
-                id = id,
-                title = title,
-                author = parsed.author.ifBlank { "未知作者" },
-                extractedDir = destination.absolutePath,
-                coverRelativePath = null,
-                chapters = chapters,
-                addedAt = System.currentTimeMillis(),
-                sourceFormat = "pdf"
-            )
         } catch (error: Throwable) {
-            destination.deleteRecursively()
             throw IllegalArgumentException(
                 "无法导入该 PDF，请确认它是未加密、带文字层的 PDF：${error.message}",
                 error
@@ -72,7 +75,38 @@ class PdfImporter(
     }
 }
 
-internal data class PdfChapter(val title: String, val body: String)
+internal data class PdfSourcePage(
+    val index: Int,
+    val text: String,
+    val headings: List<String> = emptyList(),
+    val imageOnly: Boolean = text.isBlank()
+)
+
+internal data class PdfChapter(val title: String, val pages: List<PdfSourcePage>) {
+    fun displayTitle(frontMatter: String): String = title.ifBlank { frontMatter }
+
+    fun xhtml(displayTitle: String, imagePageMessage: String): String = chapterXhtml(displayTitle, buildString {
+        fun block(tag: String, text: String, page: Int) {
+            append("<").append(tag).append(" data-pdf-page=\"").append(page).append("\">")
+            append(escapeHtml(text)).append("</").append(tag).append(">\n")
+        }
+        block("h1", displayTitle, pages.first().index)
+        for (page in pages) {
+            page.headings.forEach { block("h2", it, page.index) }
+            if (page.imageOnly) {
+                block("p", imagePageMessage, page.index)
+            } else {
+                page.text.trim().split(pdfParagraphBreak).forEach { paragraph ->
+                    val text = paragraph.replace(pdfHyphenatedBreak, "$1$2").replace('\n', ' ').trim()
+                    if (text.isNotEmpty()) block("p", text, page.index)
+                }
+            }
+        }
+    })
+}
+
+private val pdfParagraphBreak = Regex("""\n\s*\n""")
+private val pdfHyphenatedBreak = Regex("""([A-Za-z])-\s*\n\s*([a-z])""")
 
 internal data class ParsedPdf(
     val title: String,
@@ -110,13 +144,12 @@ internal fun extractPdf(
 
         val entries = collectOutlineEntries(document)
         val pageTexts = extractPageTexts(document, pageCount)
-        require(pageTexts.any { it.trim().length >= MIN_MEANINGFUL_TEXT }) {
+        require(pageTexts.any { text -> text.any { !it.isWhitespace() && !it.isISOControl() } }) {
             "该 PDF 没有可提取的文字层，可能是扫描版或图片型 PDF"
         }
 
         val chapters = if (entries.isNotEmpty()) {
             splitByOutline(
-                pageCount = pageCount,
                 pageTexts = pageTexts,
                 entries = fillMissingPageIndices(entries, pageCount - 1)
             )
@@ -134,28 +167,25 @@ internal fun extractPdf(
     }
 }
 
-private const val MIN_MEANINGFUL_TEXT = 20
-
-private const val PAGE_MARKER = "\u0000LINGUAREADER_PAGE\u0000"
-
 private fun extractPageTexts(document: PDDocument, pageCount: Int): List<String> {
-    val stripper = PDFTextStripper()
-    stripper.sortByPosition = true
-    stripper.pageStart = PAGE_MARKER
-    val pages = stripper.getText(document).orEmpty().split(PAGE_MARKER).drop(1)
-    return if (pages.size == pageCount) {
-        pages
-    } else {
-        (1..pageCount).map { extractPageText(document, it) }
+    // Empty pages can be skipped by PDFTextStripper. Use physical page numbers so a
+    // blank or image-only page never shifts later pages or requires rescanning the book.
+    val pages = MutableList(pageCount) { "" }
+    val pageBuffer = StringWriter()
+    object : PDFTextStripper() {
+        override fun startPage(page: PDPage) {
+            pageBuffer.buffer.setLength(0)
+            super.startPage(page)
+        }
+        override fun endPage(page: PDPage) {
+            super.endPage(page)
+            pages[currentPageNo - 1] = pageBuffer.toString()
+        }
+    }.apply {
+        sortByPosition = true
+        writeText(document, pageBuffer)
     }
-}
-
-private fun extractPageText(document: PDDocument, pageNumber: Int): String {
-    val stripper = PDFTextStripper()
-    stripper.startPage = pageNumber
-    stripper.endPage = pageNumber
-    stripper.sortByPosition = true
-    return stripper.getText(document).orEmpty()
+    return pages
 }
 
 private fun collectOutlineEntries(document: PDDocument): List<OutlineEntry> {
@@ -203,87 +233,50 @@ private fun fillMissingPageIndices(
             lastKnown = entry.pageIndex
         }
     }
-    var previous = 0
     return result.map { entry ->
-        val page = (entry.pageIndex ?: 0).coerceIn(previous, lastPage)
-        previous = page
-        entry.copy(pageIndex = page)
+        entry.copy(pageIndex = (entry.pageIndex ?: 0).coerceIn(0, lastPage))
     }
 }
 
-private fun splitByOutline(
-    pageCount: Int,
-    pageTexts: List<String>,
-    entries: List<OutlineEntry>
-): List<PdfChapter> {
-    val topLevel = entries.filter { it.depth == 0 }
-    if (topLevel.isEmpty()) return splitPdfPagesByHeuristics(pageTexts)
+private fun splitByOutline(pageTexts: List<String>, entries: List<OutlineEntry>): List<PdfChapter> {
+    val byPage = entries.filter { it.title.isNotBlank() }.groupBy { it.pageIndex }
+    val starts = byPage.mapNotNull { (index, entriesHere) ->
+        entriesHere.firstOrNull { it.depth == 0 }?.let { requireNotNull(index) to it }
+    }.toMap()
+    if (starts.isEmpty()) return splitPdfPagesByHeuristics(pageTexts)
 
-    val chapters = mutableListOf<PdfChapter>()
-    for ((index, top) in topLevel.withIndex()) {
-        val startPage = (top.pageIndex ?: 0).coerceIn(0, pageCount - 1)
-        val endPage = if (index + 1 < topLevel.size) {
-            ((topLevel[index + 1].pageIndex ?: pageCount - 1) - 1)
-                .coerceIn(startPage, pageCount - 1)
-        } else {
-            pageCount - 1
-        }
-        val nested = entries.filter {
-            it.depth > 0 && (it.pageIndex ?: 0) in startPage..endPage
-        }
-        val body = buildString {
-            for (page in startPage..endPage) {
-                nested.filter { (it.pageIndex ?: 0) == page }
-                    .forEach { heading ->
-                        append("<h${(heading.depth + 1).coerceAtMost(4)}>")
-                        append(escapeHtml(heading.title))
-                        append("</h${(heading.depth + 1).coerceAtMost(4)}>\n")
-                    }
-                append(pageTexts[page])
-                append("\n\n")
-            }
-        }
-        chapters.add(PdfChapter(top.title, body.trim()))
+    // Bookmarks sharing a physical page contribute headings without duplicating its text.
+    val boundaries = (starts.keys + 0).sorted()
+    return boundaries.mapIndexed { i, start ->
+        val end = boundaries.getOrElse(i + 1) { pageTexts.size }
+        PdfChapter(starts[start]?.title.orEmpty(), (start until end).map { index ->
+            val headings = byPage[index].orEmpty().filter { it !== starts[index] }.map { it.title }
+            PdfSourcePage(index, pageTexts[index], headings)
+        })
     }
-    return chapters.filter { it.body.isNotBlank() }
 }
 
 internal fun splitPdfPagesByHeuristics(pageTexts: List<String>): List<PdfChapter> {
-    val titles = pageTexts.map { detectPdfChapterTitle(it) }
-    if (titles.none { it != null }) {
-        return pageTexts
+    val titles = pageTexts.map(::detectPdfChapterTitle)
+    if (titles.all { it == null }) {
+        return pageTexts.mapIndexed { index, text -> PdfSourcePage(index, text) }
             .chunked(HEURISTIC_CHAPTER_PAGES)
-            .mapIndexed { index, pages ->
-                PdfChapter("第 ${index + 1} 部分", pages.joinToString("\n\n"))
+            .mapIndexed { index, pages -> PdfChapter("第 ${index + 1} 部分", pages) }
+    }
+    val starts = titles.indices.filter { it == 0 || titles[it] != null }
+    return starts.mapIndexed { i, start ->
+        val title = titles[start]
+        val end = starts.getOrElse(i + 1) { pageTexts.size }
+        PdfChapter(title.orEmpty(), (start until end).map { index ->
+            val page = PdfSourcePage(index, pageTexts[index])
+            if (index != start || title == null) page else {
+                val lines = page.text.lines().toMutableList()
+                val titleLine = lines.indexOfFirst { it.trim() == title }
+                if (titleLine >= 0) lines.removeAt(titleLine)
+                page.copy(text = lines.joinToString("\n"))
             }
-            .filter { it.body.isNotBlank() }
+        })
     }
-
-    val chapters = mutableListOf<PdfChapter>()
-    var title = ""
-    val body = StringBuilder()
-    for ((index, pageText) in pageTexts.withIndex()) {
-        val detected = titles[index]
-        if (detected != null) {
-            if (title.isNotBlank() || body.isNotBlank()) {
-                chapters.add(PdfChapter(title, body.toString().trim()))
-                body.clear()
-            }
-            title = detected
-            body.append(
-                pageText.lineSequence()
-                    .filter { it.trim() != detected }
-                    .joinToString("\n")
-            )
-        } else {
-            body.append(pageText)
-        }
-        body.append("\n\n")
-    }
-    if (title.isNotBlank() || body.isNotBlank()) {
-        chapters.add(PdfChapter(title, body.toString().trim()))
-    }
-    return chapters.filter { it.body.isNotBlank() }
 }
 
 internal fun detectPdfChapterTitle(pageText: String): String? {

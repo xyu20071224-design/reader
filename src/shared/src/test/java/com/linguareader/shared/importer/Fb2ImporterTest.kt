@@ -48,6 +48,25 @@ class Fb2ImporterTest {
 </FictionBook>"""
 
     @Test
+    fun declaredEncodingAndLinkedSupplementAreReadable() {
+        val bookText = """<?xml version="1.0" encoding="windows-1251"?>
+            <FictionBook xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><book-title>Книга</book-title></title-info></description>
+            <body><section><p>Word <a l:href="#n1">[1]</a></p></section></body>
+            <body name="notes"><section id="n1"><p>Примечание</p></section></body></FictionBook>"""
+        val source = tmp.newFile("notes.fb2")
+        source.writeBytes(bookText.toByteArray(java.nio.charset.Charset.forName("windows-1251")))
+        val book = Fb2Importer(tmp.newFolder()).import(source, "fallback")
+        assertEquals("Книга", book.title)
+        val main = File(book.extractedDir, book.chapters.first().relativePath)
+        val href = Jsoup.parse(main, "UTF-8").selectFirst("a[href]")!!.attr("href")
+        val supplement = File(main.parentFile, href.substringBefore('#'))
+        val doc = Jsoup.parse(supplement, "UTF-8")
+        assertTrue(doc.getElementById(href.substringAfter('#')) != null)
+        assertTrue(doc.text().contains("Примечание"))
+        assertEquals(supplement.canonicalFile, File(book.extractedDir, book.chapters.last().relativePath).canonicalFile)
+    }
+
+    @Test
     fun parsesMetadataCoverAndChapters() {
         val parsed = parseFb2(sample, "Fallback Title")
 

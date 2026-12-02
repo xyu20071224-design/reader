@@ -81,6 +81,58 @@ class DocxImporterTest {
         assertEquals((1..22).map { "$it $text".trim() }, paragraphs)
     }
 
+    @Test fun retainsListLabelsSpansAndNativeChartData() {
+        fun numbered(label: String, level: Int) = """<w:p><w:pPr><w:numPr><w:ilvl w:val="$level"/><w:numId w:val="3"/></w:numPr></w:pPr><w:r><w:t>$label</w:t></w:r></w:p>"""
+        val chart = """<c:chartSpace xmlns:c="c" xmlns:a="a"><c:chart><c:title><a:t>Sales</a:t></c:title><c:plotArea><c:barChart><c:ser><c:tx><c:v>Books</c:v></c:tx><c:cat><c:strRef><c:strCache><c:pt idx="1"><c:v>Feb</c:v></c:pt><c:pt idx="0"><c:v>Jan</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>13</c:v></c:pt><c:pt idx="1"><c:v>21</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"""
+        val numbering = """<w:numbering xmlns:w="$ns"><w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl><w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%1.%2)"/></w:lvl></w:abstractNum><w:num w:numId="3"><w:abstractNumId w:val="7"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="3"/></w:lvlOverride></w:num></w:numbering>"""
+        val rels = """<Relationships><Relationship Id="num" Type="test/numbering" Target="numbering.xml"/><Relationship Id="chart" Type="test/chart" Target="charts/chart1.xml"/><Relationship Id="image" Type="test/image" Target="media/chart.png"/><Relationship Id="imageAgain" Type="test/image" Target="media/chart.png"/></Relationships>"""
+        fun image(ref: String) = """<w:p><w:r><w:drawing><a:blip r:embed="$ref"/></w:drawing></w:r></w:p>"""
+        val region = p("Region")
+        val sales = p("Sales")
+        val value = p("4")
+        val body = listOf(numbered("Begin", 0), numbered("Mix", 1), numbered("End", 0), numbered("Repeat", 1),
+            """<w:tbl><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr>$region</w:tc><w:tc>$sales</w:tc></w:tr><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge/></w:tcPr></w:tc><w:tc>$value</w:tc></w:tr></w:tbl>""",
+            """<w:p><w:r><w:drawing><c:chart xmlns:c="c" r:id="chart"/></w:drawing></w:r></w:p>""",
+            image("image"), image("imageAgain"), image("image")).joinToString("")
+        val source = sample(body, mapOf("word/_rels/document.xml.rels" to rels, "word/numbering.xml" to numbering,
+            "word/charts/chart1.xml" to chart, "word/media/chart.png" to "original picture bytes"))
+        val book = BookImporter(books).import(source, "Course.docx")
+        val page = File(book.extractedDir, book.chapters.single().relativePath)
+        val doc = Jsoup.parse(page, "UTF-8")
+        assertEquals(listOf("3. Begin", "3.a) Mix", "4. End", "4.a) Repeat"), doc.select("body > p").take(4).map { it.text() })
+        assertEquals("Region", doc.selectFirst("th[colspan=2][rowspan=2]")?.text())
+        assertEquals(listOf("Jan 13", "Feb 21"), doc.select("figure tr").map { it.text() })
+        assertEquals("Sales", doc.selectFirst("figcaption")?.text())
+        assertEquals("Books", doc.selectFirst("caption")?.text())
+        val references = doc.select("img").map { it.attr("src") }
+        assertEquals(3, references.size)
+        assertEquals(1, references.distinct().size)
+        assertEquals("original picture bytes", File(page.parentFile, references.first()).readText())
+    }
+
+    @Test fun nativeChartUsesTheEmbeddedAlternatePreviewAndAuthorDescription() {
+        val drawing = """<w:p><w:r><mc:AlternateContent xmlns:mc="mc" xmlns:c="c" xmlns:wp="wp" xmlns:v="v">
+            <mc:Choice Requires="c"><w:drawing><wp:inline><wp:docPr descr="Books by year"/>
+            <c:chart r:id="plot"/></wp:inline></w:drawing></mc:Choice>
+            <mc:Fallback><w:pict><v:shape><v:imagedata r:id="preview"/></v:shape></w:pict></mc:Fallback>
+            </mc:AlternateContent></w:r></w:p>"""
+        val rels = """<Relationships><Relationship Id="plot" Type="test/chart" Target="charts/chart1.xml"/>
+            <Relationship Id="preview" Type="test/image" Target="media/preview.png"/></Relationships>"""
+        val chart = """<c:chartSpace xmlns:c="c"><c:chart><c:plotArea><c:lineChart><c:ser><c:val>
+            <c:numLit><c:pt idx="0"><c:v>8</c:v></c:pt></c:numLit></c:val></c:ser></c:lineChart>
+            </c:plotArea></c:chart></c:chartSpace>"""
+        val source = sample(drawing, mapOf("word/_rels/document.xml.rels" to rels, "word/charts/chart1.xml" to chart,
+            "word/media/preview.png" to "preview bytes"))
+        val book = BookImporter(books).import(source, "Chart.docx")
+        val page = File(book.extractedDir, book.chapters.single().relativePath)
+        val figure = requireNotNull(Jsoup.parse(page, "UTF-8").selectFirst("figure"))
+        assertEquals("Books by year", figure.selectFirst("figcaption")?.text())
+        assertEquals("8", figure.selectFirst("td")?.text())
+        assertTrue(figure.select("svg").isEmpty())
+        val image = requireNotNull(figure.selectFirst("img"))
+        assertEquals("preview bytes", File(page.parentFile, image.attr("src")).readText())
+    }
+
     @Test fun rejectsEmptyAndUnrelatedPackagesWithoutPublishingABook() {
         assertFails { BookImporter(books).import(sample(p("")), "Empty.docx") }
         val other = sample(p("text"), mapOf("[Content_Types].xml" to "<Types/>"))
