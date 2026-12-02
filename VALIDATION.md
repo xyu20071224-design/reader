@@ -4095,3 +4095,17 @@ Android WebView 在多列分页里将原来的图片高度上限 72vh 计算成 
 
 - 表中为每格五次的中位数。每种格式最小样书额外预热一次导入和重开，CSV 共 64 行数据，其中 60 行用于统计。每轮交错两种格式和各档大小，使用与前次测量相同的合成样书。首次导入计时从选书回调交付本地 URI 开始，书架重开计时从点书开始，均在目标首章的图片解码、按比例进入视口且表格数值可见后，等待 WebView 视觉状态就绪后的实际绘制回调。进程已启动，未计手动选文件。旧版默认样书的首屏计时只要求文字和表格可见，不能直接当作同一终点的性能差。
 - 使用 toolchain/build.ps1 离线执行 :app:assembleDebug、:app:assembleDebugAndroidTest、:shared:test --tests com.linguareader.shared.reader.* 和 :app:lintDebug。初次快照比较发现文件末尾多一个换行，修正后完整命令 BUILD SUCCESSFUL，共享测试 17 项通过。Android Lint 为 0 错误、103 警告。通过 adb shell am instrument 在独立安装包上执行 ChartImageFixBench.timeVisibleGraphs 和 ReaderAcceptanceTest.chapterImageFitsTheViewportInPagedAndScrollModes，均返回 OK (1 test)。本次真机范围为 Android 分页和滚动阅读。[逐次测量](artifacts/book-open-benchmark-20261202/charts-image-fix-pkb110.csv) · [原始样书修复后首屏](artifacts/book-open-benchmark-20261202/charts-image-fix-pkb110.png)
+
+
+## 2026-12-02 · 书籍格式改动合入本地 main 前的对照验证
+
+候选代码提交 `30d8c36`，合并前的本地 `main` 为 `736231e`。在独立工作树使用同一 Windows 工具链离线运行 `:shared:test :app:testDebugUnitTest`。下表为最终完整复跑结果。
+
+| JVM 测试 | 候选通过 / 失败 / 跳过 | 基线通过 / 失败 / 跳过 |
+| --- | ---: | ---: |
+| 共享模块 | 1033 / 5 / 13 | 1029 / 5 / 13 |
+| Android 模块 | 939 / 19 / 2 | 937 / 19 / 2 |
+
+- 对两组 JUnit XML 逐项比较。最终 24 项失败的用例名、异常类型和首个项目栈帧一致。候选新增的 6 项 JVM 用例全部通过。导入器、阅读脚本、格式识别和源文件相关的 62 项共享测试、2 项 Android DOCX 导入测试均通过。
+- 首轮候选的更新界面用例曾收到上一个 TTS 测试遗留的协程异常，最终完整复跑在两边均通过。Windows 商店版 Python 的启动别名也造成过失败或跳过。使用独立 CPython 3.12.10 对两个提交的已编译测试补跑 `PackLifecycleContractTest`、`AudioPackGeneratorContractTest` 和 `PythonServerE2ETest`，两边各 18 项通过、0 项跳过。补跑不改写上表的全量结果。
+- 候选的 `:desktopApp:test` 全部 101 项通过，`:app:assembleDebugAndroidTest` 编译通过，`:app:lintDebug` 为 0 个错误、107 个警告。合并时 ADB 未连接设备；图片实际显示与打开耗时使用前一节的 [PKB110 真机截图](artifacts/book-open-benchmark-20261202/charts-image-fix-pkb110.png) 和 [逐次测量](artifacts/book-open-benchmark-20261202/charts-image-fix-pkb110.csv)。
