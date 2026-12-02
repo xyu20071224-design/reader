@@ -22,8 +22,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "en-rUS-w411dp-h891dp-mdpi")
 class ShelfBookActionsLayoutTest {
     @get:Rule val compose = createComposeRule()
@@ -54,6 +56,7 @@ class ShelfBookActionsLayoutTest {
                 "paragraph ${layout.multiParagraph.width} × ${layout.multiParagraph.height}, lines ${layout.lineCount}",
             layout.hasVisualOverflow
         )
+        assertEquals(layout.layoutInput.text.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
         compose.onNodeWithText("Add translation").performClick()
         compose.runOnIdle {
             assertEquals(1, translations)

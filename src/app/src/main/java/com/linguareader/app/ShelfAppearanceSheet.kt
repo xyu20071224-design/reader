@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Slider
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -510,7 +513,7 @@ internal fun UiAnimSpeedSelector(
     val t = LocalDesignTokens.current
     // 行内 gap 用 token（8 = spacing.s）；排间距 10dp 梯子里没有，走专有常量。
     Column(verticalArrangement = Arrangement.spacedBy(AnimChipColumnGap)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
             UiAnimSpeed.entries.forEach { speed ->
                 AnimSpeedChip(
                     label = stringResource(speed.labelRes()),
@@ -538,7 +541,7 @@ private fun AnimSpeedChip(
                 color = if (selected) t.colors.accent else t.colors.inkFaint,
                 shape = t.pillShape
             )
-            .clickable(onClick = onClick)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = ChipHorizontalPadding, vertical = ChipVerticalPadding)
     ) {
         Text(

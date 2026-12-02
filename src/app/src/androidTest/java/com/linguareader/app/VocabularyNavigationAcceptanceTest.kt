@@ -2,6 +2,8 @@ package com.linguareader.app
 
 import android.os.Process
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollTo
@@ -74,6 +76,27 @@ class VocabularyNavigationAcceptanceTest {
         compose.onNodeWithText(text(R.string.settings_storage)).assertIsDisplayed()
         Espresso.pressBack()
         compose.onNodeWithTag(UiTags.SHELF_SETTINGS).assertIsDisplayed()
+    }
+
+    @Test
+    fun animationSpeedUpdatesTheOpenAppearancePage() {
+        val original = storedUiAnimSpeed(compose.activity)
+        val (target, label) = if (original == UiAnimSpeed.FAST) UiAnimSpeed.NORMAL to R.string.shelf_anim_speed_normal
+            else UiAnimSpeed.FAST to R.string.shelf_anim_speed_fast
+        val section = text(R.string.shelf_anim_speed_title)
+        try {
+            compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
+            compose.onNodeWithText(text(R.string.settings_appearance)).performScrollTo().performClick()
+            compose.onNodeWithText(section).performScrollTo().performClick()
+            val choice = compose.onNode(hasText(text(label)) and isSelectable())
+            choice.performScrollTo().performClick()
+            choice.assertIsSelected()
+            compose.onNode(hasText(section) and hasText(text(label))).performScrollTo().assertIsDisplayed()
+            assertEquals(target, storedUiAnimSpeed(compose.activity))
+        } finally {
+            saveUiAnimSpeed(compose.activity, original)
+            applyUiAnimSpeed(compose.activity, original)
+        }
     }
 
     @Test

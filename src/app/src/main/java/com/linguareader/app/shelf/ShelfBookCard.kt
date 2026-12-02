@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -315,6 +316,7 @@ private fun ShelfCardAction(
         Spacer(Modifier.width(BookActionIconGap))
         Text(
             text = text,
+            modifier = Modifier.width(IntrinsicSize.Max),
             style = t.typography.label,
             color = if (enabled) tint else t.colors.inkFaint
         )

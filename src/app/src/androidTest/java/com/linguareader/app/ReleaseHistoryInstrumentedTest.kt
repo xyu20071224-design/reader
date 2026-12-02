@@ -48,11 +48,13 @@ class ReleaseHistoryInstrumentedTest {
                 compose.waitForIdle()
                 compose.onNodeWithText("v2.3.1").performScrollTo().assertIsDisplayed()
                 assertEquals(installation, prefs.getString("installation", null))
-                compose.onNodeWithText(context.getString(R.string.release_history_mark_read)).performScrollTo().performClick()
+                compose.tapRestoredSetting(context.getString(R.string.release_history_mark_read))
+                compose.waitUntil("Mark as read persists the current build", 5_000) {
+                    prefs.getString("read_build", null) != null
+                }
                 val readLabel = context.getString(R.string.release_history_read)
-                compose.waitUntil(5_000) {
-                    prefs.getString("read_build", null) != null &&
-                        compose.onAllNodesWithText(readLabel).fetchSemanticsNodes().isNotEmpty()
+                compose.waitUntil("The history panel displays the read status", 5_000) {
+                    compose.onAllNodesWithText(readLabel).fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithText(readLabel).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText(context.getString(R.string.release_history_mark_read)).assertDoesNotExist()

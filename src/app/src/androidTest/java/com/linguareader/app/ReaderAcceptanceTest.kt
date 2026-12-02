@@ -11,6 +11,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -660,16 +661,19 @@ class ReaderAcceptanceTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             openBook()
             composeRule.onNodeWithText("Aa").performClick()
-            for ((entryId, titleId) in listOf(
-                R.string.review_pace_section to R.string.review_settings_title,
-                R.string.tts_settings_title to R.string.tts_settings_title
+            for ((entryId, sectionId) in listOf(
+                R.string.review_pace_section to R.string.review_reminder_section,
+                R.string.tts_settings_title to R.string.tts_engine_section
             )) {
                 val entry = composeRule.onNodeWithText(context.getString(entryId))
                 entry.performScrollTo().performClick()
-                composeRule.onNodeWithText(context.getString(titleId)).assertIsDisplayed()
+                val childSection = composeRule.onNodeWithText(context.getString(sectionId))
+                composeRule.waitUntil("Child settings are visible", 5_000) { childSection.isDisplayed() }
                 androidx.test.espresso.Espresso.pressBack()
-                composeRule.onNodeWithText(context.getString(R.string.reader_settings_title)).assertIsDisplayed()
-                entry.assertIsDisplayed()
+                val parentTitle = composeRule.onNodeWithText(context.getString(R.string.reader_settings_title))
+                composeRule.waitUntil("Returned to the original settings row without scrolling", 5_000) {
+                    parentTitle.isDisplayed() && entry.isDisplayed()
+                }
             }
         }
     }

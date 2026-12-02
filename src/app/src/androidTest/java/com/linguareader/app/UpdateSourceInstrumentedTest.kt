@@ -57,8 +57,12 @@ class UpdateSourceInstrumentedTest {
                 scenario.recreate()
                 compose.waitForIdle()
                 compose.onNodeWithText(mirror).assertIsDisplayed()
-                editSource()
-                compose.onNodeWithText(context.getString(R.string.update_source_github)).performClick()
+                compose.tapRestoredSetting(context.getString(R.string.update_source_change))
+                val github = context.getString(R.string.update_source_github)
+                compose.waitUntil("The restored source editor shows GitHub", 5_000) {
+                    compose.onAllNodesWithText(github).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText(github).performClick()
                 compose.onNodeWithText(context.getString(R.string.common_save)).performClick()
                 compose.waitUntil { AppUpdateSettings.load(context).catalogUrl == null }
                 assertEquals(false, AppUpdateSettings.load(context).autoCheckEnabled)
