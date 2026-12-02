@@ -19,6 +19,10 @@ interface TtsSynthesizer {
      *  (multi-voice M1: narrator / dialogue); null keeps the configured one. */
     fun speak(text: String, rate: Float, utteranceId: String, voice: String? = null)
 
+    /** File-backed renderers use the same speaker and document coordinates as coverage previews. */
+    fun speakUtterance(utterance: TtsUtterance, rate: Float, utteranceId: String, voice: String?) =
+        speak(utterance.text, rate, utteranceId, voice)
+
     fun stop()
 
     fun shutdown()

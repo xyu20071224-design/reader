@@ -495,7 +495,6 @@
     <string name="packs_installing">正在安装…</string>
     <string name="packs_installed">已安装「%1$s」</string>
     <string name="packs_install_failed">无法安装这个资源包</string>
-    <string name="packs_install_failed_title">安装失败</string>
     <string name="packs_section_dictionary">词典包</string>
     <string name="packs_section_audio">听书音频包</string>
     <string name="packs_section_bundle">集合包</string>

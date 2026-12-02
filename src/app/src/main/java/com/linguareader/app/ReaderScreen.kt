@@ -276,6 +276,8 @@ internal fun ReaderScreen(
     onRemindersChange: (ReviewReminders) -> Unit,
     onSpeak: (String) -> Unit,
     onClose: () -> Unit,
+    onOpenResources: (PackFocus) -> Unit = {},
+    packCenterOpen: Boolean = false,
     /** 阅读主题变化时通知外层，让书架/弹层等外壳配色跟着切换（日间/夜间）。 */
     onAppearanceChanged: (ReaderTheme) -> Unit = {}
 ) {
@@ -337,6 +339,13 @@ internal fun ReaderScreen(
     }
     var lookup by rememberSaveable(book.id, stateSaver = WordLookupSaver) { mutableStateOf<WordLookup?>(null) }
     var lookupRequestSerial by rememberSaveable(book.id) { mutableIntStateOf(0) }
+    var returningToLookup by rememberSaveable(book.id) { mutableStateOf(false) }
+    LaunchedEffect(packCenterOpen) {
+        if (!packCenterOpen && returningToLookup) {
+            returningToLookup = false
+            lookupRequestSerial++
+        }
+    }
     // 查词弹层（ModalBottomSheet）会盖住全局 Snackbar：收藏/移出生词的反馈
     // 必须画在弹层内部（SettingsStatus 行内模式），否则用户得到「毫无动静」。
     // 会话整体抽成 ReaderLookupSession：开新查词的「重置矩阵」在里面定义并单测。
@@ -529,6 +538,14 @@ internal fun ReaderScreen(
         while (true) {
             delay(30_000)
             nowTick = System.currentTimeMillis()
+        }
+    }
+
+    val packTarget by viewModel.packReaderTarget.collectAsStateWithLifecycle()
+    LaunchedEffect(book.id, packTarget) {
+        packTarget?.takeIf { it.first == book.id }?.let { target ->
+            if (position.chapter != target.second) selectChapter(target.second, fromTts = true)
+            viewModel.receivedPackChapter(target)
         }
     }
 
@@ -996,6 +1013,7 @@ internal fun ReaderScreen(
         ReaderContentsSheet(
             book = book,
             currentChapter = position.chapter,
+            onOpenAudio = { overlays = overlays.copy(contents = false); onOpenResources(PackFocus.BOOK) },
             onSelect = {
                 linkHistory.clear()
                 navigateTo(it, "")
@@ -1045,7 +1063,11 @@ internal fun ReaderScreen(
                     else ReadingSettingsPage.Typography
                 },
                 onlineAiEnabled = aiSettings.powerEnabled,
-                onOpenOnlineAi = { onlineAiOpen = true }
+                onOpenOnlineAi = { onlineAiOpen = true },
+                onOpenAudio = {
+                    overlays = overlays.copy(settings = false)
+                    onOpenResources(PackFocus.BOOK)
+                }
             )
             ReadingSettingsPage.BookVoices -> com.linguareader.app.shelf.ShelfRosterSheet(
                 book = book,
@@ -1076,13 +1098,17 @@ internal fun ReaderScreen(
         )
     }
 
-    lookup?.let { currentLookup ->
+    lookup?.takeUnless { packCenterOpen }?.let { currentLookup ->
         val displayedEntry = lookupSession.displayedEntry
         val vocabularyEntry = lookupSession.vocabularyEntry(currentLookup)
         val savedId = (vocabularyEntry.matchedPhrase ?: vocabularyEntry.headword)
             .lowercase(Locale.ROOT)
         ReaderLookupSheet(
             lookup = currentLookup,
+            onManageDictionary = {
+                returningToLookup = true
+                onOpenResources(PackFocus.DICTIONARY)
+            },
             entry = displayedEntry,
             relatedPhrase = lookupSession.relatedPhrase,
             loading = lookupSession.dictionaryLoading,

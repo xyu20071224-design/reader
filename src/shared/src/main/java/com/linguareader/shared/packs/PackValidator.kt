@@ -56,6 +56,9 @@ object PackValidator {
             if (bundle.members.any { it.type == PackType.BUNDLE }) {
                 return PackValidationResult.reject("集合包不能嵌套集合包")
             }
+            if (bundle.members.any { it.packId == manifest.packId }) {
+                return PackValidationResult.reject("集合包和成员不能使用相同的包标识")
+            }
             if (bundle.members.map { it.packId }.distinct().size != bundle.members.size) {
                 return PackValidationResult.reject("集合包成员标识重复")
             }

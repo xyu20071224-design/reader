@@ -4206,3 +4206,30 @@ Android 15、WebView 124.0.6367.219 上的 7 项功能验收耗时 15.764 秒，
 | 书架重开至首图显示 | 259.5 ms | 235 ms | −9.4% |
 
 基线六轮导入耗时为 145、73、84、119、107、74 ms，重开为 293、272、263、256、234、236 ms。修复版导入为 57、57、57、56、55、48 ms，重开为 233、266、293、236、234、234 ms。两组数字仅描述这份样本和这台模拟器。原始输出保存在本机 `artifacts/android-format-fidelity-20261203/` 下的 `baseline-idle-images.log`、`candidate-idle-images.log` 和 `final-device.log`，同目录的 `pdf-original-page.png` 是设备截取的 PDF 原页。
+
+## 2026-12-03　Android 资源包发现、离线播放与故障恢复
+
+设备使用仓库提供的 Android SDK 和 lr35 的独立 AVD 副本 lr35pack5592（Android 15 / API 35）。安装和仪器测试均使用 adb -s emulator-5592，测试应用包名为 com.linguareader.app.verify。飞行模式下运行了以下四项设备验收，AndroidJUnitRunner 返回 OK (4 tests)。
+
+- 从空书架的「浏览阅读资源」进入内置两章示例 The Harbor Light，点击播放，验证录音实际前进到下一句。
+- 关闭联网语音，不配置云端凭据，用真实播放器验证包内音频播放、暂停及停止后立即恢复。首轮暴露前台服务停止和重启的竞争，修复后通过相同的十秒恢复断言。
+- 破坏临时注册表，执行清理和恢复，重建登记后从真实 SQLite 词库读取原有词条。
+- 在安装之前查看真实词典预览，确认安装后从结果页试查同一词条。
+
+共享逻辑的定向 JVM 回归通过 125 项，桌面端资源包兼容回归通过 32 项。Windows 首轮发现同版本更新时替换已有登记文件失败，修复使用跨平台原子替换。线上目录在验收期间经 HTTPS 返回 HTTP 200，列出 ECDICT。截图保存在本地验收目录。
+
+Android 定向 JVM 回归通过 103 项。Debug 主程序、仪器测试 APK 及 Android Lint 均构建成功。首轮 Lint 为 0 错误、112 警告，审阅后移除了本改动留下的一项未使用标题。
+
+资源发布脚本使用 node --test scripts/publish_packs.test.mjs，15 项通过、0 跳过。覆盖正式目录输出音频 bookId、未更新的旧目录可读及重发原包时补齐标识。
+
+在 09c581b 主线上整合后，Android 定向 JVM 103 项及上述四项设备用例均再次通过，Android Lint 为 0 错误、114 警告。真实 HTTPS 目录的 ECDICT 1.0.0 压缩包为 26,738,571 字节。设备点选下载并预览、确认安装、强制停止进程、开启飞行模式后重开。隔离内置词库的情况下，查询 apple 得到预期词义，实际打开的是已安装资源的 SQLite 文件。两个阶段分别耗时 55.326 秒和 15.178 秒。
+
+断网续传在同一设备上使用真实系统网络开关。Wi-Fi 与蜂窝双开时，在断网后保留了部分文件，原传输网络在测试时间内未完成验证。改用单一蜂窝网络、保留全部测试断言后，下载在 1,056,412 字节处断网，保留文件 1,113,756 字节。新客户端的首次恢复进度为 1,121,553 字节，完整文件的 SHA-256 为 1b1b119dadbfef93946c8ee2a491a8c85fe11b2b43e233b25bd3c04c41b0a7d0，与线上目录一致。GitHub 首版合并检查通过全量 JVM、Android Lint 和资源发布工具检查。
+
+功能提交 39116c1 在 Android 35 上通过全部四项飞行模式设备用例。真实 ECDICT 安装后显示「此版本已安装」和重新下载入口；实际点击重装、预览并取消后，活动词典与磁盘安装时间仍是原值。强制停止后重新离线启动，仍从已安装数据库查到 apple 的预期词义。这两项接续验收分别耗时 55.596、11.695 秒。该版 Android 定向 JVM 103 项通过，Lint 为 0 错误、114 警告。
+
+Windows 完整 Android JVM 共 973 项，956 通过、15 失败、2 跳过。同一环境使用主线 09c581b 复查涉及的 12 个测试类，共 80 项、15 失败；逐个比较测试名和异常类型，完全一致。功能提交的 [Linux 全量 JVM、Android Lint 与资源发布工具](https://github.com/xyu20071224-design/reader/actions/runs/46946220715) 和 [Windows、Linux、macOS 三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/46946220829) 均通过。
+
+与最新设置导航主线 4f8506e 整合后，功能提交 61fd543 的本机定向 Android JVM 共 150 项、完整桌面 JVM 共 105 项，全部通过。Android Lint 为 0 错误、120 警告。在 lr35pack5592（API 35）用 adb -s emulator-5592 运行 11 项设备验收：资源发现与下载源设置往返、离线续听、SQLite 恢复、安装预览及试查、3 项音色回退、下载源选择、真实 ECDICT 安装与取消重装、强制停止后的离线查词，以及真实网络中断后的续传。续传保留 1,097,372 字节，重新连接后的首次进度为 1,105,169 字节，最终摘要与目录一致。
+
+[整合版 Linux 全量 JVM、Android Lint、发布工具](https://github.com/xyu20071224-design/reader/actions/runs/46949592230) 均通过。三平台附加构建首轮的 Windows 任务有一项旧版阅读位置恢复测试超过 Node 进程五秒时限；主线 4f8506e 的同一项也以相同的异常失败，本机完整桌面套件复查为 105/105。[整合版三平台检查](https://github.com/xyu20071224-design/reader/actions/runs/46949592217) · [同期主线 Windows 日志](https://github.com/xyu20071224-design/reader/actions/runs/46949652172/job/143707406081)

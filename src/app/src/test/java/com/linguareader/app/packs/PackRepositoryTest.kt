@@ -509,6 +509,41 @@ class PackRepositoryTest {
     }
 
     @Test
+    fun coverageCountsOnlyActualBookUtterancesWithPlayableRecordings() = runBlocking {
+        val repo = PackRepository(context, appVersionCode = 15)
+        install(repo, audioPack())
+        val root = tempDir("book-recording-coverage")
+        File(root, "first.html").writeText("<p>First sentence.</p>")
+        File(root, "second.html").writeText("<p>First sentence.</p><p>Another sentence.</p>")
+        val book = com.linguareader.app.data.Book("book-1", "Coverage", "", root.absolutePath, null,
+            listOf(com.linguareader.app.data.Chapter("First", "first.html"),
+                com.linguareader.app.data.Chapter("Second", "second.html")), 0L)
+        val coverage = repo.offlineAudioCoverage(book)
+        assertEquals(OfflineChapterCoverage(1, 1), coverage[0])
+        assertEquals(OfflineChapterCoverage(1, 2), coverage[1])
+        assertEquals(false, coverage[1]?.complete)
+    }
+
+    @Test
+    fun offlinePlaybackKeepsMatchingVoiceAndDoesNotFillGapsFromAnotherNarrator() {
+        val repo = PackRepository(context, appVersionCode = 15)
+        val settings = com.linguareader.app.tts.CloudTtsSettings(
+            mode = com.linguareader.app.tts.TtsEngineMode.OPENAI_COMPAT,
+            serverUrl = "http://localhost", serverVoice = "chosen", dialogueVoice = "dialogue")
+        val engine = com.linguareader.app.tts.VoiceLibraryLoader.engineKey(settings)
+        install(repo, audioPack(packId = "chosen-audio", engineTag = engine, voice = "chosen"))
+        install(repo, audioPack(packId = "dialogue-audio", engineTag = engine, voice = "dialogue"))
+        install(repo, audioPack(packId = "other-audio", engineTag = "different", voice = "other"))
+        val audio = OfflineAudioFiles(repo.registry(), repo.packsRoot, "book-1", settings)
+        val chosen = requireNotNull(audio.file(0, 0, 0, "First.", "narrator"))
+        assertTrue(chosen.invariantSeparatorsPath.contains("/chosen-audio/"))
+        val dialogue = requireNotNull(audio.file(0, 0, 1, "Hello!", "Hazel"))
+        assertTrue(dialogue.invariantSeparatorsPath.contains("/dialogue-audio/"))
+        chosen.writeText("")
+        assertNull(audio.file(0, 0, 0, "First.", "narrator"))
+    }
+
+    @Test
     fun `audio pack from another pipeline version is rejected`() {
         val repo = PackRepository(context, appVersionCode = 15)
         val error = runCatching {
@@ -620,6 +655,47 @@ class PackRepositoryTest {
         assertNotNull(repo.registry().byId("only"))
     }
 
+    @Test fun corruptRegistryProtectsAndRepairsPacks() = runBlocking {
+        val repo = PackRepository(context)
+        val installed = repo.install(Uri.fromFile(dictionaryPack("retained")))
+        val payload = installed.dictionaryFile(repo.packsRoot)!!
+        val original = sha256(payload)
+        val registry = File(repo.packsRoot, PackRepository.REGISTRY_NAME)
+        for (broken in listOf("{", """{"version":1}""", null)) {
+            if (broken == null) assertTrue(registry.delete()) else registry.writeText(broken)
+            val reopened = PackRepository(context)
+            assertNotNull(reopened.reloadWithError().error)
+            assertTrue(reopened.residuals().isEmpty())
+            assertEquals(0L, reopened.cleanResiduals())
+            assertTrue(runCatching { reopened.install(Uri.fromFile(dictionaryPack("other"))) }.isFailure)
+            assertEquals(original, sha256(payload))
+            assertEquals(1, reopened.repairRegistry())
+            assertTrue(reopened.verify("retained").ok)
+            assertNull(reopened.reloadWithError().error)
+            assertNull(reopened.registry().activeDictionary)
+        }
+    }
+
+    @Test fun previewShowsRealEntryAndPinsArchive() = runBlocking {
+        val repo = PackRepository(context)
+        val selected = dictionaryPack("preview", word = "ship", translation = "船")
+        val preview = repo.preview(Uri.fromFile(selected))
+        val copy = File(preview.source.path!!)
+        try {
+            assertEquals("ship" to "船", preview.dictionaryExample)
+            assertNull(preview.voiceSample)
+            assertTrue(repo.registry().packs.isEmpty())
+            assertTrue(selected.delete())
+            assertTrue(repo.installDetailed(preview.source).dictionaryChanged)
+            assertTrue(repo.verify("preview").ok)
+        } finally { preview.close() }
+        assertFalse(copy.exists())
+        assertTrue(runCatching {
+            repo.preview(Uri.fromFile(dictionaryPack("bad", brokenHash = true)))
+        }.isFailure)
+        assertTrue(File(context.cacheDir, "pack-previews").listFiles().orEmpty().isEmpty())
+    }
+
     // ---- Q2-c02：集合包（bundle）安装管线 ----
 
     /** 造一个合法集合包 zip：内含成员 .lrpack 本体 + 声明成员的 manifest。 */
@@ -680,6 +756,20 @@ class PackRepositoryTest {
         assertTrue("成员包也应当被装上：$ids", ids.contains("member-dict"))
         // 成员目录按类型/包 id/版本落位
         assertTrue(File(repo.packsRoot, "dictionary/member-dict/1.0.0").isDirectory)
+    }
+
+    @Test fun bundleChangesActiveDictionaryAndRetrySkipsSuccess() = runBlocking {
+        val repo = PackRepository(context)
+        val member = dictionaryPack("bundle-dict")
+        val bundle = Uri.fromFile(bundlePack(member, "bundle-dict"))
+        val result = repo.installDetailed(bundle)
+        assertTrue(result.dictionaryChanged)
+        assertEquals(listOf("bundle-dict"), result.members.map { it.member.packId })
+        assertTrue(result.failedMembers.isEmpty())
+        val installed = repo.registry().byId("bundle-dict")
+        val retry = repo.retryFailedMembers(result)
+        assertFalse(retry.dictionaryChanged)
+        assertEquals(installed, repo.registry().byId("bundle-dict"))
     }
 
     @Test

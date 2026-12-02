@@ -42,6 +42,12 @@ object TtsPlaybackController {
 
     fun toggle(context: Context) = TtsPlaybackService.toggle(context)
 
+    fun playOfflineChapter(context: Context, book: Book, chapterIndex: Int) =
+        TtsPlaybackService.playOfflineChapter(context, book, chapterIndex)
+
+    fun resumeMissingAudio(context: Context, useSystem: Boolean) =
+        TtsPlaybackService.resumeMissingAudio(context, useSystem)
+
     fun pause(context: Context) = TtsPlaybackService.pause(context)
 
     fun resume(context: Context) = TtsPlaybackService.resume(context)

@@ -64,6 +64,7 @@ import com.linguareader.app.shelf.ShelfManualTranslationDialog
 import com.linguareader.app.shelf.ShelfMessageDialog
 import com.linguareader.app.shelf.ShelfRosterSheet
 import com.linguareader.app.shelf.ShelfTranslationChoiceDialog
+import com.linguareader.app.components.LinguaTextButton
 import com.linguareader.app.components.LinguaScaffold
 import com.linguareader.app.update.ReleaseHistorySheet
 import com.linguareader.app.components.LinguaTopBarAction
@@ -133,17 +134,8 @@ internal fun BookshelfScreen(
     /** 存储占用页面（D2.4b）：打开时扫一次盘，孤儿只报不删。 */
     onRefreshStorage: () -> Unit = {},
     onCleanOrphans: () -> Unit = {},
-    /** 资源包（M1）：安装 / 切换当前词典包 / 卸载 / 校验。 */
-    onInstallPack: (android.net.Uri) -> Unit = {},
-    onSetActiveDictionary: (String?) -> Unit = {},
-    onUninstallPack: (String) -> Unit = {},
-    onVerifyPack: (String) -> Unit = {},
-    /** 资源包（7-9）：清理未登记目录 / `.tmp` 残留。 */
-    onCleanPackResiduals: () -> Unit = {},
-    /** Q2-c03：从 GitHub Releases 获取资源包。 */
-    onLoadRemotePacks: (Boolean) -> Unit = {},
-    onInstallRemotePack: (com.linguareader.shared.packs.RemotePack) -> Unit = {},
-    onCancelRemotePacks: () -> Unit = {},
+    onOpenResources: ((Book?) -> Unit)? = null,
+    resourceSettingsContent: @Composable (onDismiss: () -> Unit) -> Unit = {},
     onLoadGlossary: suspend (String) -> BookGlossary,
     onAddGlossary: suspend (String, String, String) -> BookGlossary,
     onUpdateGlossary: suspend (String, GlossaryEntry) -> BookGlossary,
@@ -334,6 +326,9 @@ internal fun BookshelfScreen(
             // 内容区不再需要给顶栏留出 padding：LinguaScaffold 的顶栏是 Column 的第一段，
             // 内容槽天然接在它下面；窗口 insets 也已由组件处理。
             Column(Modifier.fillMaxSize()) {
+                if (!settingsHomeOpen && !showVocabulary && onOpenResources != null) {
+                    LinguaTextButton(stringResource(R.string.pack_discover), onClick = { onOpenResources(null) })
+                }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (settingsHomeOpen) {
                         ShelfSettingsHome(
@@ -394,6 +389,7 @@ internal fun BookshelfScreen(
                                     lanternSurface = lanternMode != null,
                                     onOpen = { onOpen(book) },
                                     onGlossary = { glossaryBookId = book.id },
+                                    onOpenAudio = onOpenResources?.let { open -> { open(book) } },
                                     onTranslation = {
                                         when {
                                             // 生成中：按钮变「取消生成」。
@@ -478,20 +474,7 @@ internal fun BookshelfScreen(
                     onRefreshCloudBooks = onRefreshCloudBooks,
                     onDownloadCloudBook = onDownloadCloudBook
                 )
-                ShelfSettingsPage.Packs -> PacksSheet(
-                    state = state.packs,
-                    onInstall = onInstallPack,
-                    onSetActiveDictionary = onSetActiveDictionary,
-                    onUninstall = onUninstallPack,
-                    onVerify = onVerifyPack,
-                    onCleanResiduals = onCleanPackResiduals,
-                    onLoadRemotePacks = onLoadRemotePacks,
-                    onInstallRemotePack = onInstallRemotePack,
-                    onCancelRemotePacks = onCancelRemotePacks,
-                    ubuntuMirrorEnabled = update.ubuntuMirrorEnabled,
-                    onOpenDownloadSource = { openSettingsPage(ShelfSettingsPage.DownloadSources) },
-                    onDismiss = dismiss
-                )
+                ShelfSettingsPage.Packs -> resourceSettingsContent(dismiss)
                 ShelfSettingsPage.Appearance -> ShelfAppearanceSheet(
                     appearance = shelfAppearance,
                     onAppearanceChange = { next ->

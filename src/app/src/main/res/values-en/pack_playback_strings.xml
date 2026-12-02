@@ -1,0 +1,5 @@
+<resources>
+    <string name="pack_playback_missing">This recording is unavailable. Your place is saved. Choose how to read the rest of this chapter.</string>
+    <string name="pack_playback_use_system">Use system speech</string>
+    <string name="pack_playback_use_cloud">Use online speech</string>
+</resources>

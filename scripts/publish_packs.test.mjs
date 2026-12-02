@@ -120,6 +120,41 @@ test('voice and audio payloads accept valid current contracts and reject unusabl
   const kotlin=fs.readFileSync(new URL('../src/shared/src/main/java/com/linguareader/shared/tts/TtsPipelineContract.kt',import.meta.url),'utf8');assert.equal(Number(kotlin.match(/const val VERSION = (\d+)/)[1]),AUDIO_PIPELINE_VERSION);
 }));
 
+test('verified audio bookId is published and a legacy catalogue can be enriched without replacing its archive', () => temporary(async dir => {
+  const root = path.join(dir, 'public');
+  const engine = 'system', voice = 'demo';
+  const relative = 'e' + sha(engine).slice(0, 8) + '~v' + AUDIO_PIPELINE_VERSION + '~' + voice + '/s0-0.mp3';
+  const files = {['audio/0/' + relative]: Buffer.from('recording')};
+  const m = manifest('harbor-audio', '1.0.0', files);
+  m.type = 'audio';
+  delete m.dictionary;
+  m.audio = {
+    bookId: 'harbor-book', engineTag: engine, voice, pipelineVersion: AUDIO_PIPELINE_VERSION,
+    chapters: [{index: 0, files: 1, treeSha256: sha(relative + ':' + sha(files['audio/0/' + relative]))}]
+  };
+  const audio = rawPack(dir, m, files, 'harbor.lrpack');
+  const dict = rawPack(dir, manifest('harbor-words'), undefined, 'words.lrpack');
+  await publish({root, packs: [audio, dict]});
+  const index = path.join(root, 'packs/index.json');
+  const published = JSON.parse(fs.readFileSync(index, 'utf8'));
+  const row = published.packs.find(p => p.type === 'audio');
+  assert.equal(row.bookId, m.audio.bookId);
+  assert.equal(Object.hasOwn(published.packs.find(p => p.type === 'dictionary'), 'bookId'), false);
+  for (const invalid of [null, '', '  ', 'x'.repeat(257), 42]) {
+    assert.throws(() => validateCatalog({...published, packs: [{...row, bookId: invalid}]}), /bookId/);
+  }
+  assert.throws(() => validateCatalog({...published, packs: [{...row, type: 'voice'}]}), /bookId/);
+
+  delete row.bookId;
+  fs.writeFileSync(index, JSON.stringify(published));
+  const unchanged = await publish({root, packs: [dict]});
+  assert.equal(Object.hasOwn(unchanged.packs.find(p => p.type === 'audio'), 'bookId'), false);
+  const updated = await publish({root, packs: [audio]});
+  const enriched = updated.packs.find(p => p.type === 'audio');
+  assert.deepEqual(enriched, {...row, bookId: m.audio.bookId});
+  assert.deepEqual(updated.publishedVersions, published.publishedVersions);
+}));
+
 test('bundle validation inspects nested member bytes and exact identity',()=>temporary(async dir=>{
   const member=fs.readFileSync(rawPack(dir,manifest('inner'))),payloads={'members/inner.lrpack':member};
   const m={...manifest('collection','1.0.0',payloads),type:'bundle',bundle:{members:[{packId:'inner',type:'dictionary',version:'1.0.0',path:'members/inner.lrpack'}]}};delete m.dictionary;
@@ -145,7 +180,7 @@ test('malformed old catalogue, symlinked object roots and abandoned locks fail c
   const root=path.join(dir,'public'),pack=rawPack(dir,manifest());await publish({root,packs:[pack]});const index=path.join(root,'packs/index.json');const before=fs.readFileSync(index);
   fs.writeFileSync(index,'{"formatVersion":1,"formatVersion":1,"packs":[]}');const malformed=fs.readFileSync(index);await assert.rejects(publish({root,packs:[pack]}),/Duplicate/);assert.deepEqual(fs.readFileSync(index),malformed);fs.writeFileSync(index,before);
   const lock=path.join(root,'packs/.publish.lock');fs.writeFileSync(lock,'crashed owner');await assert.rejects(publish({root,packs:[pack]}),/locked/);assert.equal(fs.readFileSync(lock,'utf8'),'crashed owner');fs.unlinkSync(lock);
-  const linked=path.join(dir,'linked');fs.mkdirSync(path.join(linked,'packs'),{recursive:true});fs.symlinkSync(path.join(root,'packs/files'),path.join(linked,'packs/files'),'dir');await assert.rejects(publish({root:linked,packs:[pack]}),/Unsafe directory/);assert.equal(fs.existsSync(path.join(linked,'packs/index.json')),false);
+  const linked=path.join(dir,'linked');fs.mkdirSync(path.join(linked,'packs'),{recursive:true});fs.symlinkSync(path.join(root,'packs/files'),path.join(linked,'packs/files'),process.platform==='win32'?'junction':'dir');await assert.rejects(publish({root:linked,packs:[pack]}),/Unsafe directory/);assert.equal(fs.existsSync(path.join(linked,'packs/index.json')),false);
 }));
 
 test('cross-process publishers do not lose updates; a rejected contender can retry safely',()=>temporary(async dir=>{

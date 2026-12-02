@@ -233,7 +233,8 @@ internal fun ReaderLookupSheet(
     onTranslateSentence: () -> Unit,
     onDismiss: () -> Unit,
     changingVocabulary: Boolean = false,
-    canShowWord: Boolean = false
+    canShowWord: Boolean = false,
+    onManageDictionary: (() -> Unit)? = null
 ) {
     // 设计 token：本面板的颜色全部是「外壳」语义。
     // 它不像顶栏/底栏/听书条那样贴正文——查词面板是浮在正文之上的一层纸，
@@ -266,6 +267,7 @@ internal fun ReaderLookupSheet(
                     )
                 }
             }
+            onManageDictionary?.let { com.linguareader.app.components.LinguaTextButton(stringResource(R.string.pack_manage_dictionary), onClick = it) }
             // matchedPhrase 现在是跨模块（:shared）属性，Kotlin 不对其做智能转换，
             // 先捕获到局部量（语义与原来的 entry.matchedPhrase 完全一致）。
             val matchedPhrase = entry?.matchedPhrase

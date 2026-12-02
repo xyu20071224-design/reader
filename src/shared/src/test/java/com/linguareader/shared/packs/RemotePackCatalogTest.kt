@@ -21,6 +21,13 @@ class RemotePackCatalogTest {
         assertEquals(digest, RemotePackCatalog.parse(catalog(entry().put("sha256", digest.uppercase())), 26).single().sha256)
     }
 
+    @Test fun optionalAudioBookIdentityAllowsMatchingBeforeDownload() {
+        val audio = entry().put("type", "audio")
+        assertNull(RemotePackCatalog.parse(catalog(audio), 26).single().bookId)
+        assertEquals("book-42", RemotePackCatalog.parse(catalog(audio.put("bookId", "book-42")), 26).single().bookId)
+        assertTrue(runCatching { RemotePackCatalog.parse(catalog(entry().put("bookId", "book-42")), 26) }.isFailure)
+    }
+
     @Test fun sourceSizeLimitsFollowTheExistingPackTypeContract() {
         for (type in PackType.entries) {
             val maximum = PackLimits.of(type).maxSourceBytes
