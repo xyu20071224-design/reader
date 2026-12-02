@@ -38,8 +38,8 @@ class BookImporter(
         val source = ImportSupport.copySource(context, uri)
         return try {
             val title = ImportSupport.baseName(context, uri)
-            if (docx) importDocx(source, title).also { ImportSupport.retainSource(it, source) }
-            else importFile(source, title)
+            if (docx) importDocx(source, title).also { ImportSupport.retainSource(it, source, consumeCopy = true) }
+            else importFile(source, title, consumeCopy = true)
         } finally {
             source.delete()
         }
@@ -56,7 +56,7 @@ class BookImporter(
      * PDF 走 :app 的 pdfbox；EPUB/TXT/FB2/DOCX 复用 :shared 的 File 级导入器。
      * 导入成功后留存源文件，便于换设备/再次上传。
      */
-    fun importFile(source: File, displayName: String): Book {
+    fun importFile(source: File, displayName: String, consumeCopy: Boolean = false): Book {
         val format = BookFormatDetector.detect(source)
         val book = when (format) {
             BookFormatDetector.DOCX -> importDocx(source, displayName)
@@ -68,7 +68,7 @@ class BookImporter(
                 .import(source, displayName)
             else -> throw UnsupportedBookFormatException()
         }
-        ImportSupport.retainSource(book, source)
+        ImportSupport.retainSource(book, source, consumeCopy)
         return book
     }
 

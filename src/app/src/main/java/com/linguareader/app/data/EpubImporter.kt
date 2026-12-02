@@ -18,7 +18,7 @@ class EpubImporter(
         try {
             val book = com.linguareader.shared.importer.EpubImporter(booksDir).import(source)
             // 留存原始文件供云同步上传（老逻辑只留解析产物；失败不影响导入）。
-            ImportSupport.retainSource(book, source)
+            ImportSupport.retainSource(book, source, consumeCopy = true)
             return book
         } finally {
             source.delete()

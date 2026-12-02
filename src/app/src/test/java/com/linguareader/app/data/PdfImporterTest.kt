@@ -24,6 +24,27 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PdfImporterTest {
+    private val PdfChapter.body get() = pages.joinToString("\n") { it.text }
+
+    @Test
+    fun preservesFrontMatterShortTextAndEveryPhysicalPageOnce() {
+        val file = createPdf(
+            listOf("Hi", "", "One", "End"),
+            linkedMapOf("Main" to 2, "Note <A>" to 2)
+        )
+        try {
+            val parsed = extractPdf(file)
+            assertEquals(listOf(0, 1, 2, 3), parsed.chapters.flatMap { it.pages }.map { it.index })
+            assertEquals("Hi", parsed.chapters.first().pages.first().text.trim())
+            val front = org.jsoup.Jsoup.parse(parsed.chapters.first().xhtml("Front matter", "View original"))
+            assertEquals("View original", front.selectFirst("p[data-pdf-page=1]")?.text())
+            val main = org.jsoup.Jsoup.parse(parsed.chapters.last().xhtml("Main", "View original"))
+            assertEquals("Note <A>", main.selectFirst("h2[data-pdf-page=2]")?.text())
+            assertEquals("End", main.selectFirst("p[data-pdf-page=3]")?.text())
+        } finally {
+            file.delete()
+        }
+    }
 
     @Before
     fun initPdfBoxResources() {
@@ -129,6 +150,28 @@ class PdfImporterTest {
             assertTrue(parts[1].contains("Page two."))
         }
         file.delete()
+    }
+
+    @Test fun samePdfReimportKeepsBothPositionsAndTranslation() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val source = createPdf(listOf("First page with enough text.", "Second page also has enough text."),
+            linkedMapOf("One" to 0, "Two" to 1))
+        try {
+            val library = LibraryRepository(context)
+            val uri = android.net.Uri.fromFile(source)
+            val first = library.importBook(uri)
+            library.saveProgress(first, 1, 2, .5f, 3, 4)
+            library.saveListeningProgress(first, 1, 5)
+            library.saveTranslation(first, "translation", "译本", 123)
+            val saved = library.loadBooks().single { it.id == first.id }
+            val reopened = library.importBook(uri)
+            assertTrue(reopened.addedAt > saved.addedAt)
+            assertEquals(saved.copy(addedAt = reopened.addedAt), reopened)
+            assertEquals(source.length(), com.linguareader.shared.sync.BookSourceFile.locate(reopened)?.length())
+        } finally {
+            source.delete()
+        }
+        Unit
     }
 
     private fun createPdf(

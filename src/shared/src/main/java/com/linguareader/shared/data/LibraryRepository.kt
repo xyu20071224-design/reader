@@ -1,6 +1,8 @@
 package com.linguareader.shared.data
 
 import com.linguareader.shared.app.AppContext
+import com.linguareader.shared.importer.generatedRoot
+import com.linguareader.shared.importer.retireGeneratedContent
 import com.linguareader.shared.sync.SyncProfiles
 import com.linguareader.shared.sync.ConflictResolver
 import com.linguareader.shared.sync.DeletionFacts
@@ -86,28 +88,31 @@ class LibraryRepository(
     suspend fun registerImportedBook(book: Book): Book = withContext(Dispatchers.IO) {
         mutex.withLock {
             profiles.requireActiveBook(book)
-            // FB2 reimport can upgrade legacy, text-only chapters for the same source hash.
-            val previous = if (book.sourceFormat == "fb2") readMetadata(book.id) else null
-            val registered = if (previous?.sourceFormat == "fb2") {
-                previous.copy(
-                    extractedDir = book.extractedDir,
-                    chapters = book.chapters,
+            val directory = File(booksDir, book.id)
+            synchronized(directory.canonicalPath.intern()) {
+                val content = generatedRoot(book)
+                if (content != null && !content.isDirectory) throw IOException("Book changed during import")
+                val previous = readMetadata(book.id)
+                if (previous == null && File(directory, "metadata.json").exists()) {
+                    throw IOException("Could not read existing book metadata")
+                }
+                val registered = if (previous == null) book else previous.copy(
+                    sourceFormat = book.sourceFormat,
+                    extractedDir = book.extractedDir, chapters = book.chapters,
                     coverRelativePath = book.coverRelativePath,
+                    chapterIndex = remapChapter(previous, book, previous.chapterIndex),
+                    ttsChapterIndex = remapChapter(previous, book, previous.ttsChapterIndex),
                     addedAt = maxOf(book.addedAt, previous.addedAt + 1)
                 )
-            } else book
-            val state = profiles.activeState()
-            val pending = state.pendingProgress(registered.id)
-            val restored = if (pending == null) registered else {
-                // Metadata may already exist if a previous import committed but cache cleanup failed.
-                val existing = previous ?: readMetadata(book.id)
-                val local = existing?.let { ConflictResolver.mergeProgress(registered, it) } ?: registered
-                withSyncedProgress(local, pending)
+                val state = profiles.activeState()
+                val pending = state.pendingProgress(registered.id)
+                val restored = if (pending == null) registered else withSyncedProgress(registered, pending)
+                writeMetadata(restored)
+                if (previous != null) retireGeneratedContent(previous, restored)
+                // A failed metadata write leaves the durable position available for a retry.
+                if (pending != null) state.forgetProgress(pending)
+                restored
             }
-            writeMetadata(restored)
-            // A failed metadata write leaves the durable position available for a retry.
-            if (pending != null) state.forgetProgress(pending)
-            restored
         }
     }
 
@@ -140,6 +145,16 @@ class LibraryRepository(
     private fun withSyncedProgress(book: Book, record: SyncRecord): Book {
         if (record.deletedAt > 0) return book
         return ConflictResolver.mergeProgress(book, SyncPayloadCodec.bookFromProgress(record), TieBreak.KEEP_REMOTE)
+    }
+
+    private fun remapChapter(previous: Book, updated: Book, index: Int): Int {
+        if (updated.chapters.isEmpty()) return 0
+        val title = previous.chapters.getOrNull(index)?.title
+        if (title != null && updated.chapters.getOrNull(index)?.title != title) {
+            val found = updated.chapters.indexOfFirst { it.title == title }
+            if (found >= 0 && updated.chapters.indexOfLast { it.title == title } == found) return found
+        }
+        return index.coerceIn(updated.chapters.indices)
     }
 
     /**
@@ -285,10 +300,10 @@ class LibraryRepository(
 
     suspend fun deleteBook(book: Book) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            currentForDeletion(book)
-            // The per-book directory holds both the extracted content and its
-            // metadata.json, so removing it atomically drops metadata too.
-            BookDeletionPaths.deleteBookDirectory(booksDir, book)
+            synchronized(File(booksDir, book.id).canonicalPath.intern()) {
+                currentForDeletion(book)
+                BookDeletionPaths.deleteBookDirectory(booksDir, book)
+            }
         }
     }
 

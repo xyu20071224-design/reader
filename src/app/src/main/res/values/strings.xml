@@ -973,4 +973,14 @@
     <string name="deletion_sync_saved">已清理《%1$s》的本机数据并保存进度和生词删除记录；启用同步后传播，其他设备正文保留</string>
     <string name="deletion_sync_server_upgrade">请升级同步服务器以支持此删除操作。删除记录已保存在本机，可在升级后重新同步。</string>
     <string name="deletion_sync_state_unreadable">同步状态无法读取，原文件和已有明细已保留：%1$s</string>
+    <string name="pdf_front_matter">卷首</string>
+    <string name="pdf_image_page">本页没有可提取的文字，可在阅读工具栏查看原页。</string>
+    <string name="pdf_open_original">查看 PDF 原页</string>
+    <string name="pdf_original_number">原页 %1$d / %2$d</string>
+    <string name="pdf_original_image">PDF 原页 %1$d</string>
+    <string name="pdf_original_zoom">缩放原页</string>
+    <string name="pdf_original_unavailable">无法打开原始 PDF。请从书架重新导入源文件。</string>
+    <string name="pdf_original_unmapped">此书尚无原页定位，可在这里翻页，或重新导入以更新定位。</string>
+    <string name="pdf_previous_original">上一张 PDF 原页</string>
+    <string name="pdf_next_original">下一张 PDF 原页</string>
 </resources>

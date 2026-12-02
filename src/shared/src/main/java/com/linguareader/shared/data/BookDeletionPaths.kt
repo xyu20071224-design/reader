@@ -96,14 +96,23 @@ internal object BookDeletionPaths {
         if (real(file) != file.absoluteFile) throw IOException("Refusing redirected book data path: ${file.name}")
     }
 
+    fun existingUnredirectedChild(root: File, relative: File): File? {
+        require(!relative.isAbsolute && relative.invariantSeparatorsPath.split('/').none { it in setOf("", ".", "..") })
+        val target = File(real(root), relative.path)
+        return target.takeIf { it.exists() && real(it) == it.absoluteFile }
+    }
+
     fun deleteBookDirectory(booksDir: File, book: Book) {
-        require(book.id.isNotBlank() && book.id !in setOf(".", "..") &&
-            book.id.none { it == '/' || it == '\\' || it == ':' }) { "Invalid book id" }
-        val base = real(booksDir)
-        val requested = File(book.extractedDir)
+        deleteChildDirectory(booksDir, book.id, File(book.extractedDir))
+    }
+
+    fun deleteChildDirectory(parentDirectory: File, name: String, requested: File) {
+        require(name.isNotBlank() && name !in setOf(".", "..") &&
+            name.none { it == '/' || it == '\\' || it == ':' }) { "Invalid book directory" }
+        val base = real(parentDirectory)
         val parent = requested.parentFile ?: throw IllegalArgumentException("Book directory has no parent")
-        require(real(parent) == base && File(parent, book.id) == requested) { "Book directory does not match its id" }
-        val root = File(base, book.id).absoluteFile
+        require(real(parent) == base && File(parent, name) == requested) { "Book directory does not match its name" }
+        val root = File(base, name).absoluteFile
         if (!entryExists(root)) return
         requireUnredirected(root)
         if (!root.isDirectory) throw IOException("Book data root is not a directory")

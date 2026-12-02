@@ -4,18 +4,32 @@ import com.linguareader.shared.res.SharedString
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class ChapterSection(val title: String, val fragment: String)
+
 data class Chapter(
     val title: String,
-    val relativePath: String
+    val relativePath: String,
+    val sections: List<ChapterSection> = emptyList()
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("title", title)
         .put("relativePath", relativePath)
+        .apply {
+            if (sections.isNotEmpty()) put("sections", JSONArray().apply {
+                sections.forEach { put(JSONObject().put("title", it.title).put("fragment", it.fragment)) }
+            })
+        }
 
     companion object {
         fun fromJson(json: JSONObject) = Chapter(
             title = json.getString("title"),
-            relativePath = json.getString("relativePath")
+            relativePath = json.getString("relativePath"),
+            sections = json.optJSONArray("sections")?.let { list ->
+                (0 until list.length()).map { i ->
+                    val entry = list.getJSONObject(i)
+                    ChapterSection(entry.getString("title"), entry.getString("fragment"))
+                }
+            }.orEmpty()
         )
     }
 }

@@ -11,6 +11,15 @@ import kotlin.test.assertEquals
 class BookFormatDetectorTest {
 
     @Test
+    fun recognizesUtf16TextAndFictionBook() {
+        for (charset in listOf(Charsets.UTF_16BE, Charsets.UTF_16LE)) {
+            val bom = "\uFEFF"
+            assertEquals("txt", BookFormatDetector.detect((bom + "English text").toByteArray(charset)))
+            assertEquals("fb2", BookFormatDetector.detect((bom + "<FictionBook>").toByteArray(charset)))
+        }
+    }
+
+    @Test
     fun detectsPdfByMagic() {
         assertEquals(BookFormatDetector.PDF, BookFormatDetector.detect("%PDF-1.7\n".toByteArray()))
     }

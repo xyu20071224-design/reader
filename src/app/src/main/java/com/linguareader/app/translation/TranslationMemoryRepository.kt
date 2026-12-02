@@ -1,5 +1,7 @@
 package com.linguareader.app.translation
 
+import com.linguareader.shared.importer.packageDirectory
+
 import com.linguareader.app.data.BookScopedStore
 import com.linguareader.app.data.BookProfileFiles
 import android.app.Application
@@ -168,7 +170,7 @@ class TranslationMemoryRepository private constructor(
 
     private fun importBundledSentenceLines(source: Book, translationBook: Book) {
         runCatching {
-            val bundled = File(translationBook.extractedDir, BUNDLED_SENTENCE_LINES)
+            val bundled = File(translationBook.packageDirectory(), BUNDLED_SENTENCE_LINES)
             if (!bundled.isFile) return
             val text = bundled.readText()
             // 先校验能解析且有内容，再落盘——避免把一个坏文件写到标准位置，

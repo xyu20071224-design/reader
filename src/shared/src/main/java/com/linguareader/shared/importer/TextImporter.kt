@@ -13,33 +13,31 @@ class TextImporter(private val booksDir: File) {
     fun import(source: File, title: String): Book {
         source.let { require(it.isFile && it.length() > 0) { "文件内容为空" } }
         val id = ImportSupport.sha256(source).take(20)
-        val destination = File(booksDir, id)
-        if (destination.exists()) destination.deleteRecursively()
-        destination.mkdirs()
         try {
-            val text = decodeTextFile(source)
-            val parsed = splitChapters(text)
-                        val chapters = parsed.mapIndexed { index, (chapterTitle, body) ->
-                val file = File(destination, "chapter_%03d.xhtml".format(index + 1))
-                file.writeText(textToXhtml(chapterTitle, body), Charsets.UTF_8)
-                Chapter(
-                    title = chapterTitle.ifBlank { "第 ${index + 1} 章" },
-                    relativePath = file.relativeTo(destination).invariantSeparatorsPath
+            return publishGeneratedBook(booksDir, id, "txt") { output ->
+                val text = decodeTextFile(source)
+                val parsed = splitChapters(text)
+                val chapters = parsed.mapIndexed { index, (chapterTitle, body) ->
+                    val file = File(output, "chapter_%03d.xhtml".format(index + 1))
+                    file.writeText(textToXhtml(chapterTitle, body, preserveLineBreaks = true), Charsets.UTF_8)
+                    Chapter(
+                        title = chapterTitle.ifBlank { "第 ${index + 1} 章" },
+                        relativePath = file.relativeTo(output).invariantSeparatorsPath
+                    )
+                }
+                require(chapters.isNotEmpty()) { "文件中没有可阅读的文本内容" }
+                Book(
+                    id = id,
+                    title = title,
+                    author = "未知作者",
+                    extractedDir = output.absolutePath,
+                    coverRelativePath = null,
+                    chapters = chapters,
+                    addedAt = System.currentTimeMillis(),
+                    sourceFormat = "txt"
                 )
             }
-            require(chapters.isNotEmpty()) { "文件中没有可阅读的文本内容" }
-            return Book(
-                id = id,
-                title = title,
-                author = "未知作者",
-                extractedDir = destination.absolutePath,
-                coverRelativePath = null,
-                chapters = chapters,
-                addedAt = System.currentTimeMillis(),
-                sourceFormat = "txt"
-            )
         } catch (error: Throwable) {
-            destination.deleteRecursively()
             throw IllegalArgumentException(
                 "无法导入该文件，请确认它是可读取的文本文件：${error.message}",
                 error
@@ -88,9 +86,16 @@ fun splitChapters(text: String): List<Pair<String, String>> {
     val lines = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
     val chapters = mutableListOf<Pair<String, MutableList<String>>>()
     var current: Pair<String, MutableList<String>>? = null
-    for (raw in lines) {
+    for ((index, raw) in lines.withIndex()) {
         val line = raw.trim()
-        val isTitle = line.isNotBlank() && chapterPatterns.any { it.containsMatchIn(line) }
+        val isTitle = chapterPatterns.any { it.containsMatchIn(line) } ||
+            (line.length <= 80 && numberedTitle.matches(line) &&
+                (index == 0 || lines[index - 1].isBlank()) &&
+                // A numbered chapter has prose of its own. Adjacent numbered steps form a list.
+                (index + 1 until lines.size).firstOrNull { lines[it].isNotBlank() }
+                    ?.let { !numberedTitle.matches(lines[it].trim()) } == true &&
+                (index - 1 downTo 0).firstOrNull { lines[it].isNotBlank() }
+                    ?.let { !numberedTitle.matches(lines[it].trim()) } != false)
         if (isTitle) {
             if (current != null) chapters.add(current)
             current = line to mutableListOf()
@@ -113,12 +118,51 @@ fun splitChapters(text: String): List<Pair<String, String>> {
  */
 private val hyphenatedLineBreak = Regex("""([A-Za-z])-\s*\n\s*([a-z])""")
 
-fun textToXhtml(title: String, body: String): String {
+/** Soft-wrapped prose has a common right margin: the next word would not have fit on the previous line.
+ * Short stanzas, numbered steps, indent changes and a new speaker keep their explicit line breaks. */
+private fun plainTextParagraph(text: String): String {
+    if ('\n' !in text) return escapeHtml(text)
+    val lines = text.split('\n')
+    var minColumn = 0
+    var maxColumn = Int.MAX_VALUE
+    var fullLines = 0
+    val upperBounds = IntArray(lines.size)
+    for (index in 0 until lines.lastIndex) {
+        val line = lines[index].trimEnd()
+        val next = lines[index + 1]
+        val first = next.firstOrNull() ?: continue
+        if (line.length !in 36..160 || line.none(Char::isWhitespace) || first.isWhitespace() ||
+            first in "\"'“‘«—–•-" || numberedTitle.matches(next)) continue
+        val wordEnd = next.indexOfFirst(Char::isWhitespace).let { if (it < 0) next.length else it }
+        upperBounds[index] = line.length + wordEnd
+        minColumn = maxOf(minColumn, line.length)
+        maxColumn = minOf(maxColumn, upperBounds[index])
+        fullLines++
+    }
+    val fixedMargin = fullLines >= 2 && minColumn <= maxColumn
+    return buildString {
+        lines.forEachIndexed { index, line ->
+            if (index > 0) {
+                val previous = lines[index - 1].trimEnd()
+                val singleContinuation = fullLines == 1 && previous.length >= 52 &&
+                    line.firstOrNull()?.isLowerCase() == true && previous.lastOrNull()?.let { it !in ".!?。！？" } == true
+                val soft = upperBounds[index - 1] > 0 && (fixedMargin || singleContinuation)
+                append(if (soft) " " else "<br/>\n")
+            }
+            append(escapeHtml(line.trim()))
+        }
+    }
+}
+
+fun textToXhtml(title: String, body: String, preserveLineBreaks: Boolean = false): String {
     val paragraphs = body
         .split(Regex("""\n\s*\n"""))
-        .map { it.replace(hyphenatedLineBreak, "$1$2").replace('\n', ' ').trim() }
+        .map { it.replace(hyphenatedLineBreak, "$1$2").trim() }
         .filter { it.isNotBlank() }
-        .joinToString("\n") { "<p>${escapeHtml(it)}</p>" }
+        .joinToString("\n") { paragraph ->
+            val contents = if (preserveLineBreaks) plainTextParagraph(paragraph) else escapeHtml(paragraph.replace('\n', ' '))
+            "<p>$contents</p>"
+        }
     // 审查 4-7：TXT 此前正文里零标题标签（章名只出现在 <title> 与书库章名里），
     // 滚动/朗读时看不到章内大标题。识别出的章节标题在这里落成 <h1>。
     val heading = title.takeIf { it.isNotBlank() }?.let { "<h1>${escapeHtml(it)}</h1>" }.orEmpty()
@@ -126,7 +170,7 @@ fun textToXhtml(title: String, body: String): String {
     return chapterXhtml(title, bodyHtml)
 }
 
-internal fun chapterXhtml(title: String, bodyHtml: String): String = """<?xml version="1.0" encoding="UTF-8"?>
+fun chapterXhtml(title: String, bodyHtml: String): String = """<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml"><head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
@@ -145,5 +189,6 @@ fun escapeHtml(value: String): String = value
 val chapterPatterns = listOf(
     Regex("""^\s*(第\s*[0-9一二三四五六七八九十百千万零]+\s*[章节回卷部篇]).*$"""),
     Regex("""^\s*chapter\s+(\d+|[ivxlcdm]+)([:：.\s].*)?$""", RegexOption.IGNORE_CASE),
-    Regex("""^\s*\d{1,3}[.、]\s*.+$""")
 )
+
+private val numberedTitle = Regex("""^\d{1,3}[.、]\s*.+$""")

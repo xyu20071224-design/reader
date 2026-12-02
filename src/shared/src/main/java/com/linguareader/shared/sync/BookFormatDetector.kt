@@ -51,7 +51,12 @@ object BookFormatDetector {
         if (head.isEmpty()) return UNKNOWN
         if (matches(head, "%PDF")) return PDF
         if (isZip(head)) return EPUB
-        if (String(head, Charsets.UTF_8).contains("<FictionBook", ignoreCase = true)) return FB2
+        val utf16 = head.size >= 2 &&
+            ((head[0] == 0xff.toByte() && head[1] == 0xfe.toByte()) ||
+                (head[0] == 0xfe.toByte() && head[1] == 0xff.toByte()))
+        val sample = String(head, if (utf16) Charsets.UTF_16 else Charsets.UTF_8)
+        if (sample.contains("<FictionBook", ignoreCase = true)) return FB2
+        if (utf16) return if ('\u0000' in sample) UNKNOWN else TXT
         return if (looksLikeText(head)) TXT else UNKNOWN
     }
 
