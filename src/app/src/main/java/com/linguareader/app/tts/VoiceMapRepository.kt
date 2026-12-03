@@ -4,6 +4,7 @@ import android.content.Context
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.BookScopedStore
 import com.linguareader.shared.packs.VoicePackSource
+import com.linguareader.shared.sync.SyncProfiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,17 +32,21 @@ class VoiceMapRepository(
     private val cooccurrenceProvider: suspend (String) -> Map<Pair<String, String>, Int> =
         { emptyMap() }
 ) : BookScopedStore {
-    private val appContext = context.applicationContext
-    private val mapsDir = File(appContext.filesDir, "voice_maps")
+    private val profiles = SyncProfiles.forFiles(context.applicationContext.filesDir)
+    private val mapsDir: File get() = File(profiles.dataDir, "voice_maps")
 
-    suspend fun load(bookId: String): BookVoiceMap? = withContext(Dispatchers.IO) {
-        if (bookId.isBlank()) return@withContext null
-        mutex.withLock { read(bookId) }
+    suspend fun load(bookId: String): BookVoiceMap? {
+        if (bookId.isBlank()) return null
+        val file = mapFile(bookId)
+        return withContext(Dispatchers.IO) { mutex.withLock { read(file, bookId) } }
     }
 
-    suspend fun contextVoicePrompt(voiceId: String): String? {
+    suspend fun contextVoicePrompt(voiceId: String, dataDir: File = profiles.dataDir): String? {
         val bookId = ContextVoiceDesign.bookId(voiceId) ?: return null
-        return load(bookId)?.contextVoicePrompts?.get(voiceId)
+        val file = File(File(dataDir, storeId), "$bookId.json")
+        return withContext(Dispatchers.IO) {
+            mutex.withLock { read(file, bookId)?.contextVoicePrompts?.get(voiceId) }
+        }
     }
 
     /**
@@ -58,6 +63,7 @@ class VoiceMapRepository(
         preferredNarrators: Map<String, String> = emptyMap()
     ): BookVoiceMap? {
         if (bookId.isBlank()) return null
+        val file = mapFile(bookId)
         val available = library.voices.filter { it.available }.map { it.id }.toSet()
         if (library.isEmpty) return PackVoiceSelectionPolicy.effectiveMap(load(bookId), available)
         val characters = charactersProvider(bookId)
@@ -81,7 +87,8 @@ class VoiceMapRepository(
         val registeredKeys = canonicalKeys + aliasCandidates.keys
         return withContext(Dispatchers.IO) {
             mutex.withLock {
-                val existing = read(bookId)
+                if (file != mapFile(bookId)) throw kotlinx.coroutines.CancellationException("Voice map profile changed")
+                val existing = read(file, bookId)
                 val knownObserved = existing?.observedCharacters.orEmpty()
                 val observed = if (isMiMo) {
                     val previous = knownObserved.map { (name, language) -> VoiceCharacter(name, language = language) }
@@ -111,7 +118,7 @@ class VoiceMapRepository(
                     inactiveAliasLocks = previous?.inactiveAliasLocks.orEmpty()
                 )
                 val persistent = PackVoiceSelectionPolicy.preserveUnavailableIntent(assigned, previous, available)
-                if (persistent != existing) store(persistent)
+                if (persistent != existing) store(file, persistent)
                 assigned
             }
         }
@@ -178,12 +185,15 @@ class VoiceMapRepository(
     private suspend fun update(
         bookId: String,
         transform: (BookVoiceMap?) -> BookVoiceMap
-    ): BookVoiceMap = withContext(Dispatchers.IO) {
-        if (bookId.isBlank()) return@withContext transform(null)
-        mutex.withLock {
-            val existing = read(bookId)
-            transform(existing).also { changed ->
-                if (changed != (existing ?: BookVoiceMap(bookId))) store(changed)
+    ): BookVoiceMap {
+        if (bookId.isBlank()) return transform(null)
+        val file = mapFile(bookId)
+        return withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existing = read(file, bookId)
+                transform(existing).also { changed ->
+                    if (changed != (existing ?: BookVoiceMap(bookId))) store(file, changed)
+                }
             }
         }
     }
@@ -201,16 +211,14 @@ class VoiceMapRepository(
         mapFile(bookId).delete()
     }
 
-    private fun read(bookId: String): BookVoiceMap? {
-        val file = mapFile(bookId)
+    private fun read(file: File, bookId: String): BookVoiceMap? {
         if (!file.isFile) return null
         return runCatching { BookVoiceMap.fromJson(JSONObject(file.readText())) }
             .getOrNull()
             ?.copy(bookId = bookId)
     }
 
-    private fun store(map: BookVoiceMap) {
-        val file = mapFile(map.bookId)
+    private fun store(file: File, map: BookVoiceMap) {
         file.parentFile?.mkdirs()
         val temp = File(file.parentFile, file.name + ".tmp")
         temp.writeText(map.toJson().toString())

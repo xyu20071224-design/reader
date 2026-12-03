@@ -192,6 +192,7 @@ data class AppUiState(
     val packs: PackUiState = PackUiState(),
     /** 云同步（自托管服务端）：设置、最近一次状态文案、是否正在跑。 */
     val syncSettings: SyncSettings = SyncSettings(),
+    val canClaimLegacySyncData: Boolean = false,
     val syncStatus: String? = null,
     val syncBusy: Boolean = false,
     /** 云端书单：远端有完整正文、本机没有的书（书籍正文 blob）。 */
@@ -220,6 +221,8 @@ data class AppUiState(
 }
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
+    private val bookFiles = com.linguareader.app.data.BookProfileFiles(application)
+    private val libraryProfiles = com.linguareader.shared.sync.SyncProfiles.forFiles(application.filesDir)
     private val library = LibraryRepository(application)
     /** 资源包（词典/音频/音色）：安装、登记表、当前词典包。 */
     private val packs = PackRepository(application)
@@ -245,7 +248,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * 云同步协调器：同步动作 / 自动同步调度 / 同步明细 / 正文 blob 四块逻辑的归属地。
      * 构造在 mutableState 之后——它要通过 [SyncHost] 读写同一份状态。
      */
-    private val syncCoordinator = AppSyncCoordinator(
+    private var libraryGeneration = 0L
+    private var storageReportDir: File? = null
+    private val syncCoordinator: AppSyncCoordinator = AppSyncCoordinator(
         context = application,
         library = library,
         host = object : SyncHost {
@@ -261,6 +266,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             override fun refreshLibrary() {
                 this@AppViewModel.refresh()
             }
+
+            override fun onProfileChanged() = onLibraryProfileChanged()
         }
     )
 
@@ -281,7 +288,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             override fun snapshot(): AppUiState = mutableState.value
 
             override fun updateState(transform: (AppUiState) -> AppUiState) {
-                mutableState.value = transform(mutableState.value)
+                if (bookFiles.isActive) mutableState.value = transform(mutableState.value)
             }
 
             override val scope: CoroutineScope get() = this@AppViewModel.viewModelScope
@@ -338,9 +345,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val mutablePackReaderTarget = MutableStateFlow<Pair<String, Int>?>(null)
     internal val packReaderTarget = mutablePackReaderTarget.asStateFlow()
 
-    internal fun openPackChapter(book: Book, index: Int) {
+    internal fun openPackChapter(book: Book, index: Int): Boolean {
+        val owner = libraryProfiles.dataDirForBook(book)
+        if (owner != null && owner != libraryProfiles.dataDir) return false
         mutablePackReaderTarget.value = book.id to index
         if (mutableState.value.currentBook?.id != book.id) openBook(book)
+        return true
     }
 
     internal fun receivedPackChapter(target: Pair<String, Int>) {
@@ -400,7 +410,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     nativeUpdate.failed -> AppUpdatePhase.ERROR
                     else -> AppUpdatePhase.IDLE
                 }),
-            syncSettings = syncCoordinator.settings()
+            syncSettings = syncCoordinator.settings(),
+            canClaimLegacySyncData = syncCoordinator.canClaimLegacyData
         )
         if (updateSettings.autoCheckEnabled && !nativeUpdate.failed) {
             // 出厂默认关；用户开了开关才在启动时静默查一次，失败不打扰。
@@ -415,7 +426,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         refreshSyncDetail()
     }
 
+    internal fun onLibraryProfileChanged() {
+        libraryGeneration++
+        storageReportDir = null
+        mutablePackReaderTarget.value = null
+        val context = getApplication<Application>()
+        context.stopService(android.content.Intent(context, com.linguareader.app.tts.TtsPlaybackService::class.java))
+        mutableState.value.books.forEach(translationCoordinator::cancelForBookDeletion)
+        translationCoordinator.cancelManualExport()
+        loadedContextGlossaries.clear()
+        mutableState.update { it.copy(
+            currentBook = null, books = emptyList(), savedWords = emptyList(), packs = it.packs.copy(items = emptyList()),
+            aiStatuses = emptyMap(), outdatedTranslations = emptySet(), attachingTranslation = emptySet(),
+            aiTranslationProgress = emptyMap(), aiTranslationPrepare = null, manualTranslationPrepare = null,
+            manualImportRejected = null, launchPrompt = null, storage = null, storageScanning = false,
+            notice = null, message = null
+        ) }
+        refresh()
+        refreshPacks()
+    }
+
     fun refresh() {
+        val generation = libraryGeneration
         viewModelScope.launch {
             mutableState.value = mutableState.value.copy(loading = true)
             val books = library.loadBooks()
@@ -443,6 +475,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .map { it.id }
                 .toSet()
             vocabularyTransactions.withLock({ vocabulary.load() }) { savedWords ->
+                if (generation != libraryGeneration) return@withLock
                 mutableState.update { it.copy(
                     books = books,
                     savedWords = savedWords,
@@ -566,9 +599,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 体检一次并写进 UI 状态；扫盘要 IO，只在用户打开存储页面时跑。 */
     fun refreshStorageReport() {
+        val generation = libraryGeneration
+        val owner = bookFiles.root
         viewModelScope.launch {
             mutableState.value = mutableState.value.copy(storageScanning = true)
             val report = runCatching { scanStorage() }.getOrNull()
+            if (generation != libraryGeneration || owner != bookFiles.root) return@launch
+            storageReportDir = owner
             mutableState.value = mutableState.value.copy(
                 storageScanning = false,
                 storage = report
@@ -581,6 +618,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * 推断与删除之间隔着用户的一次点击，中间可能已经导入了新书。
      */
     fun deleteOrphans() {
+        val generation = libraryGeneration
+        if (storageReportDir != bookFiles.root) return
         val targets = mutableState.value.storage?.orphans.orEmpty()
         if (targets.isEmpty()) return
         viewModelScope.launch {
@@ -590,6 +629,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (runCatching { orphan.path.deleteRecursively() }.getOrDefault(false)) size else 0L
                 }
             }
+            if (generation != libraryGeneration || storageReportDir != bookFiles.root) return@launch
             mutableState.value = mutableState.value.copy(
                 notice = string(R.string.storage_orphans_cleared, formatStorageBytes(freed)),
                 noticeTone = StatusTone.SUCCESS
@@ -606,6 +646,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 重读登记表并刷新资源包列表（打开页面、安装/卸载/切换后调用）。 */
     fun refreshPacks() {
+        val owner = libraryProfiles.dataDir
         packRefreshJob?.cancel()
         packRefreshJob = viewModelScope.launch {
             val snapshot = withContext(Dispatchers.IO) {
@@ -634,6 +675,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     loadWarning = warning
                 )
             }
+            if (owner != libraryProfiles.dataDir) return@launch
             mutableState.value = mutableState.value.copy(
                 packs = mutableState.value.packs.copy(
                     items = snapshot.items,
@@ -762,18 +804,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     internal fun startPackDemo(onReady: (Book) -> Unit) {
         if (mutableState.value.packs.installing) return
+        val generation = libraryGeneration
+        val owner = libraryProfiles.dataDir
         val request = ++packPreviewRequest
         setPackBusy(true)
         mutablePackDialog.update { it.copy(error = null) }
         viewModelScope.launch {
             try {
-                val book = OfflinePackDemo.install(getApplication(), library, packs)
-                refresh()
-                refreshPacks()
-                if (packPreviewRequest == request) onReady(book)
+                val book = libraryProfiles.withSelectedLibrary(owner) {
+                    OfflinePackDemo.install(getApplication(), library, packs)
+                }
+                if (generation == libraryGeneration && owner == libraryProfiles.dataDir) {
+                    refresh()
+                    refreshPacks()
+                    if (packPreviewRequest == request) onReady(book)
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { packError(error) }
-            finally { setPackBusy(false) }
+            catch (error: Exception) {
+                if (generation == libraryGeneration && owner == libraryProfiles.dataDir) packError(error)
+            } finally { setPackBusy(false) }
         }
     }
 
@@ -1002,7 +1051,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // job 表（aiTranslationJobs）已随实现搬进 [TranslationCoordinator]，
             // 本类只剩这一个取消入口——**不要**因为这里看着像多余的清理就删掉它。
             // 新增任何「按书挂后台任务」的机制时，也要在这里补上对应的取消。
-            translationCoordinator.cancelForBookDeletion(book.id)
+            translationCoordinator.cancelForBookDeletion(book)
             // 单处清理失败（文件被占用、目录权限异常）不该中断其余清理 ——
             // 半清理的残留比一次报错更难查。失败的项留给孤儿对账兜底（方案 D1.7）。
             val result = try {
@@ -1064,7 +1113,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (current?.generating == true) return
         if (current?.ready == true) {
             if (loadedContextGlossaries.add(book.id)) {
-                viewModelScope.launch {
+                viewModelScope.launch(bookFiles.binding(book)) {
                     val existing = aiRepository.profileFor(book)
                     if (existing != null && existing.characterProfiles.any { it.aliases.isNotEmpty() }) {
                         importContextGlossary(book.id, existing, forceRetag = false)
@@ -1078,10 +1127,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // 永远卡在本地档案；仍是坏 Key 则本次再次降级，下次打开再试（每次仅一次，
         // 不会在单次打开里死循环）。
         val retryRemote = current?.degraded == true && settings.remoteReady
-        viewModelScope.launch {
+        viewModelScope.launch(bookFiles.binding(book)) {
             setAiStatus(book.id, AiBookStatus(generating = true))
             runCatching { aiRepository.generate(book, force = retryRemote) }
                 .onSuccess { profile ->
+                    if (!bookFiles.isActive) return@onSuccess
                     importContextGlossary(book.id, profile, forceRetag = retryRemote)
                     setAiStatus(book.id, statusFor(profile))
                 }
@@ -1097,10 +1147,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Regenerates a book profile from scratch (used by settings/debug UI). */
     fun regenerateBookContext(book: Book) {
         if (!mutableState.value.aiSettings.enabled) return
-        viewModelScope.launch {
+        viewModelScope.launch(bookFiles.binding(book)) {
             setAiStatus(book.id, AiBookStatus(generating = true))
             runCatching { aiRepository.generate(book, force = true) }
                 .onSuccess { profile ->
+                    if (!bookFiles.isActive) return@onSuccess
                     importContextGlossary(book.id, profile, forceRetag = true)
                     setAiStatus(book.id, statusFor(profile))
                 }
@@ -1118,6 +1169,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         profile: BookContextProfile,
         forceRetag: Boolean
     ) {
+        if (!bookFiles.isActive) return
         val rolesChanged = runCatching { glossaryRepository.importFromProfile(bookId, profile) }
             .onSuccess { loadedContextGlossaries.add(bookId) }
             .onFailure { loadedContextGlossaries.remove(bookId) }
@@ -1128,6 +1180,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** internal：单测需要预置某本书的状态来验证播种不覆盖既有状态。 */
     internal fun setAiStatus(bookId: String, status: AiBookStatus) {
+        if (!bookFiles.isActive) return
         mutableState.value = mutableState.value.copy(
             aiStatuses = mutableState.value.aiStatuses + (bookId to status)
         )
@@ -1199,8 +1252,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * 登录用界面传来的**当前输入**设置（不是已保存的旧值）：改了地址没点保存也能登录。
      * 落库由 AndroidSyncController.login 在成功后完成（失败不写设置）。
      */
-    fun syncLogin(settings: SyncSettings, password: String) =
-        syncCoordinator.syncLogin(settings, password)
+    fun syncLogin(settings: SyncSettings, password: String, claimLegacyData: Boolean = false) =
+        syncCoordinator.syncLogin(settings, password, claimLegacyData)
 
     fun syncNow() = syncCoordinator.syncNow()
 
@@ -1480,20 +1533,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun attachTranslation(book: Book, uri: Uri) {
         if (book.id in mutableState.value.attachingTranslation) return
-        viewModelScope.launch {
+        viewModelScope.launch(bookFiles.binding(book)) {
+            if (!bookFiles.isActive) return@launch
             mutableState.value = mutableState.value.copy(
                 attachingTranslation = mutableState.value.attachingTranslation + book.id,
                 notice = string(R.string.notice_translation_aligning, book.title)
             )
             val startedAt = System.currentTimeMillis()
-            runCatching { translationRepository.attach(book, uri) }
-                .onSuccess { result ->
+            val outcome = runCatching {
+                translationRepository.attach(book, uri).also { result ->
                     library.saveTranslation(
                         book,
                         result.translationBook.id,
                         result.translationBook.title,
                         result.memory.alignedAt
                     )
+                }
+            }
+            if (!bookFiles.isActive) return@launch
+            outcome
+                .onSuccess { result ->
                     val seconds = ((System.currentTimeMillis() - startedAt) / 1000).toInt()
                     mutableState.value = mutableState.value.copy(
                         attachingTranslation = mutableState.value.attachingTranslation - book.id,
@@ -1517,11 +1576,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun detachTranslation(book: Book) {
-        viewModelScope.launch {
-            translationRepository.remove(book)
-            library.saveTranslation(book, "", "", 0L)
+        viewModelScope.launch(bookFiles.binding(book)) {
+            if (!bookFiles.isActive) return@launch
+            val result = runCatching {
+                translationRepository.remove(book)
+                library.saveTranslation(book, "", "", 0L)
+            }
+            if (!bookFiles.isActive) return@launch
             mutableState.value = mutableState.value.copy(
-                notice = string(R.string.notice_translation_removed, book.title)
+                notice = if (result.isSuccess) string(R.string.notice_translation_removed, book.title)
+                    else string(R.string.notice_translation_failed),
+                noticeTone = if (result.isSuccess) StatusTone.SUCCESS else StatusTone.DANGER
             )
             refresh()
         }
@@ -1540,13 +1605,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (book.id in mutableState.value.attachingTranslation) return
         // 整本翻译在跑时档案正要被它重建，重对齐只会白跑一遍：让翻译那条路先收尾。
         if (book.id in mutableState.value.aiTranslationProgress) return
-        viewModelScope.launch {
+        viewModelScope.launch(bookFiles.binding(book)) {
+            if (!bookFiles.isActive) return@launch
             mutableState.value = mutableState.value.copy(
                 attachingTranslation = mutableState.value.attachingTranslation + book.id,
                 notice = string(R.string.notice_translation_realigning, book.title)
             )
             val startedAt = System.currentTimeMillis()
-            runCatching { translationRepository.realign(book) }
+            val outcome = runCatching {
+                translationRepository.realign(book)?.also { memory ->
+                    library.saveTranslation(book, memory.translationBookId, memory.translationTitle, memory.alignedAt)
+                }
+            }
+            if (!bookFiles.isActive) return@launch
+            outcome
                 .onSuccess { memory ->
                     if (memory == null) {
                         // 档案不存在/没有可还原的中文段落：一个字节都没写，如实报失败。
@@ -1556,12 +1628,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             noticeTone = StatusTone.DANGER
                         )
                     } else {
-                        library.saveTranslation(
-                            book,
-                            memory.translationBookId,
-                            memory.translationTitle,
-                            memory.alignedAt
-                        )
                         val seconds = ((System.currentTimeMillis() - startedAt) / 1000).toInt()
                         mutableState.value = mutableState.value.copy(
                             attachingTranslation = mutableState.value.attachingTranslation - book.id,
@@ -1704,13 +1770,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun removeSavedWord(id: String) = removeSavedWord(id) {}
 
     fun removeSavedWord(id: String, onDone: (Boolean) -> Unit) {
+        val selected = mutableState.value.savedWords.firstOrNull { it.id == id }
         viewModelScope.launch {
-            val removedWord = mutableState.value.savedWords.firstOrNull { it.id == id }?.headword
             try {
-                vocabularyTransactions.withLock({ vocabulary.remove(id) }) { words ->
+                vocabularyTransactions.withLock({ vocabulary.remove(id, selected) }) { words ->
                     mutableState.update { it.copy(
                         savedWords = words,
-                        notice = removedWord?.let { string(R.string.notice_word_removed, it) },
+                        notice = selected?.let { string(R.string.notice_word_removed, it.headword) },
                         noticeTone = StatusTone.SUCCESS
                     ) }
                 }

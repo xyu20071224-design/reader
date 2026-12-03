@@ -2,6 +2,7 @@ package com.linguareader.app.ai
 
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.BookScopedStore
+import com.linguareader.app.data.BookProfileFiles
 import android.content.Context
 import com.linguareader.app.tts.SpeakerLlmTagger
 import com.linguareader.app.tts.SpeakerRoster
@@ -35,11 +36,11 @@ class SpeakerTagRepository(
     /** Chat backend factory (D1: the same client as the profile, protocol-aware). */
     private val chatClientFactory: (AiSettings) -> AiChatClient = { AiTranslators.forSettings(it) }
 ) : BookScopedStore {
-    private val appContext = context.applicationContext
-    private val tagsDir = File(appContext.filesDir, "ai/speaker-tags")
+    private val files = BookProfileFiles(context)
+    private val tagsDir get() = File(files.root, "ai/speaker-tags")
     private val mutex = Mutex()
     /** Chapters currently being tagged, so a re-entry cannot double-charge. */
-    private val inFlight = mutableSetOf<String>()
+    private val inFlight = mutableSetOf<File>()
 
     /**
      * Cached LLM tags for one chapter, or null when nothing usable is stored.
@@ -50,8 +51,9 @@ class SpeakerTagRepository(
     suspend fun cachedSpeakers(
         bookId: String,
         chapterIndex: Int,
-        sentenceCount: Int
-    ): List<String>? = withContext(Dispatchers.IO) {
+        sentenceCount: Int,
+        book: Book? = null
+    ): List<String>? = withContext(files.io(book)) {
         if (bookId.isBlank() || sentenceCount <= 0) return@withContext null
         val tags = mutex.withLock { read(bookId, chapterIndex) } ?: return@withContext null
         tags.speakers.takeIf {
@@ -69,25 +71,26 @@ class SpeakerTagRepository(
         chapterIndex: Int,
         chapterTitle: String,
         blocks: List<String>,
-        sentenceCount: Int
-    ): List<String>? {
-        if (bookId.isBlank() || blocks.isEmpty() || sentenceCount <= 0) return null
-        cachedSpeakers(bookId, chapterIndex, sentenceCount)?.let { return it }
+        sentenceCount: Int,
+        book: Book? = null
+    ): List<String>? = withContext(files.io(book)) {
+        if (bookId.isBlank() || blocks.isEmpty() || sentenceCount <= 0) return@withContext null
+        cachedSpeakers(bookId, chapterIndex, sentenceCount)?.let { return@withContext it }
 
         val settings = settingsStore.load()
-        if (!settings.powerEnabled || !settings.remoteReady) return null
+        if (!settings.powerEnabled || !settings.remoteReady) return@withContext null
         val roster = roster(bookId)
-        if (roster.isEmpty) return null
+        if (roster.isEmpty) return@withContext null
 
-        val key = bookId + ":" + chapterIndex
+        val key = tagFile(bookId, chapterIndex)
         val started = mutex.withLock { inFlight.add(key) }
-        if (!started) return null
+        if (!started) return@withContext null
         try {
             val client = chatClientFactory(settings)
             val tagger = SpeakerLlmTagger(chat = { system, user -> client.chatJson(system, user) })
             val result = tagger.tag(chapterTitle, blocks, roster)
-            if (result.source != SpeakerLlmTagger.SOURCE_LLM) return null
-            if (result.speakers.size != sentenceCount) return null
+            if (result.source != SpeakerLlmTagger.SOURCE_LLM) return@withContext null
+            if (result.speakers.size != sentenceCount) return@withContext null
             // Only a chapter whose every window came back is cached; a partial
             // answer is used now but retried on the next read.
             if (result.complete) {
@@ -101,7 +104,7 @@ class SpeakerTagRepository(
                     )
                 )
             }
-            return result.speakers
+            result.speakers
         } finally {
             mutex.withLock { inFlight.remove(key) }
         }
@@ -128,7 +131,7 @@ class SpeakerTagRepository(
      * for the adjacent-speaker statistics).
      */
     suspend fun cachedSpeakerLists(bookId: String): List<List<String>> =
-        withContext(Dispatchers.IO) {
+        withContext(files.io()) {
             if (bookId.isBlank()) return@withContext emptyList()
             mutex.withLock {
                 val dir = bookDir(bookId)
@@ -150,7 +153,7 @@ class SpeakerTagRepository(
 
     override fun storageRoots(): List<File> = listOf(tagsDir)
 
-    override suspend fun deleteBookData(book: Book) { delete(book.id) }
+    override suspend fun deleteBookData(book: Book) = withContext(files.io(book)) { delete(book.id) }
 
     fun delete(bookId: String) {
         if (bookId.isBlank()) return

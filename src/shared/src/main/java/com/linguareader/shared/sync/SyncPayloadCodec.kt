@@ -46,12 +46,12 @@ object SyncPayloadCodec {
             addedAt = 0L,
             chapterIndex = payload.optInt("chapterIndex"),
             pageIndex = payload.optInt("pageIndex"),
-            progress = payload.optDouble("progress").toFloat(),
+            progress = payload.optDouble("progress", 0.0).toFloat().coerceIn(0f, 1f),
             locusBlockIndex = payload.optInt("locusBlockIndex", Book.NO_LOCUS),
-            locusCharOffset = payload.optInt("locusCharOffset"),
+            locusCharOffset = payload.optInt("locusCharOffset").coerceAtLeast(0),
             locusAnchor = payload.optString("locusAnchor", Book.ANCHOR_EXACT),
-            ttsChapterIndex = payload.optInt("ttsChapterIndex"),
-            ttsSentenceIndex = payload.optInt("ttsSentenceIndex"),
+            ttsChapterIndex = payload.optInt("ttsChapterIndex").coerceAtLeast(0),
+            ttsSentenceIndex = payload.optInt("ttsSentenceIndex").coerceAtLeast(0),
             progressUpdatedAt = record.updatedAt
         )
     }

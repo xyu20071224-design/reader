@@ -40,17 +40,25 @@ class SyncEngine(
             rounds++
             if (rounds >= maxConflictRounds) { unresolved = result.conflicts; break }
         }
-        var cursor = state.readCursor()
+        val previousCursor = state.readCursor()
+        val backfillProgress = state.needsProgressBackfill()
+        var cursor = if (backfillProgress) 0L else previousCursor
         var downloaded = 0
         do {
             val page = api.pull(cursor)
-            applyRemote(page.records)
-            state.retainDeletionFacts(page.records.filter { DeletionFacts.isFact(it) })
-            state.markSynced(page.records)
-            downloaded += page.records.size
+            // Older clients advanced past progress for books they hadn't imported. Replay
+            // only those historical positions, plus every ordinary change after the old cursor.
+            val records = if (backfillProgress) page.records.filter {
+                it.serverSeq > previousCursor || it.collection == SyncCollections.PROGRESS
+            } else page.records
+            applyRemote(records)
+            state.retainDeletionFacts(records.filter { DeletionFacts.isFact(it) })
+            state.markSynced(records)
+            downloaded += records.size
             cursor = page.nextSeq
             state.writeCursor(cursor)
         } while (page.hasMore)
-        return SyncReport(uploaded, downloaded, unresolved, cursor, state.readOutbox().size)
+        if (backfillProgress) state.finishProgressBackfill()
+        return SyncReport(uploaded, downloaded, unresolved, maxOf(previousCursor, cursor), state.readOutbox().size)
     }
 }

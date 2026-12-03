@@ -40,6 +40,7 @@ class TextImporterInstrumentedTest {
         txt.writeText("Chapter 1\n1. Open the file\n2. Close the file\n\nChapter 2\nBlue water\nStill sky", Charsets.UTF_16)
         val library = LibraryRepository(isolated)
         val first = library.importBook(Uri.fromFile(txt))
+        assertEquals(File(isolated.filesDir, "books/${first.id}").canonicalFile, File(first.extractedDir).canonicalFile)
         assertEquals(2, first.chapters.size)
         val page = Jsoup.parse(File(first.extractedDir, first.chapters.last().relativePath), "UTF-8")
         assertEquals(1, page.select("p br").size)

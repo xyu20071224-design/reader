@@ -8,16 +8,22 @@ import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.data.VocabularyRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 
 /** The only book-deletion protocol for Android and desktop. No network occurs here. */
 class BookDeletionSync(
     private val library: LibraryRepository,
     private val vocabulary: VocabularyRepository,
-    private val state: SyncStateStore,
+    private val state: SyncStateStore? = null,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
-    suspend fun prepare(book: Book, retry: Boolean = false): Long = withContext(Dispatchers.IO) {
+    suspend fun prepare(book: Book, retry: Boolean = false): Long = library.profiles.deletionLock.withLock {
+        prepareLocked(book, retry)
+    }
+
+    private suspend fun prepareLocked(book: Book, retry: Boolean): Long = withContext(Dispatchers.IO) {
+        val state = state ?: library.profiles.activeState()
         val current = library.assertSameGeneration(book)
         val retained = state.readDeletionFacts().filter { it.payload.optString("bookId") == book.id }
         // Retry replays the original cutoff; it cannot absorb edits made after that confirmed delete.
@@ -40,8 +46,8 @@ class BookDeletionSync(
         at
     }
 
-    suspend fun delete(book: Book, owners: List<BookScopedStore>, previous: BookDeletionResult? = null): BookDeletionResult {
-        val cutoff = prepare(book, retry = previous != null)
+    suspend fun delete(book: Book, owners: List<BookScopedStore>, previous: BookDeletionResult? = null): BookDeletionResult = library.profiles.deletionLock.withLock {
+        val cutoff = prepareLocked(book, retry = previous != null)
         val protected = owners.map { owner -> object : BookScopedStore by owner {
             override suspend fun deleteBookData(book: Book) {
                 if (owner.storeId == vocabulary.storeId) library.withSameGeneration(book) { vocabulary.removeByBook(book.id, cutoff) }
@@ -49,6 +55,6 @@ class BookDeletionSync(
             }
         } }
         val coordinator = BookDeletionCoordinator(protected)
-        return if (previous == null) coordinator.delete(book) else coordinator.retry(book, previous)
+        if (previous == null) coordinator.delete(book) else coordinator.retry(book, previous)
     }
 }

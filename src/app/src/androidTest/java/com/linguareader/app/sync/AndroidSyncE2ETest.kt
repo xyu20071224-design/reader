@@ -1,7 +1,5 @@
 package com.linguareader.app.sync
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.linguareader.shared.data.Book
@@ -15,6 +13,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -31,6 +30,7 @@ import java.io.File
  */
 @RunWith(AndroidJUnit4::class)
 class AndroidSyncE2ETest {
+    @get:Rule val device = SyncDeviceFixture()
 
     private val args = InstrumentationRegistry.getArguments()
 
@@ -44,11 +44,12 @@ class AndroidSyncE2ETest {
         // 远端 HTTPS（自签证书）部署时传入证书 SHA-256 指纹。
         val pin = args.getString("pin") ?: ""
 
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context = device.context
         val controller = AndroidSyncController(context)
+        val settings = SyncSettings(enabled = true, serverUrl = base, username = user, pinnedCertSha256 = pin)
+        controller.login(settings, pass)
 
-        // 本机先「导入」这本书：正文不同步，进度要落地必须本地有书
-        val dir = File(context.filesDir, "books/book-1").apply { mkdirs() }
+        val dir = File(controller.library.booksDir, "book-1").apply { mkdirs() }
         controller.library.registerImportedBook(
             Book(
                 id = "book-1", title = "The Lantern Library", author = "Ada",
@@ -58,12 +59,9 @@ class AndroidSyncE2ETest {
             )
         )
 
-        val settings = SyncSettings(enabled = true, serverUrl = base, username = user, pinnedCertSha256 = pin)
-        controller.login(settings, pass)
-
         // 第一轮：应拉到 Linux 端写入的数据
         controller.sync(settings)
-        val pulledBook = controller.library.loadBooks().single()
+        val pulledBook = controller.library.loadBooks().single { it.id == "book-1" }
         assertEquals("Android 应拉到 Linux 写入的阅读进度", 3, pulledBook.chapterIndex)
         val pulledWord = controller.vocabulary.load().firstOrNull { it.id == "lantern" }
         assertTrue("Android 应拉到 Linux 收藏的生词", pulledWord != null)

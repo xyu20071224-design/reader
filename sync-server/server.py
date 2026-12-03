@@ -31,7 +31,8 @@ TOKEN_BYTES = 32
 READ_CHUNK = 256 * 1024
 MAX_JSON_BYTES = 8 * 1024 * 1024
 COLLECTIONS = ("progress", "vocabulary", "glossary", "preference", "deletion")
-CAPABILITIES = ["scoped-deletion-v1"]
+CAPABILITIES = ["scoped-deletion-v1", "unattributed-word-deletion-v1"]
+UNATTRIBUTED_WORD_SCOPE = "\0"
 
 
 def deletion_id(collection: str, rid: str, book_id: str) -> str:
@@ -53,6 +54,8 @@ def validates_deletion(rid: str, updated_at: int, deleted_at: int, payload: dict
 def fact_blocks(fact: dict, collection: str, rid: str, updated_at: int, payload: dict) -> bool:
     p = fact["payload"]
     book_id = payload.get("bookId", rid if collection == "progress" else "")
+    if collection == "vocabulary" and isinstance(book_id, str) and not book_id.strip():
+        book_id = UNATTRIBUTED_WORD_SCOPE
     return (p.get("collection") == collection and p.get("bookId") == book_id
             and (p.get("id") == rid or p.get("bookWide") is True)
             and fact["updatedAt"] >= updated_at)

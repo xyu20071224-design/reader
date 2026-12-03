@@ -97,9 +97,10 @@ internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus,
     LaunchedEffect(Unit) { vm.refreshPacks() }
 
     fun play(target: Book, index: Int) {
-        onClose()
-        vm.openPackChapter(target, index)
-        TtsPlaybackController.playOfflineChapter(context, target, index)
+        if (vm.openPackChapter(target, index)) {
+            onClose()
+            TtsPlaybackController.playOfflineChapter(context, target, index)
+        }
     }
     fun use(item: PackUiItem) {
         when (item.type) {

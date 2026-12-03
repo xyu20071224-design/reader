@@ -3,6 +3,7 @@ package com.linguareader.app.tts
 import android.content.Context
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.BookScopedStore
+import com.linguareader.shared.sync.SyncProfiles
 import com.linguareader.shared.tts.TtsCacheKey
 import com.linguareader.shared.tts.ProsodyCacheKey
 import com.linguareader.shared.tts.ProsodyPlanner
@@ -19,9 +20,17 @@ import java.io.File
  * **注意**：这里还没有容量上限与淘汰策略（方案 D2.3）。缓存在 `filesDir` 而非 `cacheDir`，
  * 系统的低存储回收够不着它，长期听书会无界增长。
  */
-class TtsAudioCache(context: Context) : BookScopedStore {
+class TtsAudioCache private constructor(private val directory: () -> File) : BookScopedStore {
 
-    private val root = File(context.applicationContext.filesDir, DIR_NAME)
+    constructor(context: Context) : this(SyncProfiles.forFiles(context.applicationContext.filesDir)::dataDir)
+
+    private val root: File get() = File(directory(), DIR_NAME)
+
+    /** An in-flight synthesis job keeps writing and trimming the profile where it started. */
+    internal fun forCurrentProfile(): TtsAudioCache {
+        val dataDir = directory()
+        return TtsAudioCache { dataDir }
+    }
 
     override val storeId: String = DIR_NAME
 

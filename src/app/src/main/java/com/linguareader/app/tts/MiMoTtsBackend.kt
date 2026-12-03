@@ -40,6 +40,7 @@ class MiMoTtsBackend(
 ) : CloudTtsBackend {
 
     private val appContext = context.applicationContext
+    private val voiceDataDir = com.linguareader.shared.sync.SyncProfiles.forFiles(appContext.filesDir).dataDir
     private val voiceMaps by lazy { VoiceMapRepository(appContext) }
     private val contextPrompts = ConcurrentHashMap<String, String>()
 
@@ -88,7 +89,7 @@ class MiMoTtsBackend(
 
     private suspend fun styleInstructionFor(voice: String): String = when {
         ContextVoiceDesign.isVoiceId(voice) -> contextPrompts[voice]
-            ?: voiceMaps.contextVoicePrompt(voice)?.also { contextPrompts[voice] = it }.orEmpty()
+            ?: voiceMaps.contextVoicePrompt(voice, voiceDataDir)?.also { contextPrompts[voice] = it }.orEmpty()
         voice.startsWith(MiMoVoiceStore.DESIGN_PREFIX) -> MiMoVoiceStore.designPrompt(appContext, voice)
         else -> settings.mimoStyleInstruction.trim()
     }

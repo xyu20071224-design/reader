@@ -2,9 +2,9 @@ package com.linguareader.app.ai
 
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.BookScopedStore
+import com.linguareader.app.data.BookProfileFiles
 import android.content.Context
 import com.linguareader.shared.ai.glossaryTermKey
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -19,9 +19,10 @@ import java.io.File
  * ones during [importFromProfile].
  */
 class BookGlossaryRepository(private val context: Context) : BookScopedStore {
-    private val glossaryDir = File(context.filesDir, "ai/glossary").apply { mkdirs() }
+    private val files = BookProfileFiles(context)
+    private val glossaryDir get() = File(files.root, "ai/glossary").apply { mkdirs() }
 
-    suspend fun load(bookId: String): BookGlossary = withContext(Dispatchers.IO) {
+    suspend fun load(bookId: String): BookGlossary = withContext(files.io()) {
         mutex.withLock { read(bookId) }
     }
 
@@ -30,7 +31,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
         term: String,
         translation: String,
         kind: String? = null
-    ): BookGlossary = withContext(Dispatchers.IO) {
+    ): BookGlossary = withContext(files.io()) {
         mutex.withLock {
             val current = read(bookId)
             val cleanTerm = term.trim()
@@ -58,7 +59,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
     }
 
     suspend fun update(bookId: String, entry: GlossaryEntry): BookGlossary =
-        withContext(Dispatchers.IO) {
+        withContext(files.io()) {
             mutex.withLock {
                 val current = read(bookId)
                 val key = entry.key
@@ -125,7 +126,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
         bookId: String,
         name: String,
         mutate: (GlossaryEntry) -> GlossaryEntry?
-    ): BookGlossary? = withContext(Dispatchers.IO) {
+    ): BookGlossary? = withContext(files.io()) {
         mutex.withLock {
             val current = read(bookId)
             val key = glossaryTermKey(name)
@@ -158,7 +159,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
         if (bookId.isBlank()) return null
         val cleanName = name.trim()
         if (cleanName.isBlank()) return null
-        return withContext(Dispatchers.IO) {
+        return withContext(files.io()) {
             mutex.withLock {
                 val current = read(bookId)
                 val key = glossaryTermKey(cleanName)
@@ -203,7 +204,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
     }
 
     suspend fun remove(bookId: String, term: String): BookGlossary =
-        withContext(Dispatchers.IO) {
+        withContext(files.io()) {
             mutex.withLock {
                 val current = read(bookId)
                 val key = glossaryTermKey(term)
@@ -224,7 +225,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
      */
     suspend fun importFromProfile(bookId: String, profile: BookContextProfile): Boolean {
         if (bookId.isBlank()) return false
-        return withContext(Dispatchers.IO) {
+        return withContext(files.io()) {
             mutex.withLock {
                 val current = read(bookId)
                 val merged = linkedMapOf<String, GlossaryEntry>()
@@ -386,7 +387,7 @@ class BookGlossaryRepository(private val context: Context) : BookScopedStore {
 
     override fun storageRoots(): List<File> = listOf(glossaryDir)
 
-    override suspend fun deleteBookData(book: Book) { delete(book.id) }
+    override suspend fun deleteBookData(book: Book) = withContext(files.io(book)) { delete(book.id) }
 
     fun delete(bookId: String) {
         glossaryFile(bookId).delete()

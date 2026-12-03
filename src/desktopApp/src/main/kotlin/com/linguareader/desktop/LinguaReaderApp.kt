@@ -14,6 +14,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -228,13 +230,18 @@ fun AppScaffold(
         }
     }
     var pane by remember { mutableStateOf(Pane.Library) }
-    var reading by remember { mutableStateOf(initialBook) }
     var settingsPage by remember(pane) { mutableStateOf(DesktopSettingsPage.Home) }
     val voicePrefs = remember(context) { context.prefs("cloud_tts") }
     var voiceSettings by remember(voicePrefs) { mutableStateOf(DesktopCloudTtsSettings.fromPrefs(voicePrefs)) }
     val reviewPrefs = remember { context.prefs("review_settings") }
     val syncScope = rememberCoroutineScope()
     val sync = remember { DesktopSyncController(context, library, vocabulary, home, syncScope) }
+    val initialProfile = remember { sync.activeProfile }
+    var reading by remember(sync.activeProfile) { mutableStateOf(initialBook.takeIf { initialProfile == sync.activeProfile }) }
+    DisposableEffect(sync.activeProfile) {
+        val profile = sync.activeProfile
+        onDispose { if (sync.activeProfile != profile) engine.stop() }
+    }
     val packRepository = remember(home) { DesktopPackRepository(home) }
     val packs = remember(packRepository) {
         DesktopPackController(packRepository, syncScope, context.prefs("pack_catalog"))
@@ -244,7 +251,7 @@ fun AppScaffold(
     val dictionary: DictionaryDatabase? = remember(packState.registry) {
         packDictionary.takeIf { it.available() }
     }
-    val deletion = remember(library, vocabulary, engine) {
+    val deletion = remember(library, vocabulary, engine, sync.activeProfile) {
         DesktopBookDeletionController(library, vocabulary, beforeDeletion = { book ->
             if (ttsState.value.bookId == book.id) engine.stop()
         })
@@ -291,34 +298,36 @@ fun AppScaffold(
                     }
                 }
                 Surface(Modifier.fillMaxSize().weight(1f)) {
-                    when (pane) {
-                        Pane.Library -> LibraryPane(library, deletion) { reading = it }
-                        Pane.Review -> ReviewPane(vocabulary, reviewPrefs) { pane = Pane.Library }
-                        Pane.Vocabulary -> VocabularyPane(vocabulary)
-                        Pane.Packs -> PacksPane(packs)
-                        Pane.Settings, Pane.Listening -> {
-                            if (pane == Pane.Listening && settingsPage == DesktopSettingsPage.Home) {
-                                ListeningPane(
-                                    library, engine, ttsState.value, voiceSettings.configured, ttsProgressSaveFailureBookId,
-                                    onVoiceSettings = { settingsPage = DesktopSettingsPage.Voice },
-                                    onOpenLibrary = { pane = Pane.Library }
-                                )
-                            } else {
-                                SettingsPane(
-                                    settingsPage, reviewPrefs, voiceSettings, home, sync,
-                                    onOpen = { settingsPage = it }, packs = packs,
-                                    onSaveVoice = { updated ->
-                                        DesktopCloudTtsSettings.write(voicePrefs, updated)
-                                        voiceSettings = updated
-                                        if (!updated.configured && ttsState.value.isPlaying) engine.pause()
-                                        engine.reconfigure()
-                                    },
-                                    onBack = {
-                                        settingsPage = if (settingsPage == DesktopSettingsPage.Packs) {
-                                            DesktopSettingsPage.Storage
-                                        } else DesktopSettingsPage.Home
-                                    }
-                                )
+                    key(sync.activeProfile) {
+                        when (pane) {
+                            Pane.Library -> LibraryPane(library, deletion) { reading = it }
+                            Pane.Review -> ReviewPane(vocabulary, reviewPrefs) { pane = Pane.Library }
+                            Pane.Vocabulary -> VocabularyPane(vocabulary)
+                            Pane.Packs -> PacksPane(packs)
+                            Pane.Settings, Pane.Listening -> {
+                                if (pane == Pane.Listening && settingsPage == DesktopSettingsPage.Home) {
+                                    ListeningPane(
+                                        library, engine, ttsState.value, voiceSettings.configured, ttsProgressSaveFailureBookId,
+                                        onVoiceSettings = { settingsPage = DesktopSettingsPage.Voice },
+                                        onOpenLibrary = { pane = Pane.Library }
+                                    )
+                                } else {
+                                    SettingsPane(
+                                        settingsPage, reviewPrefs, voiceSettings, home, sync,
+                                        onOpen = { settingsPage = it }, packs = packs,
+                                        onSaveVoice = { updated ->
+                                            DesktopCloudTtsSettings.write(voicePrefs, updated)
+                                            voiceSettings = updated
+                                            if (!updated.configured && ttsState.value.isPlaying) engine.pause()
+                                            engine.reconfigure()
+                                        },
+                                        onBack = {
+                                            settingsPage = if (settingsPage == DesktopSettingsPage.Packs) {
+                                                DesktopSettingsPage.Storage
+                                            } else DesktopSettingsPage.Home
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

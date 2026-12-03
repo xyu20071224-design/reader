@@ -62,6 +62,34 @@ class HttpSyncApiTest {
     }
 
     @Test
+    fun logoutSendsBoundTokenToRevocationEndpoint() = runBlocking {
+        startServer { method, path, _ ->
+            if (method == "POST" && path == "/api/v1/auth/logout") 204 to "" else 404 to "{}"
+        }
+        HttpSyncApi(baseUrl(), token = "session").revokeSession()
+        assertEquals("Bearer session", lastAuthorization)
+    }
+
+    @Test
+    fun olderScopedServerAcceptsNormalCardDeletionAndKeepsUnattributedDeletionForUpgrade() = runBlocking {
+        val pushed = mutableListOf<String>()
+        startServer { _, path, body ->
+            if (path.endsWith("/health")) {
+                200 to """{"capabilities":["scoped-deletion-v1"]}"""
+            } else {
+                pushed += JSONObject(body).getJSONArray("records").getJSONObject(0).getString("id")
+                200 to """{"applied":[],"conflicts":[],"nextSeq":0}"""
+            }
+        }
+        val api = HttpSyncApi(baseUrl())
+        val scoped = DeletionFacts.create("vocabulary", "word", "book-a", 0, 10)
+        api.push(listOf(scoped))
+        val unattributed = DeletionFacts.create("vocabulary", "word", DeletionFacts.UNATTRIBUTED_WORD_SCOPE, 0, 10)
+        assertEquals(426, assertFailsWith<SyncException> { api.push(listOf(unattributed)) }.status)
+        assertEquals(listOf(scoped.id), pushed)
+    }
+
+    @Test
     fun pushParsesAppliedAndConflicts() = runBlocking {
         startServer { _, path, body ->
             lastPushBody = JSONObject(body)

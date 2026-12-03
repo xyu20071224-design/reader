@@ -3,9 +3,30 @@ package com.linguareader.app
 import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import com.linguareader.app.ai.AiSettingsStore
+import com.linguareader.app.ai.AiTranslationRepository
+import com.linguareader.app.ai.BookContextRepository
+import com.linguareader.app.ai.BookGlossaryRepository
+import com.linguareader.app.ai.SpeakerTagRepository
+import com.linguareader.app.data.AndroidAppContext
 import com.linguareader.app.data.Book
+import com.linguareader.app.data.BookProfileFiles
+import com.linguareader.app.data.BookScopedStore
 import com.linguareader.app.data.Chapter
 import com.linguareader.app.data.SavedWord
+import com.linguareader.app.translation.TranslationMemoryRepository
+import com.linguareader.shared.data.LibraryRepository
+import com.linguareader.shared.data.VocabularyRepository
+import com.linguareader.shared.sync.AccountSyncSession
+import com.linguareader.shared.sync.HttpSyncApi
+import com.linguareader.shared.sync.InMemorySecretStore
+import com.linguareader.shared.sync.SyncApi
+import com.linguareader.shared.sync.SyncProfiles
+import com.linguareader.shared.sync.SyncSettings
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,6 +56,56 @@ import java.io.File
 class BookDeletionCascadeTest {
 
     private val context: Application = ApplicationProvider.getApplicationContext()
+
+    @Test fun switchingProfilesDuringWorkAndDeletingTheSameBookKeepsOtherOwnersFiles() = runBlocking {
+        val app = AndroidAppContext(context)
+        val profiles = SyncProfiles.forFiles(context.filesDir)
+        val session = AccountSyncSession(profiles, app.prefs("profile-fixture"), InMemorySecretStore(),
+            LibraryRepository(app), VocabularyRepository(app)) {
+            object : SyncApi by HttpSyncApi("http://unused.invalid") {
+                override suspend fun login(username: String, password: String) = "fixture-$username"
+            }
+        }
+        val accountA = SyncSettings(serverUrl = "https://sync.invalid", username = "alpha")
+        val accountB = accountA.copy(username = "beta")
+        val settings = AiSettingsStore(context)
+        val glossary = BookGlossaryRepository(context)
+        val translation = AiTranslationRepository(context, settings, glossary)
+        val owners: List<BookScopedStore> = listOf(BookContextRepository(context, settings), glossary,
+            SpeakerTagRepository(context, settings, glossary), translation, TranslationMemoryRepository(context))
+
+        val id = "same-book"
+        val relativeFiles = listOf("ai/book-context/$id.json", "ai/glossary/$id.json", "ai/speaker-tags/$id/0.json",
+            "ai/ai-translations/$id/0-0.json", "translation-memory/$id.json", "translations/trans-$id/chapter.xhtml")
+        fun seedOwner(root: File) = relativeFiles.map { path ->
+            File(root, path).apply { parentFile!!.mkdirs(); writeText("{}") }
+        }
+        session.login(accountA, "")
+        val aRoot = profiles.dataDir
+        val aBook = book(id).copy(extractedDir = File(aRoot, "books/$id").path)
+        val aFiles = seedOwner(aRoot)
+        val entered = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val pending = async(Dispatchers.Default + BookProfileFiles(context).binding(aBook)) {
+            entered.complete(Unit)
+            resume.await()
+            translation.saveStyle(id, "alpha style")
+        }
+        entered.await()
+        session.login(accountB, "")
+        val bRoot = profiles.dataDir
+        val bBook = aBook.copy(extractedDir = File(bRoot, "books/$id").path)
+        val bFiles = seedOwner(bRoot)
+        resume.complete(Unit)
+        pending.await()
+        assertTrue(File(aRoot, "ai/ai-translations/$id/style.json").isFile)
+        assertEquals(null, translation.loadStyle(id))
+        owners.forEach { it.deleteBookData(bBook) }
+        assertTrue("Beta's adjunct files should be removed", bFiles.none { it.exists() })
+        assertTrue("Alpha's files must survive", aFiles.all { it.isFile })
+        session.login(accountA, "")
+        assertEquals("alpha style", translation.loadStyle(id))
+    }
 
     @Test fun corruptSyncStateDoesNotCrashStartupOrOverwriteTheOriginal() {
         val corrupt = File(context.filesDir, "sync/state-v2.json").apply { parentFile.mkdirs(); writeText("{broken fixture") }

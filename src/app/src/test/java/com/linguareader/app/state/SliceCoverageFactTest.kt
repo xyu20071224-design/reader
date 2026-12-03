@@ -14,9 +14,9 @@ import org.junit.Test
  *
  * P15 接上了 `ShellState.route`（一行），但 `BookshelfState` / `ReaderState` /
  * `VocabState` / `SettingsState` 仍是零引用。把它们接进 `BookshelfScreen` 前先做一次量化：
- * **这个屏实际读的 29 个 `state.xxx` 字段里，有多少已经在切片里？**
+ * **这个屏实际读的 30 个 `state.xxx` 字段里，有多少已经在切片里？**
  *
- * 结果是 **20/29**——9 个不在任何与书架相关的切片里：
+ * 结果是 **21/30**——9 个不在任何与书架相关的切片里：
  * `aiTranslationPrepare` / `aiTranslationProgress` / `manualTranslationPrepare` /
  * `pendingManualExport` / `packs`（属 `AppOnlyState`）、
  * `customReview` / `reminders` / `reviewPreset` / `savedWords`（属 `ReaderState` 或 `VocabState`）。
@@ -41,7 +41,7 @@ class SliceCoverageFactTest {
     /** `BookshelfScreen` 实际读取的 `state.xxx` 字段（与源码同步维护）。 */
     private val bookshelfScreenFields = listOf(
         "aiSettings", "aiStatuses", "aiTranslationPrepare", "aiTranslationProgress",
-        "attachingTranslation", "books", "cloudBooks", "cloudBooksLoaded", "cloudBooksLoading",
+        "attachingTranslation", "books", "canClaimLegacySyncData", "cloudBooks", "cloudBooksLoaded", "cloudBooksLoading",
         "customReview", "lastSyncAt", "loading", "manualImportRejected",
         "manualTranslationPrepare", "message", "messageTitle", "outdatedTranslations",
         "packs", "pendingManualExport", "reminders", "reviewPreset", "savedWords",
@@ -58,13 +58,13 @@ class SliceCoverageFactTest {
         // SettingsState
         addAll(listOf(
             "aiSettings", "update", "storage", "storageScanning", "syncSettings", "syncStatus",
-            "syncBusy", "cloudBooks", "cloudBooksLoaded", "cloudBooksLoading",
+            "syncBusy", "canClaimLegacySyncData", "cloudBooks", "cloudBooksLoaded", "cloudBooksLoading",
             "syncDetail", "syncDetailLoading", "cloudBlobSizes", "lastSyncAt"
         ))
     }
 
     @Test
-    fun bookshelfScreenReads29FieldsAndSliceLayerCovers20OfThem() {
+    fun bookshelfScreenReads30FieldsAndSliceLayerCovers21OfThem() {
         val covered = bookshelfScreenFields.count { it in sliceFields }
         val uncovered = bookshelfScreenFields.filter { it !in sliceFields }
 
@@ -73,7 +73,7 @@ class SliceCoverageFactTest {
                 "未覆盖：${uncovered.joinToString(", ")}\n\n" +
                 "这个数字变了说明切片划分或屏幕用法变了 —— 请重新评估「把切片接进屏幕」的方案，" +
                 "并同步更新本测试与 VALIDATION.md 的记录。",
-            bookshelfScreenFields.size == 29 && covered == 20
+            bookshelfScreenFields.size == 30 && covered == 21
         )
     }
 

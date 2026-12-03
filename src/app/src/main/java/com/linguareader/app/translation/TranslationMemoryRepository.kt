@@ -3,6 +3,7 @@ package com.linguareader.app.translation
 import com.linguareader.shared.importer.packageDirectory
 
 import com.linguareader.app.data.BookScopedStore
+import com.linguareader.app.data.BookProfileFiles
 import android.app.Application
 import android.net.Uri
 import com.linguareader.app.data.Book
@@ -10,7 +11,6 @@ import com.linguareader.app.data.BookImporter
 import com.linguareader.app.data.DictionaryRepository
 import com.linguareader.app.data.WordLookup
 import com.linguareader.app.tts.TtsTextExtractor
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -45,8 +45,9 @@ class TranslationMemoryRepository private constructor(
     internal constructor(application: Application, archive: TranslationMemoryArchive) :
         this(application, { null }, archive)
 
-    private val translationsDir = File(application.filesDir, "translations")
-    private val memoryDir = File(application.filesDir, "translation-memory")
+    private val files = BookProfileFiles(application)
+    private val translationsDir get() = File(files.root, "translations")
+    private val memoryDir get() = File(files.root, "translation-memory")
     private val dictionary = DictionaryRepository(application, dictionarySource)
 
     /** 安装、切换或卸载活动词典包后，与查词面板的词典同时失效。 */
@@ -60,7 +61,7 @@ class TranslationMemoryRepository private constructor(
      * 一个 JSON，读它不需要那个类。
      */
     private fun sentenceLinesFile(bookId: String): File =
-        File(File(application.filesDir, "ai/ai-translations"), "$bookId/sentence-lines.json")
+        File(File(files.root, "ai/ai-translations"), "$bookId/sentence-lines.json")
 
     /**
      * 读句界侧车（AI 译本才有）。缺失/损坏一律返回空表 —— P3 是**纯增强**，
@@ -83,7 +84,7 @@ class TranslationMemoryRepository private constructor(
     }
 
     private val cacheLock = Mutex()
-    private var cachedBookId: String? = null
+    private var cachedMemoryFile: File? = null
     private var cachedIndex: TranslationMemoryIndex? = null
 
     fun hasMemory(bookId: String): Boolean = archive.exists(memoryFile(bookId))
@@ -97,7 +98,7 @@ class TranslationMemoryRepository private constructor(
      * 快读不成立（文件缺失、字段今后被挪走）时退回 [load]，由
      * [TranslationMemory.isOutdated] 给最终答案 —— 慢但正确，绝不会给出错判。
      */
-    suspend fun isMemoryOutdated(bookId: String, isAiTranslation: Boolean? = null): Boolean = withContext(Dispatchers.IO) {
+    suspend fun isMemoryOutdated(bookId: String, isAiTranslation: Boolean? = null): Boolean = withContext(files.io()) {
         cacheLock.withLock {
             val file = memoryFile(bookId)
             if (!archive.exists(file)) return@withLock false
@@ -113,7 +114,7 @@ class TranslationMemoryRepository private constructor(
     }
 
     /** 导入中文译本并与英文书对齐；耗时较长（整本小说量级为数十秒），在 IO 上跑。 */
-    suspend fun attach(book: Book, uri: Uri): AttachTranslationResult = withContext(Dispatchers.IO) {
+    suspend fun attach(book: Book, uri: Uri): AttachTranslationResult = withContext(files.io(book)) {
         translationsDir.mkdirs()
         val translationBook = BookImporter(application, translationsDir).import(uri)
         finishAttach(book, translationBook)
@@ -125,7 +126,7 @@ class TranslationMemoryRepository private constructor(
      * 下，这里跳过 [BookImporter] 直接对齐落盘，其余契约与 [attach] 完全一致。
      */
     suspend fun attachGenerated(book: Book, translationBook: Book): AttachTranslationResult =
-        withContext(Dispatchers.IO) {
+        withContext(files.io(book)) {
             finishAttach(book, translationBook)
         }
 
@@ -208,7 +209,7 @@ class TranslationMemoryRepository private constructor(
     }
 
     /** 读取整份档案（句级重翻需要原文、所在段落与上下文）。 */
-    suspend fun memoryFor(bookId: String): TranslationMemory? = withContext(Dispatchers.IO) {
+    suspend fun memoryFor(bookId: String): TranslationMemory? = withContext(files.io()) {
         cacheLock.withLock { load(bookId) }
     }
 
@@ -216,13 +217,13 @@ class TranslationMemoryRepository private constructor(
      * 句级定点重翻落盘：只替换 [pairIndex] 那条句对的 zhSentence——`copy` 不会
      * 产生新段落实例，段落表去重与「同段句对共享 String 实例」契约都不受影响。
      * 原子写档案后在锁内整体重建查询索引（Index 内部全不可变，必须换对象；
-     * 即使 cachedBookId 已相等也要覆写，否则查询继续拿旧索引返回旧译文）。
+     * 即使档案路径相同也要覆写，否则查询继续拿旧索引返回旧译文）。
      */
     suspend fun replaceSentenceTranslation(
         bookId: String,
         pairIndex: Int,
         newZh: String
-    ): TranslationMemory? = withContext(Dispatchers.IO) {
+    ): TranslationMemory? = withContext(files.io()) {
         val memory = cacheLock.withLock { load(bookId) } ?: return@withContext null
         val pair = memory.pairs.getOrNull(pairIndex) ?: return@withContext null
         val trimmed = newZh.trim()
@@ -240,7 +241,7 @@ class TranslationMemoryRepository private constructor(
         book: Book,
         chapterIndex: Int,
         lookup: WordLookup
-    ): TranslationLookupResult? = withContext(Dispatchers.IO) {
+    ): TranslationLookupResult? = withContext(files.io(book)) {
         val index = index(book.id) ?: return@withContext null
         val result = index.lookup(chapterIndex, lookup.sentence, lookup.paragraph)
             ?: return@withContext null
@@ -311,11 +312,11 @@ class TranslationMemoryRepository private constructor(
         return memoryOrphans + bodyOrphans
     }
 
-    suspend fun remove(book: Book) = withContext(Dispatchers.IO) {
+    suspend fun remove(book: Book) = withContext(files.io(book)) {
         cacheLock.withLock {
             archive.delete(memoryFile(book.id))
-            if (cachedBookId == book.id) {
-                cachedBookId = null
+            if (cachedMemoryFile == memoryFile(book.id)) {
+                cachedMemoryFile = null
                 cachedIndex = null
             }
         }
@@ -332,10 +333,10 @@ class TranslationMemoryRepository private constructor(
     }
 
     private suspend fun index(bookId: String): TranslationMemoryIndex? = cacheLock.withLock {
-        if (cachedBookId == bookId) return@withLock cachedIndex
+        if (cachedMemoryFile == memoryFile(bookId)) return@withLock cachedIndex
         val memory = load(bookId) ?: return@withLock null
         TranslationMemoryIndex(memory).also {
-            cachedBookId = bookId
+            cachedMemoryFile = memoryFile(bookId)
             cachedIndex = it
         }
     }
@@ -359,7 +360,7 @@ class TranslationMemoryRepository private constructor(
      *   **一个字节都不写**——绝不把用户手上现存的对照清空：档案不存在；档案里没有
      *   可还原的中文段落；重跑结果为空而旧档案非空。
      */
-    suspend fun realign(book: Book): TranslationMemory? = withContext(Dispatchers.IO) {
+    suspend fun realign(book: Book): TranslationMemory? = withContext(files.io(book)) {
         val existing = cacheLock.withLock { load(book.id) } ?: return@withContext null
         val zhChapters = archivedZhChapters(existing)
         if (zhChapters.isEmpty()) return@withContext null
@@ -480,7 +481,7 @@ class TranslationMemoryRepository private constructor(
             context.ensureActive()
             archive.write(file, text) { context.ensureActive() }
             // 提交成功即同步发布缓存，后面不再有可被取消的挂起点。
-            cachedBookId = memory.sourceBookId
+            cachedMemoryFile = file
             cachedIndex = index
         }
     }

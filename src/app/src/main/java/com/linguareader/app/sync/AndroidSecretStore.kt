@@ -11,7 +11,7 @@ import com.linguareader.shared.sync.SecretStore
 class AndroidSecretStore(context: Context) : SecretStore {
 
     private val appContext = context.applicationContext
-    private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     override fun get(key: String): String? =
         CloudKeyStore.decrypt(appContext, prefs.getString(key, null))

@@ -23,6 +23,7 @@ import com.linguareader.app.MainActivity
 import com.linguareader.app.R
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.LibraryRepository
+import com.linguareader.shared.sync.SyncProfiles
 import com.linguareader.shared.tts.ProsodyConfiguration
 import com.linguareader.shared.tts.ProsodyPlanner
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -31,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -42,6 +44,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.util.Collections
 
@@ -69,6 +72,7 @@ class TtsPlaybackService : Service() {
     // Cloud playback may refine its cached speaker tags. Offline coverage uses the local parser.
     private val offlineExtractor = TtsTextExtractor()
     private val repository by lazy { LibraryRepository(applicationContext) }
+    private val profiles by lazy { SyncProfiles.forFiles(filesDir) }
     private val voicePacks by lazy { com.linguareader.app.packs.PackRepository(applicationContext) }
     private val voiceResourceGeneration = java.util.concurrent.atomic.AtomicLong()
     private val speakerTags by lazy { MultiVoiceSupport.speakerTagRepository(applicationContext) }
@@ -116,6 +120,8 @@ class TtsPlaybackService : Service() {
      *  queries compare against it before starting playback. */
     @Volatile
     private var playGeneration = 0
+    private var pendingPlay: Book? = null
+    private var playbackLibrary: File? = null
 
     private val engine: TtsPlaybackEngine by lazy {
         TtsPlaybackEngine(
@@ -224,14 +230,38 @@ class TtsPlaybackService : Service() {
         engine.reconfigure(configuration)
     }
 
-    private fun handleStandby(intent: Intent) {
+    private fun belongsToActiveLibrary(book: Book): Boolean {
+        val owner = profiles.dataDirForBook(book)
+        return owner == null || owner == profiles.dataDir
+    }
+
+    private fun requestedBook(intent: Intent): Book? {
         val json = intent.getStringExtra(EXTRA_BOOK_JSON)
-        val newBook = json?.let { runCatching { Book.fromJson(JSONObject(it)) }.getOrNull() }
-        if (newBook == null) {
-            // Fail cleanly instead of leaving a half-started standby session.
-            stopPlayback()
-            return
+        val book = json?.let { runCatching { Book.fromJson(JSONObject(it)) }.getOrNull() }
+        val active = profiles.dataDir
+        val owner = book?.let(profiles::dataDirForBook)
+        if (book != null && (owner == null || owner == active)) {
+            if (playbackLibrary != null && playbackLibrary != active) {
+                // stopService can still be pending when the next account starts the same book.
+                tagScope.coroutineContext.cancelChildren()
+                engine.stop()
+                engine.reconfigure()
+            }
+            playbackLibrary = active
+            return book
         }
+        // A delayed command from the previous account must leave a newer session alone.
+        if (engine.currentBook?.let(::belongsToActiveLibrary) != true &&
+            pendingPlay?.let(::belongsToActiveLibrary) != true) {
+            stopPlayback()
+        }
+        return null
+    }
+
+    private fun handleStandby(intent: Intent) {
+        val newBook = requestedBook(intent) ?: return
+        playGeneration++
+        pendingPlay = null
         val requestedChapter = intent.getIntExtra(EXTRA_CHAPTER, 0)
         PackVoiceFallbackMonitor.clear()
         applySavedProsody(newBook.id)
@@ -272,7 +302,7 @@ class TtsPlaybackService : Service() {
                 val key = Triple(book.id, index, voiceSettingsVersion)
                 if (key in resolvedTagChapters) return@withLock loaded
                 val settings = voiceSettings()
-                val cached = speakerTags.cachedSpeakers(book.id, index, loaded.sentenceCount)
+                val cached = speakerTags.cachedSpeakers(book.id, index, loaded.sentenceCount, book)
                 if (cached != null) extractor.applySpeakers(book.id, index, cached)
                 val chapter = if (cached == null) loaded else loaded.withSpeakers(cached)
                 // Resolve local MiMo voices before the first slice is queued.
@@ -301,6 +331,7 @@ class TtsPlaybackService : Service() {
             val speakers = runCatching {
                 speakerTags.tagChapter(
                     bookId = book.id,
+                    book = book,
                     chapterIndex = chapterIndex,
                     chapterTitle = chapter.title,
                     blocks = chapter.blocks,
@@ -433,8 +464,7 @@ class TtsPlaybackService : Service() {
     // ── Playback control (thin wrappers over the engine) ─────────────────
 
     private fun handlePlay(intent: Intent) {
-        val json = intent.getStringExtra(EXTRA_BOOK_JSON) ?: return
-        val newBook = runCatching { Book.fromJson(JSONObject(json)) }.getOrNull() ?: return
+        val newBook = requestedBook(intent) ?: return
         val requestedChapter = intent.getIntExtra(EXTRA_CHAPTER, 0)
         PackVoiceFallbackMonitor.clear()
         val blockText = intent.getStringExtra(EXTRA_BLOCK_TEXT).orEmpty()
@@ -444,21 +474,30 @@ class TtsPlaybackService : Service() {
         // running; without a generation check the query would resurrect the
         // playback it was meant to stop.
         val generation = ++playGeneration
+        pendingPlay = newBook
+        fun readyToPlay(): Boolean {
+            if (generation != playGeneration) return false
+            pendingPlay = null
+            if (belongsToActiveLibrary(newBook)) return true
+            if (engine.currentBook?.let(::belongsToActiveLibrary) != true) stopPlayback()
+            return false
+        }
         when {
             intent.getBooleanExtra(EXTRA_SAVED_POSITION, false) -> scope.launch {
-                val saved = if (engine.currentBook?.id == newBook.id && _state.value.chapterIndex == requestedChapter)
+                fun sameCopy(other: Book?) = other != null && other.id == newBook.id && other.extractedDir == newBook.extractedDir
+                val saved = if (sameCopy(engine.currentBook) && _state.value.chapterIndex == requestedChapter)
                     _state.value.sentenceIndex
                 else withContext(Dispatchers.IO) {
-                    repository.loadBooks().firstOrNull { it.id == newBook.id && it.ttsChapterIndex == requestedChapter }
+                    repository.loadBooks().firstOrNull { sameCopy(it) && it.ttsChapterIndex == requestedChapter }
                         ?.ttsSentenceIndex ?: newBook.ttsSentenceIndex.takeIf { newBook.ttsChapterIndex == requestedChapter } ?: 0
                 }
-                if (generation != playGeneration) return@launch
+                if (!readyToPlay()) return@launch
                 applySavedProsody(newBook.id)
                 engine.startPlayback(newBook, requestedChapter, saved, offlineOnly = true)
             }
             blockText.isNotEmpty() -> scope.launch {
                 val chapter = withContext(Dispatchers.IO) { extractor.chapter(newBook, requestedChapter) }
-                if (generation != playGeneration) return@launch
+                if (!readyToPlay()) return@launch
                 // 点到句内的引语/旁白片段就从那一声部起读；落在句间空白退回句首。
                 val (index, segment) = chapter.utteranceAt(blockText, blockOffset) ?: (0 to 0)
                 applySavedProsody(newBook.id)
@@ -468,6 +507,7 @@ class TtsPlaybackService : Service() {
 
             // 没带起点（如点到空块）时从章首起播，纯防御兜底。
             else -> {
+                if (!readyToPlay()) return
                 applySavedProsody(newBook.id)
                 engine.startPlayback(newBook, requestedChapter, 0)
                 refreshVoiceMap(newBook)
@@ -505,6 +545,7 @@ class TtsPlaybackService : Service() {
 
     private fun stopPlayback() {
         playGeneration++
+        pendingPlay = null
         allowAudioPackRegeneration = false
         mediaSession?.isActive = false
         if (isForeground) {

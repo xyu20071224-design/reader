@@ -1,6 +1,7 @@
 package com.linguareader.app.ai
 
 import com.linguareader.app.data.BookScopedStore
+import com.linguareader.app.data.BookProfileFiles
 import android.content.Context
 import com.linguareader.app.R
 import com.linguareader.app.data.Book
@@ -44,8 +45,9 @@ class AiTranslationRepository(
         { AiTranslators.forSettings(it) }
 ) : BookScopedStore {
     private val appContext = context.applicationContext
-    private val checkpointDir = File(appContext.filesDir, "ai/ai-translations")
-    private val translationsDir = File(appContext.filesDir, "translations")
+    private val files = BookProfileFiles(context)
+    private val checkpointDir get() = File(files.root, "ai/ai-translations")
+    private val translationsDir get() = File(files.root, "translations")
     private val mutex = Mutex()
 
     /**
@@ -72,7 +74,7 @@ class AiTranslationRepository(
      * 读出该书的句界侧车；缺失或损坏返回空表（= 回退分句器，绝不阻断对齐）。
      */
     suspend fun readSentenceLines(bookId: String): Map<String, List<String>> =
-        withContext(Dispatchers.IO) {
+        withContext(files.io()) {
             val file = sentenceLinesFile(bookId)
             if (!file.isFile) return@withContext emptyMap()
             runCatching {
@@ -119,7 +121,7 @@ class AiTranslationRepository(
         val oversizedParagraphs: Int
     )
 
-    suspend fun estimate(book: Book): Estimate = withContext(Dispatchers.IO) {
+    suspend fun estimate(book: Book): Estimate = withContext(files.io(book)) {
         val extractor = TtsTextExtractor()
         var batches = 0
         var oversized = 0
@@ -150,7 +152,7 @@ class AiTranslationRepository(
      * agent 按说明跳过——在线翻译中断后可以只手动补翻剩余批次。
      */
     suspend fun buildManualTask(book: Book, styleNotes: String?): JSONObject =
-        withContext(Dispatchers.IO) {
+        withContext(files.io(book)) {
             val glossary = glossaryRepository.load(book.id).entries.filter { it.enabled }
             val extractor = TtsTextExtractor()
             val checkpoints = File(checkpointDir, book.id)
@@ -185,7 +187,7 @@ class AiTranslationRepository(
     }
 
     /** 全书检查点覆盖进度（手动翻译对话框展示「已收 X/Y 批」用）。 */
-    suspend fun manualCoverage(book: Book): ManualCoverage = withContext(Dispatchers.IO) {
+    suspend fun manualCoverage(book: Book): ManualCoverage = withContext(files.io(book)) {
         val checkpoints = File(checkpointDir, book.id)
         val extractor = TtsTextExtractor()
         val batches = book.chapters.indices.flatMap { chapterIndex ->
@@ -214,7 +216,7 @@ class AiTranslationRepository(
     )
 
     suspend fun importManualResults(book: Book, texts: List<String>): ManualImportReport =
-        withContext(Dispatchers.IO) {
+        withContext(files.io(book)) {
             val glossary = glossaryRepository.load(book.id).entries.filter { it.enabled }
             val keepOriginalTerms = glossary.filter { it.translation.isBlank() }.map { it.term }
             val extractor = TtsTextExtractor()
@@ -266,7 +268,7 @@ class AiTranslationRepository(
      * 走到这里，这是最后一道防御）。
      */
     suspend fun completeFromCheckpoints(book: Book, providerName: String): Book =
-        withContext(Dispatchers.IO) {
+        withContext(files.io(book)) {
             val checkpoints = File(checkpointDir, book.id)
             val extractor = TtsTextExtractor()
             val sentenceLines = HashMap<String, List<String>>()
@@ -320,7 +322,7 @@ class AiTranslationRepository(
          */
         onBatchFailed: (suspend (batch: TranslationBatch, error: Throwable) -> Unit)? = null,
         onProgress: suspend (percent: Int) -> Unit
-    ): Book = withContext(Dispatchers.IO) {
+    ): Book = withContext(files.io(book)) {
         val settings = settingsStore.load()
         val client = chatClientFactory(settings)
         val glossary = glossaryRepository.load(book.id).entries.filter { it.enabled }
@@ -398,7 +400,7 @@ class AiTranslationRepository(
 
     override fun storageRoots(): List<File> = listOf(checkpointDir)
 
-    override suspend fun deleteBookData(book: Book) { delete(book.id) }
+    override suspend fun deleteBookData(book: Book) = withContext(files.io(book)) { delete(book.id) }
 
     fun delete(bookId: String) {
         if (bookId.isBlank()) return
@@ -408,7 +410,7 @@ class AiTranslationRepository(
     // --- 书级风格说明 ---------------------------------------------------------
 
     /** 本书风格说明（确认框里用户输入的可选文本），随每次请求注入 prompt。 */
-    suspend fun loadStyle(bookId: String): String? = withContext(Dispatchers.IO) {
+    suspend fun loadStyle(bookId: String): String? = withContext(files.io()) {
         val file = styleFile(bookId)
         if (!file.isFile) return@withContext null
         runCatching {
@@ -416,7 +418,7 @@ class AiTranslationRepository(
         }.getOrNull()
     }
 
-    suspend fun saveStyle(bookId: String, notes: String) = withContext(Dispatchers.IO) {
+    suspend fun saveStyle(bookId: String, notes: String) = withContext(files.io()) {
         mutex.withLock {
             val file = styleFile(bookId)
             file.parentFile?.mkdirs()
@@ -448,7 +450,7 @@ class AiTranslationRepository(
         enParagraph: String,
         currentZh: String,
         feedback: String?
-    ): String = withContext(Dispatchers.IO) {
+    ): String = withContext(files.io(book)) {
         val settings = settingsStore.load()
         val client = chatClientFactory(settings)
         val glossary = glossaryRepository.load(book.id).entries.filter { it.enabled }

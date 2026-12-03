@@ -161,6 +161,23 @@ class ChangeStreamTests(SyncServerBase):
         self.assertEqual(400, status)
         self.assertEqual("bad_collection", json.loads(payload)["error"]["code"])
 
+    def test_unattributed_word_deletion_leaves_same_headword_from_a_book(self):
+        token = self.register_and_login()
+
+        def push(record):
+            status, payload, _ = self.call("POST", "/api/v1/changes", {"records": [record]}, token=token)
+            self.assertEqual(200, status)
+            return json.loads(payload)
+
+        legacy = {"collection": "vocabulary", "id": "word", "updatedAt": 5, "payload": {}}
+        push(legacy)
+        scope = server.UNATTRIBUTED_WORD_SCOPE
+        fact = {"collection": "deletion", "id": server.deletion_id("vocabulary", "word", scope),
+                "updatedAt": 10, "deletedAt": 10, "payload": {"collection": "vocabulary", "id": "word", "bookId": scope}}
+        self.assertEqual(1, len(push(fact)["applied"]))
+        self.assertEqual("deletion", push(legacy)["conflicts"][0]["collection"])
+        self.assertEqual(1, len(push(dict(legacy, payload={"bookId": "another-book"}))["applied"]))
+
     def test_state_returns_everything(self):
         token = self.register_and_login()
         self.call("POST", "/api/v1/changes", {"records": [self.record(1000)]}, token=token)

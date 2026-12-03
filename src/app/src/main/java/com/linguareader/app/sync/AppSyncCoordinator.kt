@@ -13,6 +13,7 @@ import com.linguareader.shared.sync.CloudBookList
 import com.linguareader.shared.sync.SyncDetailBuilder
 import com.linguareader.shared.sync.SyncErrorKind
 import com.linguareader.shared.sync.SyncException
+import com.linguareader.shared.sync.SyncProfiles
 import com.linguareader.shared.sync.SyncSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +53,7 @@ interface SyncHost {
 
     /** 书库数据被同步改写后重读书架（宿主侧还要顺带播种 AI 状态、排复习提醒）。 */
     fun refreshLibrary()
+    fun onProfileChanged()
 }
 
 /**
@@ -89,17 +91,28 @@ class AppSyncCoordinator(
 
     /** 令牌失效（AUTH）在状态区只提示一次；登录成功/手动同步成功后复位。 */
     private var autoAuthWarned = false
+    private var sessionGeneration = 0L
+
+    private fun clearAccountViews() {
+        sessionGeneration++
+        autoAuthWarned = false
+        host.updateState { it.copy(cloudBooks = emptyList(), cloudBooksLoaded = false, cloudBooksLoading = false,
+            cloudBlobSizes = null, syncDetail = null, syncDetailLoading = false, lastSyncAt = 0) }
+    }
 
     /** 取应用资源文案（协调器里没有 Composable 上下文）。 */
     private fun string(id: Int, vararg args: Any): String = appContext.getString(id, *args)
 
     /** 启动时把已保存的同步设置读进 UI 状态。 */
     fun settings(): SyncSettings = sync.settings()
+    val canClaimLegacyData: Boolean get() = sync.canClaimLegacyData
 
     // --- 同步动作（自托管服务端，F-160）----------------------------------------
 
     /** 设置页改动后落盘；令牌不放这里（走 Android Keystore）。 */
     fun saveSyncSettings(settings: SyncSettings) {
+        if (host.snapshot().syncBusy) return
+        if (SyncProfiles.identity(settings) != SyncProfiles.identity(host.snapshot().syncSettings)) clearAccountViews()
         sync.saveSettings(settings)
         host.updateState { it.copy(syncSettings = settings) }
     }
@@ -108,25 +121,32 @@ class AppSyncCoordinator(
      * 登录用界面传来的**当前输入**设置（不是已保存的旧值）：改了地址没点保存也能登录。
      * 落库由 [AndroidSyncController.login] 在成功后完成（失败不写设置）。
      */
-    fun syncLogin(settings: SyncSettings, password: String) {
+    fun syncLogin(settings: SyncSettings, password: String, claimLegacyData: Boolean = false) {
+        if (host.snapshot().syncBusy) return
         if (settings.serverUrl.isBlank() || settings.username.isBlank()) {
             host.updateState { it.copy(syncStatus = string(R.string.sync_need_credentials)) }
             return
         }
         host.updateState { it.copy(syncBusy = true, syncStatus = string(R.string.sync_logging_in)) }
         host.scope.launch {
-            val outcome = runCatching { sync.login(settings, password) }
+            val previous = sync.activeProfile
+            val outcome = runCatching { sync.login(settings, password, claimLegacyData) }
+            if (outcome.isSuccess) clearAccountViews()
             host.updateState {
                 it.copy(
                     syncBusy = false,
-                    syncSettings = outcome.getOrElse { settings },
+                    syncSettings = outcome.getOrElse { sync.settings() },
+                    canClaimLegacySyncData = sync.canClaimLegacyData,
                     syncStatus = outcome.fold(
                         onSuccess = { logged -> string(R.string.sync_logged_in, logged.username) },
                         onFailure = { syncFailureText(it) }
                     )
                 )
             }
-            if (outcome.isSuccess) refreshSyncDetail()
+            if (outcome.isSuccess) {
+                if (previous != sync.activeProfile) host.onProfileChanged() else host.refreshLibrary()
+                refreshSyncDetail()
+            }
         }
     }
 
@@ -174,12 +194,19 @@ class AppSyncCoordinator(
     }
 
     fun syncLogout() {
-        sync.logout(host.snapshot().syncSettings)
-        // 登出后云端正文列表即失效（不同账号/未登录不应沿用旧快照），明细回落到「未知」。
-        host.updateState {
-            it.copy(syncStatus = string(R.string.sync_logged_out), cloudBlobSizes = null)
+        if (host.snapshot().syncBusy) return
+        host.updateState { it.copy(syncBusy = true) }
+        host.scope.launch {
+            val outcome = runCatching { sync.logout() }
+            clearAccountViews()
+            host.updateState {
+                it.copy(syncBusy = false, syncStatus = outcome.fold(
+                    onSuccess = { confirmed -> string(if (confirmed) R.string.sync_logged_out else R.string.sync_logout_unconfirmed) },
+                    onFailure = { syncFailureText(it) }
+                ))
+            }
+            refreshSyncDetail()
         }
-        refreshSyncDetail()
     }
 
     /**
@@ -281,6 +308,7 @@ class AppSyncCoordinator(
      * 以及云端书单刷新成功/未登录早退之后；界面打开明细页时也可主动调一次。
      */
     fun refreshSyncDetail() {
+        val generation = sessionGeneration
         host.updateState { it.copy(syncDetailLoading = true) }
         host.scope.launch {
             try {
@@ -295,13 +323,13 @@ class AppSyncCoordinator(
                         remoteOnlyBooks = snapshot.cloudBooks
                     ) to sync.lastSyncAt()
                 }
-                host.updateState { it.copy(syncDetail = built.first, lastSyncAt = built.second) }
+                if (generation == sessionGeneration) host.updateState { it.copy(syncDetail = built.first, lastSyncAt = built.second) }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                host.updateState { it.copy(syncStatus = string(R.string.deletion_sync_state_unreadable, error.message.orEmpty())) }
+                if (generation == sessionGeneration) host.updateState { it.copy(syncStatus = string(R.string.deletion_sync_state_unreadable, error.message.orEmpty())) }
             } finally {
-                host.updateState { it.copy(syncDetailLoading = false) }
+                if (generation == sessionGeneration) host.updateState { it.copy(syncDetailLoading = false) }
             }
         }
     }
@@ -313,11 +341,13 @@ class AppSyncCoordinator(
      * 只有真正的网络/服务端失败才发 Snackbar（规格：失败必须可见）。
      */
     fun uploadBookSourceInBackground(book: Book) {
+        val generation = sessionGeneration
         val settings = host.snapshot().syncSettings
         if (!settings.enabled || !sync.hasSession()) return
         host.scope.launch {
             runCatching { sync.uploadSource(settings, book) }
                 .onFailure { error ->
+                    if (generation != sessionGeneration) return@onFailure
                     host.updateState {
                         it.copy(
                             notice = string(R.string.sync_upload_failed, book.title, syncFailureText(error)),
@@ -350,6 +380,7 @@ class AppSyncCoordinator(
             refreshSyncDetail()
             return
         }
+        val generation = sessionGeneration
         host.updateState { it.copy(cloudBooksLoading = true) }
         host.scope.launch {
             val outcome = runCatching {
@@ -359,6 +390,7 @@ class AppSyncCoordinator(
                 // 只收 size > 0 的完整 blob（服务端 listBlobs 本就只返回完整 blob，这里再兜一层）。
                 missing to blobs.filter { it.size > 0L }.associate { it.bookId to it.size }
             }
+            if (generation != sessionGeneration) return@launch
             val fetched = outcome.getOrNull()
             host.updateState {
                 it.copy(
@@ -376,6 +408,7 @@ class AppSyncCoordinator(
 
     /** 下载云端书籍正文 → 临时文件 → 重跑导入器 → 刷新书库/书单。 */
     fun downloadCloudBook(cloud: CloudBook) {
+        if (host.snapshot().syncBusy) return
         val settings = host.snapshot().syncSettings
         if (!settings.enabled || !sync.hasSession()) {
             host.updateState { it.copy(syncStatus = string(R.string.sync_need_login_for_cloud)) }
@@ -390,8 +423,9 @@ class AppSyncCoordinator(
         host.scope.launch {
             val target = library.downloadScratchFile()
             val outcome = runCatching {
-                sync.downloadBlob(settings, cloud.bookId, target)
-                library.importDownloadedFile(target, cloud.displayName)
+                sync.downloadAndImport(settings, cloud.bookId, target) {
+                    library.importDownloadedFile(target, cloud.displayName)
+                }
             }
             target.delete()
             outcome.fold(

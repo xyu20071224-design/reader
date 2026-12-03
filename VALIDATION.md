@@ -24,6 +24,20 @@ $cases = ($methods | ForEach-Object { "$suite#$_" }) -join ','
 adb shell am instrument -w -r -e class $cases com.linguareader.app.verify.nativetouch.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
+## 2026-12-03 账号同步隔离与跨端恢复
+
+- 在 `8c58f51` 上，四项 Android 35 设备回归连续两轮通过：账号切换与延迟导入、旧档认领、宿主交换以及 UTF-16 云书重导。宿主两轮均成功读回 Android 的更新。共享回归 175 项中 174 通过、1 项宿主步骤单独运行通过，Android 定向 25 项、桌面 102 项通过。本地 Lint 0 错误、111 条警告。[固定提交的 Ubuntu JVM、Lint 与资源检查](https://github.com/xyu20071224-design/reader/actions/runs/46947661263)和[三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/46947320065)均通过，云端 Lint 0 错误、122 条警告。
+- 登录身份由服务器基址和用户名确定。已认证的地址和证书指纹共同约束令牌使用。旧版本保存的未绑定令牌需要重新登录。已有同步痕迹、无法确认所属账号的旧书库、词表和待传队列留在原处；用户可在登录时明确接续。默认登录使用独立的账号目录。
+- 两端退出会向登录时的服务端撤销令牌。离线退出会清除本机凭据，并提示服务端撤销尚未确认。普通书籍的单词删除沿用已有删除协议。无来源的历史词卡要求服务端支持 `unattributed-word-deletion-v1`，遇到旧服务时保留队列。
+- 在 `sync-server/` 用 Python 3.12.10 执行 [服务端测试](sync-server/test_server.py)，15 项全部通过。共享层的 10 项 Kotlin 与 Python HTTP 集成测试均已实际执行。
+- 从 `lr35` 复制临时 AVD，使用项目 SDK 启动 Android 35（Android 15）并显式选择 `adb -s emulator-5574`。在回环测试服务上运行 [账号切换仪器用例](src/app/src/androidTest/java/com/linguareader/app/sync/AccountSyncLifecycleTest.kt)，验证 A 的未上传生词在换号后保留、B 的同键词卡独立、先同步后下载 TXT 能恢复阅读与听书位置、单词删除同步，以及登出后原令牌返回 HTTP 401。
+- 使用 [宿主 JVM 步骤](src/shared/src/test/java/com/linguareader/shared/sync/HostSideSyncStepTest.kt) 写入测试数据，运行 [Android 跨端交换](src/app/src/androidTest/java/com/linguareader/app/sync/AndroidSyncE2ETest.kt)，再由宿主读取 Android 更新后的进度、生词复习记录和术语备注。三个步骤均通过。宿主在 Windows 上运行，使用项目 JDK 17。
+- 最终构建使用项目 JDK 17、Android SDK 35 与 Gradle 参数 `-PverifyBuild`。在同一隔离设备上显式运行 `adb -s emulator-5574 install -r -t` 安装应用和测试包，账号生命周期 2 项、跨端交换 1 项全部通过。新增的升级用例模拟旧版最后登录 A、随后仅将设置改为 B，验证默认登录 B 后仍可由 A 明确认领原书库和待传队列。宿主 JVM 在设备运行前写入两条记录，运行后读回结果，两步都通过。
+- 本地 `:desktopApp:test` 为 102/102 通过。`:shared:test` 共 1,074 项，1,068 通过、2 跳过、4 失败。失败的四个语料路径与符号链接用例均在同环境的干净主线 `24f0766` 复现。账号会话 6 项、同步数据源 7 项、删除数据保护 10 项均通过。全量套件中跳过的宿主跨端步骤另行使用回环服务实测通过。
+- Windows 全量运行 Android、共享与桌面三个模块共 2,140 项，2,110 通过、26 失败、4 跳过。其中 Android 为 964 项，940 通过、22 失败、2 跳过。对照初始主线 `24f0766`，全部 26 个失败方法和原因均可复现，涉及语料路径、符号链接、SQLite、译本归档、词典包和更新等。翻译回放的四条展示差异也一致。修复实现 `a0cf4c9` 的 GitHub Ubuntu JVM、Android Lint、资源工具和三平台桌面检查全部通过。
+- 离线资源包整合时增加同一设备上的换号回归。`PackViewModelTest.switchingLibrariesRefreshesAudioBookTitlesAndDiscardsChapterTargets` 覆盖书名与待跳章节；`TtsPlaybackProfileTest.delayedPlaybackCommandsCannotReplaceAnotherAccountsSameBook` 覆盖两个账号同书 ID 的延迟播放和待命指令。
+- 新设置导航整合版 `b4f14f5` 的账号切换、旧档认领、宿主往返和 UTF-16 重导在同一 Android 35 设备上通过。书架进入同步明细并返回时，首轮断言仍读到明细标题，同一 APK 五轮独立复跑全部通过，用户名草稿和滚动位置保留。本地 Android 定向 JVM 25 项与桌面 106 项通过，Lint 0 错误、117 条警告。[原生 PR 的 Ubuntu JVM、Android Lint 和资源检查](https://github.com/xyu20071224-design/reader/actions/runs/46950574614)通过，云端 Lint 0 错误、128 条警告。
+
 ## 2026-12-01 Android v2.3.4 全屏术语表候选
 
 - 从干净的 `c365b62` 构建，补入书架全屏术语表、分类和别名处理。渲染图覆盖人物、地点与机构、其他术语和待分类四组。

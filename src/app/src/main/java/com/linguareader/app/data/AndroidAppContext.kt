@@ -11,10 +11,10 @@ import java.io.File
  * 桌面端 M2+ 用用户数据目录 + JSON 键值文件实现同一接口。
  */
 class AndroidAppContext(context: Context) : AppContext {
-    private val appContext = context.applicationContext
-
-    override val filesDir: File get() = appContext.filesDir
+    override val filesDir: File = context.filesDir
+    // An Activity normally shares its application's storage. A storage context can select its own.
+    private val storageContext = context.applicationContext?.takeIf { it.filesDir == filesDir } ?: context
 
     override fun prefs(name: String): PreferencesStore =
-        SharedPreferencesStore(appContext.getSharedPreferences(name, Context.MODE_PRIVATE))
+        SharedPreferencesStore(storageContext.getSharedPreferences(name, Context.MODE_PRIVATE))
 }

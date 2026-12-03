@@ -840,6 +840,7 @@
     <string name="sync_server_label">Server address (IPv4)</string>
     <string name="sync_username_label">Username</string>
     <string name="sync_password_label">Password</string>
+    <string name="sync_claim_legacy_library">Assign the previous library and its pending uploads on this device to the account you are signing in to. Available only before that account has its own library.</string>
     <string name="sync_advanced_toggle">Advanced</string>
     <string name="sync_full_url_label">Full server URL (optional, overrides the address above)</string>
     <string name="sync_fingerprint_label">Server certificate SHA-256 fingerprint (required for self-signed)</string>
@@ -852,6 +853,7 @@
     <string name="sync_syncing">Syncing…</string>
     <string name="sync_logged_in">Signed in: %1$s</string>
     <string name="sync_logged_out">Signed out</string>
+    <string name="sync_logout_unconfirmed">Signed out on this device. Server revocation could not be confirmed.</string>
     <string name="sync_done">Sync complete: %1$d uploaded, %2$d downloaded, %3$d pending</string>
     <string name="sync_done_unresolved">Sync complete: %1$d uploaded, %2$d downloaded, %3$d pending, %4$d unresolved</string>
     <string name="sync_failed">Failed: %1$s</string>
@@ -981,7 +983,7 @@
     <string name="packs_remote_fetch_error">Could not load the resource catalog. Please retry later.</string>
     <string name="deletion_sync_capture_failed">Could not persist deletion records; local data was not cleaned: %1$s</string>
     <string name="deletion_sync_saved">Local data for %1$s was cleaned and progress/word deletions were saved. They propagate after sync is enabled; other devices keep the book body.</string>
-    <string name="deletion_sync_server_upgrade">The sync server does not support safe per-book deletion yet. Deletions remain saved locally and were not uploaded. Upgrade the sync server and retry.</string>
+    <string name="deletion_sync_server_upgrade">Upgrade the sync server to support this deletion. The deletion is saved on this device and can be synced after the upgrade.</string>
     <string name="deletion_sync_state_unreadable">Sync state could not be read. The original files and previous details were preserved: %1$s</string>
     <string name="review_schedule_heading">When to review</string>
     <string name="reading_all_books">Applies to all books</string>

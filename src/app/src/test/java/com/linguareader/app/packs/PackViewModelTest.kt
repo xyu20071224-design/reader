@@ -7,7 +7,16 @@ import android.os.Looper
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.linguareader.app.AppViewModel
+import com.linguareader.app.data.AndroidAppContext
+import com.linguareader.app.data.LibraryRepository
 import com.linguareader.app.data.WordLookup
+import com.linguareader.shared.data.LibraryRepository as SharedLibraryRepository
+import com.linguareader.shared.data.VocabularyRepository
+import com.linguareader.shared.sync.AccountSyncSession
+import com.linguareader.shared.sync.HttpSyncApi
+import com.linguareader.shared.sync.InMemorySecretStore
+import com.linguareader.shared.sync.SyncApi
+import com.linguareader.shared.sync.SyncSettings
 import com.linguareader.shared.importer.ImportSupport
 import com.linguareader.shared.packs.BundleMember
 import com.linguareader.shared.packs.PackFileEntry
@@ -72,6 +81,44 @@ class PackViewModelTest {
             Thread.sleep(10)
         }
         assertTrue(description, condition())
+    }
+
+    @Test fun switchingLibrariesRefreshesAudioBookTitlesAndDiscardsChapterTargets() = runBlocking {
+        val context = AndroidAppContext(app)
+        val library = SharedLibraryRepository(context)
+        val accounts = AccountSyncSession(library.profiles, context.prefs(SyncSettings.PREFS_NAME),
+            InMemorySecretStore(), library, VocabularyRepository(context)) { settings ->
+            object : SyncApi by HttpSyncApi(settings.serverUrl) {
+                override suspend fun login(username: String, password: String) = "token-$username"
+            }
+        }
+        val first = SyncSettings(serverUrl = "http://127.0.0.1", username = "first")
+        accounts.login(first, "fixture")
+        val book = OfflinePackDemo.install(app, LibraryRepository(app), PackRepository(app))
+        val vm = AppViewModel(app)
+        fun audio() = vm.state.value.packs.items.singleOrNull { it.audio?.bookId == book.id }?.audio
+        try {
+            await("First account's audio book") { audio()?.bookTitle == book.title }
+            assertTrue(vm.openPackChapter(book, 0))
+            assertEquals(book.id to 0, vm.packReaderTarget.value)
+            vm.refreshPacks()
+
+            accounts.login(first.copy(username = "second"), "fixture")
+            vm.onLibraryProfileChanged()
+            assertNull(vm.packReaderTarget.value)
+            assertNull(audio()?.bookTitle)
+            await("Installed pack remains available without the first account's book") { audio() != null }
+            assertNull(audio()?.bookTitle)
+            assertFalse(vm.openPackChapter(book, 0))
+            assertNull(vm.state.value.currentBook)
+            assertNull(vm.packReaderTarget.value)
+
+            accounts.login(first, "fixture")
+            vm.onLibraryProfileChanged()
+            await("Returning to the first account restores the book title") { audio()?.bookTitle == book.title }
+        } finally {
+            vm.viewModelScope.cancel()
+        }
     }
 
     @Test fun partialBundleRefreshesLookupAndList() = runBlocking {

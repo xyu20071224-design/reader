@@ -1,7 +1,11 @@
 package com.linguareader.shared.data
 
 import com.linguareader.shared.app.AppContext
+import com.linguareader.shared.sync.SyncProfiles
 import com.linguareader.shared.ai.AiLookupResult
+import com.linguareader.shared.sync.DeletionFacts
+import com.linguareader.shared.sync.SyncCollections
+import com.linguareader.shared.sync.SyncPayloadCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -15,8 +19,9 @@ class VocabularyRepository(
     private val appContext: AppContext,
     private val replaceDeletionFile: (File, File) -> Unit = BookDeletionPaths::replaceFileAtomically
 ) : BookScopedStore {
-    private val vocabularyFile = File(appContext.filesDir, "vocabulary.json")
-    private val mutex = RepositoryFileLocks.forFile(vocabularyFile)
+    private val profiles = SyncProfiles.forFiles(appContext.filesDir)
+    private val vocabularyFile get() = File(profiles.dataDir, "vocabulary.json")
+    private val mutex = profiles.vocabularyLock
 
     suspend fun load(): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock { read() }
@@ -56,6 +61,7 @@ class VocabularyRepository(
         aiResult: AiLookupResult? = null
     ): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock {
+            profiles.requireActiveBook(book)
             val current = read()
             val headword = entry.matchedPhrase ?: entry.headword
             val id = headword.lowercase(Locale.ROOT)
@@ -84,7 +90,12 @@ class VocabularyRepository(
                 // 同步冲突裁决的版本戳：本次保存的时间。
                 updatedAt = now
             )
-            val updated = current.filterNot { it.id == id } + saved
+            val state = profiles.activeState()
+            val record = SyncPayloadCodec.savedWordRecord(saved)
+            val lastDelete = state.readDeletionFacts().filter { DeletionFacts.applies(it, record) }.maxOfOrNull { it.updatedAt } ?: 0L
+            val previousVersion = maxOf(existing?.updatedAt ?: 0L, existing?.addedAt ?: 0L,
+                state.readSynced()[record.key] ?: 0L, lastDelete)
+            val updated = current.filterNot { it.id == id } + saved.copy(updatedAt = nextVersion(now, previousVersion))
             write(updated)
             sorted(updated)
         }
@@ -113,7 +124,8 @@ class VocabularyRepository(
                         .distinctBy(::surfaceKey)
                     if (newForms.isEmpty()) old else {
                         changed = true
-                        old.copy(surfaceForms = mergeSurfaceForms(old.headword, old.surfaceForms, newForms), updatedAt = now)
+                        old.copy(surfaceForms = mergeSurfaceForms(old.headword, old.surfaceForms, newForms),
+                            updatedAt = nextVersion(now, maxOf(old.updatedAt, old.addedAt)))
                     }
                 }
                 if (changed) write(updated)
@@ -175,10 +187,27 @@ class VocabularyRepository(
         }
     }
 
-    suspend fun remove(id: String): List<SavedWord> = withContext(Dispatchers.IO) {
+    suspend fun remove(id: String, expected: SavedWord? = null): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val updated = read().filterNot { it.id == id }
-            write(updated)
+            val current = readForDeletion()
+            val word = current.firstOrNull { it.id == id } ?: return@withLock sorted(current)
+            check(expected == null || expected == word) { "Vocabulary card changed before removal" }
+            val state = profiles.activeState()
+            val record = SyncPayloadCodec.savedWordRecord(word)
+            val bookId = DeletionFacts.bookId(record)
+            val pending = state.readOutbox().firstOrNull { it.key == record.key && DeletionFacts.bookId(it) == bookId }
+            val version = maxOf(record.updatedAt, pending?.updatedAt ?: 0L)
+            val updated = current.filterNot { it.id == id }
+            val temp = File(vocabularyFile.parentFile, vocabularyFile.name + ".tmp")
+            writeForDeletion(updated, temp) {
+                if (!DeletionFacts.blocked(record.copy(updatedAt = version), state.readDeletionFacts())) {
+                    val cutoff = maxOf(System.currentTimeMillis(), version)
+                    val deletion = DeletionFacts.create(SyncCollections.VOCABULARY, id, bookId, 0L, cutoff)
+                    // Prepare the replacement first. Persist the barrier before committing the removal.
+                    // enqueue also drops stale live records without changing a pending whole-book cutoff.
+                    state.enqueue(listOf(deletion))
+                }
+            }
             sorted(updated)
         }
     }
@@ -188,12 +217,18 @@ class VocabularyRepository(
             mutex.withLock {
                 val now = System.currentTimeMillis()
                 val updated = read().map {
-                    if (it.id == id) ReviewScheduler.reviewed(it, remembered, now, pace) else it
+                    if (it.id == id) ReviewScheduler.reviewed(it, remembered, now, pace)
+                        .copy(updatedAt = nextVersion(now, maxOf(it.updatedAt, it.addedAt))) else it
                 }
                 write(updated)
                 sorted(updated)
             }
         }
+
+    private fun nextVersion(now: Long, previous: Long): Long {
+        check(previous < Long.MAX_VALUE) { "Vocabulary version exhausted" }
+        return maxOf(now, previous + 1)
+    }
 
     private fun read(): List<SavedWord> {
         if (!vocabularyFile.exists()) return emptyList()
@@ -209,13 +244,17 @@ class VocabularyRepository(
         return (0 until array.length()).map { SavedWord.fromJson(array.getJSONObject(it)) }
     }
 
-    private fun writeForDeletion(words: List<SavedWord>) {
-        val temp = File.createTempFile("vocabulary-deletion-", ".tmp", vocabularyFile.parentFile)
+    private fun writeForDeletion(
+        words: List<SavedWord>,
+        temp: File = File.createTempFile("vocabulary-deletion-", ".tmp", vocabularyFile.parentFile),
+        beforeReplace: () -> Unit = {}
+    ) {
         try {
             temp.writeText(JSONArray().apply { words.forEach { put(it.toJson()) } }.toString())
+            beforeReplace()
             replaceDeletionFile(temp, vocabularyFile)
         } finally {
-            temp.delete()
+            if (temp.isFile) temp.delete()
         }
     }
 
