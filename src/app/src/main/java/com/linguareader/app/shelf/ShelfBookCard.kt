@@ -85,7 +85,8 @@ internal fun ShelfBookCard(
     onGlossary: () -> Unit,
     onManageRoster: () -> Unit,
     onTranslation: () -> Unit,
-    onLongPressDelete: () -> Unit
+    onLongPressDelete: () -> Unit,
+    onOpenAudio: (() -> Unit)? = null
 ) {
     // 书卡是本屏最密的区域：书封 + 标题 + 作者/进度 + 至多三条状态徽章 + 两行操作按钮。
     val t = LocalDesignTokens.current
@@ -252,6 +253,14 @@ internal fun ShelfBookCard(
             }
         }
         FlowRow(modifier = Modifier.fillMaxWidth()) {
+            onOpenAudio?.let {
+                ShelfCardAction(
+                    icon = Icons.AutoMirrored.Filled.MenuBook,
+                    text = stringResource(R.string.pack_book_audio),
+                    tint = t.colors.accent,
+                    onClick = it
+                )
+            }
             ShelfCardAction(
                 icon = Icons.AutoMirrored.Filled.MenuBook,
                 text = stringResource(R.string.shelf_glossary),

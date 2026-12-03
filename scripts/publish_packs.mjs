@@ -21,6 +21,7 @@ const id = value => typeof value === 'string' && packIdPattern.test(value);
 const version = value => typeof value === 'string' && versionPattern.test(value);
 const type = value => typeof value === 'string' && Object.hasOwn(limits,value);
 const text = value => typeof value === 'string' && value.trim().length > 0;
+const bookId = value => text(value) && value.length <= 256;
 const hashText = value => crypto.createHash('sha256').update(value).digest('hex');
 
 // JSON.parse alone silently accepts duplicate fields, unlike the installation parser.
@@ -102,7 +103,7 @@ function validateManifest(m, actual) {
     for(const member of m.bundle.members) {requireThat(object(member)&&['dictionary','voice','audio'].includes(member.type)&&id(member.packId)&&version(member.version)&&!ids.has(member.packId)&&!paths.has(member.path),'Invalid or duplicate bundle member');ref(member.path);requireThat(member.path.endsWith('.lrpack'),'Bundle member is not an lrpack');ids.add(member.packId);paths.add(member.path);}
   }
   if(m.type==='audio') {
-    const a=m.audio;requireThat(object(a)&&text(a.bookId)&&a.bookId===a.bookId.trim()&&text(a.engineTag)&&a.engineTag===a.engineTag.trim()&&text(a.voice)&&a.voice===a.voice.trim()&&a.pipelineVersion===AUDIO_PIPELINE_VERSION&&Array.isArray(a.chapters)&&a.chapters.length>0,'Invalid audio payload/pipeline');
+    const a=m.audio;requireThat(object(a)&&bookId(a.bookId)&&a.bookId===a.bookId.trim()&&text(a.engineTag)&&a.engineTag===a.engineTag.trim()&&text(a.voice)&&a.voice===a.voice.trim()&&a.pipelineVersion===AUDIO_PIPELINE_VERSION&&Array.isArray(a.chapters)&&a.chapters.length>0,'Invalid audio payload/pipeline');
     const voice=(!a.voice || ['.','..'].includes(a.voice) || /[\\/\0]/.test(a.voice))?'h-'+hashText(a.voice).slice(0,16):a.voice;
     const segment='e'+hashText(a.engineTag).slice(0,8)+'~v'+a.pipelineVersion+'~'+voice;
     const grouped=new Map();
@@ -135,6 +136,7 @@ export function validateCatalog(catalog) {
   const identities=new Set(),ids=new Set();
   for(const p of catalog.packs) {
     requireThat(object(p)&&id(p.packId)&&version(p.version)&&type(p.type)&&namePattern.test(p.name)&&integer(p.bytes,1,limits[p.type][0])&&shaPattern.test(p.sha256)&&integer(p.minAppVersion,0,2147483647),'Invalid catalogue entry');
+    requireThat(!Object.hasOwn(p, 'bookId') || (p.type === 'audio' && bookId(p.bookId)), 'Invalid catalogue bookId');
     requireThat(!ids.has(p.packId),'Duplicate catalogue packId');ids.add(p.packId);identities.add(p.packId+'@'+p.version);
     requireThat(Array.isArray(p.urls)&&p.urls.length>=1&&p.urls.length<=5,'Invalid mirrors');
     for(const value of p.urls){requireThat(typeof value==='string'&&!/[\x00-\x20\x7f]/.test(value),'Invalid URL');const u=new URL(value);requireThat(u.protocol==='https:'&&!u.username&&!u.password&&!u.hash,'Invalid HTTPS URL');}
@@ -167,7 +169,9 @@ export async function publish({root,baseUrl=DEFAULT_BASE_URL,packs}) {
         const name=path.basename(source);requireThat(namePattern.test(name),'Invalid lrpack filename');regular(source);
         const snapshot=path.join(staging,i+'.lrpack');fs.copyFileSync(source,snapshot,fs.constants.COPYFILE_EXCL);
         const m=inspectPack(snapshot),sha256=await digest(snapshot),bytes=fs.statSync(snapshot).size;
-        const p={packId:m.packId,version:m.version,type:m.type,name,minAppVersion:m.minAppVersion,bytes,sha256,urls:[`${origin}/packs/files/${sha256}/${name}`]};remember(p);entries.push({snapshot,p});
+        const p={packId:m.packId,version:m.version,type:m.type,name,minAppVersion:m.minAppVersion,bytes,sha256,urls:[`${origin}/packs/files/${sha256}/${name}`]};
+        if (m.type === 'audio') p.bookId = m.audio.bookId;
+        remember(p);entries.push({snapshot,p});
       }
       requireThat(new Set(entries.map(x=>x.p.packId)).size===entries.length,'一次发布不能包含相同 packId');
       const result={...catalog,publishedVersions:history,packs:catalog.packs.filter(p=>!entries.some(x=>x.p.packId===p.packId)).concat(entries.map(x=>x.p)).sort((a,b)=>a.packId.localeCompare(b.packId))};
@@ -176,7 +180,7 @@ export async function publish({root,baseUrl=DEFAULT_BASE_URL,packs}) {
         const targetDir=safeDirectory(path.join(directory,'files',p.sha256)),target=path.join(targetDir,p.name);
         if(fs.existsSync(target)){await verifiedObject(directory,p);continue;}
         const temp=path.join(targetDir,'.'+crypto.randomUUID()+'.tmp');
-        try {fs.copyFileSync(snapshot,temp,fs.constants.COPYFILE_EXCL);const fd=fs.openSync(temp,'r');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}requireThat(await digest(temp)===p.sha256,'Copy checksum mismatch');fs.renameSync(temp,target);syncDirectory(targetDir);}
+        try {fs.copyFileSync(snapshot,temp,fs.constants.COPYFILE_EXCL);const fd=fs.openSync(temp,process.platform==='win32'?'r+':'r');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}requireThat(await digest(temp)===p.sha256,'Copy checksum mismatch');fs.renameSync(temp,target);syncDirectory(targetDir);}
         finally{if(fs.existsSync(temp))fs.unlinkSync(temp);}
       }
       if(JSON.stringify({...catalog,updatedAt:undefined})===JSON.stringify({...result,updatedAt:undefined}))return catalog;

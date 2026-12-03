@@ -50,6 +50,9 @@ import com.linguareader.app.data.LibraryRepository
 import com.linguareader.app.data.SavedWord
 import com.linguareader.app.data.VocabularyRepository
 import com.linguareader.app.data.WordLookup
+import com.linguareader.app.packs.OfflinePackDemo
+import com.linguareader.app.packs.PackInstallOutcome
+import com.linguareader.app.packs.offlineAudioCoverage
 import com.linguareader.app.packs.LoadWarning
 import com.linguareader.app.packs.PackRepository
 import com.linguareader.app.packs.PackUiItem
@@ -219,6 +222,7 @@ data class AppUiState(
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val bookFiles = com.linguareader.app.data.BookProfileFiles(application)
+    private val libraryProfiles = com.linguareader.shared.sync.SyncProfiles.forFiles(application.filesDir)
     private val library = LibraryRepository(application)
     /** 资源包（词典/音频/音色）：安装、登记表、当前词典包。 */
     private val packs = PackRepository(application)
@@ -263,22 +267,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 this@AppViewModel.refresh()
             }
 
-            override fun onProfileChanged() {
-                libraryGeneration++
-                storageReportDir = null
-                application.stopService(android.content.Intent(application, com.linguareader.app.tts.TtsPlaybackService::class.java))
-                mutableState.value.books.forEach(translationCoordinator::cancelForBookDeletion)
-                translationCoordinator.cancelManualExport()
-                loadedContextGlossaries.clear()
-                mutableState.update { it.copy(
-                    currentBook = null, books = emptyList(), savedWords = emptyList(),
-                    aiStatuses = emptyMap(), outdatedTranslations = emptySet(), attachingTranslation = emptySet(),
-                    aiTranslationProgress = emptyMap(), aiTranslationPrepare = null, manualTranslationPrepare = null,
-                    manualImportRejected = null, launchPrompt = null, storage = null, storageScanning = false,
-                    notice = null, message = null
-                ) }
-                refreshLibrary()
-            }
+            override fun onProfileChanged() = onLibraryProfileChanged()
         }
     )
 
@@ -350,6 +339,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         RemotePacksRepository.CatalogServer(BuildConfig.VERSION_CODE)
     )
     private var packRefreshJob: Job? = null
+    private val mutablePackDialog = MutableStateFlow(PackDialogState())
+    internal val packDialog = mutablePackDialog.asStateFlow()
+    private var packPreviewRequest = 0
+    private val mutablePackReaderTarget = MutableStateFlow<Pair<String, Int>?>(null)
+    internal val packReaderTarget = mutablePackReaderTarget.asStateFlow()
+
+    internal fun openPackChapter(book: Book, index: Int): Boolean {
+        val owner = libraryProfiles.dataDirForBook(book)
+        if (owner != null && owner != libraryProfiles.dataDir) return false
+        mutablePackReaderTarget.value = book.id to index
+        if (mutableState.value.currentBook?.id != book.id) openBook(book)
+        return true
+    }
+
+    internal fun receivedPackChapter(target: Pair<String, Int>) {
+        mutablePackReaderTarget.compareAndSet(target, null)
+    }
     private val releaseSourceVersion = java.util.concurrent.atomic.AtomicLong()
     private val releaseHistoryRepository = AppReleaseHistoryRepository(application, updateRepository,
         BuildReleaseIdentity(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
@@ -418,6 +424,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         refreshPacks()
         // 同步明细：冷启动构建一次（纯本地，未登录也不出网）。
         refreshSyncDetail()
+    }
+
+    internal fun onLibraryProfileChanged() {
+        libraryGeneration++
+        storageReportDir = null
+        mutablePackReaderTarget.value = null
+        val context = getApplication<Application>()
+        context.stopService(android.content.Intent(context, com.linguareader.app.tts.TtsPlaybackService::class.java))
+        mutableState.value.books.forEach(translationCoordinator::cancelForBookDeletion)
+        translationCoordinator.cancelManualExport()
+        loadedContextGlossaries.clear()
+        mutableState.update { it.copy(
+            currentBook = null, books = emptyList(), savedWords = emptyList(), packs = it.packs.copy(items = emptyList()),
+            aiStatuses = emptyMap(), outdatedTranslations = emptySet(), attachingTranslation = emptySet(),
+            aiTranslationProgress = emptyMap(), aiTranslationPrepare = null, manualTranslationPrepare = null,
+            manualImportRejected = null, launchPrompt = null, storage = null, storageScanning = false,
+            notice = null, message = null
+        ) }
+        refresh()
+        refreshPacks()
     }
 
     fun refresh() {
@@ -620,6 +646,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 重读登记表并刷新资源包列表（打开页面、安装/卸载/切换后调用）。 */
     fun refreshPacks() {
+        val owner = libraryProfiles.dataDir
         packRefreshJob?.cancel()
         packRefreshJob = viewModelScope.launch {
             val snapshot = withContext(Dispatchers.IO) {
@@ -644,14 +671,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     totalBytes = packs.totalBytes(),
                     // 7-9：把未登记目录与 .tmp 残留一并带出去，供包列表页显式列出 + 清理。
                     residuals = packs.residuals(),
+                    unrecovered = registry.unrecovered,
                     loadWarning = warning
                 )
             }
+            if (owner != libraryProfiles.dataDir) return@launch
             mutableState.value = mutableState.value.copy(
                 packs = mutableState.value.packs.copy(
                     items = snapshot.items,
                     totalBytes = snapshot.totalBytes,
                     residuals = snapshot.residuals,
+                    unrecovered = snapshot.unrecovered,
                     loadWarning = snapshot.loadWarning
                 )
             )
@@ -664,31 +694,157 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * 失败走**对话框**（message）而不是 Snackbar：装包失败的原因（哈希不符、版本过高、
      * 路径穿越）用户需要看清并据此换文件，一次性提示会被忽略。
      */
-    fun installPack(uri: Uri) {
-        if (mutableState.value.packs.installing) return
-        mutableState.update { it.copy(packs = it.packs.copy(installing = true)) }
+    internal fun previewPack(uri: Uri) {
+        if (mutableState.value.packs.installing || mutablePackDialog.value.preview != null) return
+        val request = ++packPreviewRequest
+        setPackBusy(true)
+        mutablePackDialog.update { it.copy(error = null) }
         viewModelScope.launch {
             try {
-                val installed = withContext(Dispatchers.IO) { packs.install(uri) }
-                mutableState.update { it.copy(
-                    notice = string(R.string.packs_installed, installed.nameZh.ifBlank { installed.nameEn }),
-                    noticeTone = StatusTone.SUCCESS
-                ) }
+                val preview = packs.preview(uri)
+                if (request == packPreviewRequest) {
+                    mutablePackDialog.update { it.copy(preview = preview) }
+                } else withContext(Dispatchers.IO) { preview.close() }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
-                mutableState.update { it.copy(
-                    message = error.message ?: string(R.string.packs_install_failed),
-                    messageTitle = string(R.string.packs_install_failed_title)
-                ) }
+                if (request == packPreviewRequest) packError(error)
+            } finally { setPackBusy(false) }
+        }
+    }
+
+    internal fun discardPackPreview() {
+        packPreviewRequest++
+        val preview = mutablePackDialog.value.preview ?: return
+        mutablePackDialog.update { it.copy(preview = null) }
+        viewModelScope.launch(Dispatchers.IO) { preview.close() }
+    }
+
+    internal fun dismissPackCenter() {
+        discardPackPreview()
+        cancelRemotePacks()
+        mutablePackDialog.update { it.copy(error = null) }
+    }
+
+    override fun onCleared() {
+        mutablePackDialog.value.preview?.close()
+        super.onCleared()
+    }
+
+    internal fun confirmPackPreview() {
+        val preview = mutablePackDialog.value.preview ?: return
+        if (mutableState.value.packs.installing) return
+        mutablePackDialog.update { it.copy(preview = null) }
+        runPackInstall {
+            try { packs.installDetailed(preview.source) }
+            finally { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { preview.close() } }
+        }
+    }
+
+    fun installPack(uri: Uri) = runPackInstall { packs.installDetailed(uri) }
+
+    internal fun retryPackMembers() {
+        val previous = mutablePackDialog.value.outcome ?: return
+        if (previous.failedMembers.isNotEmpty()) runPackInstall { packs.retryFailedMembers(previous) }
+    }
+
+    private fun runPackInstall(action: suspend () -> PackInstallOutcome) {
+        if (mutableState.value.packs.installing) return
+        setPackBusy(true)
+        mutablePackDialog.update { it.copy(error = null) }
+        viewModelScope.launch {
+            try {
+                val outcome = action()
+                mutablePackDialog.update { it.copy(outcome = outcome) }
+                if (outcome.failedMembers.isEmpty()) {
+                    mutableState.update { it.copy(
+                        notice = string(R.string.packs_installed, outcome.installed.nameZh.ifBlank { outcome.installed.nameEn }),
+                        noticeTone = StatusTone.SUCCESS
+                    ) }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                packError(error)
             } finally {
-                // A bundle may install a dictionary even when another member fails.
-                dictionary.invalidate()
-                translationRepository.invalidateDictionary()
-                com.linguareader.app.tts.TtsPlaybackController.onVoiceResourcesChanged()
-                mutableState.update { it.copy(packs = it.packs.copy(installing = false)) }
+                // A partially installed bundle can still have replaced the active dictionary.
+                invalidatePackConsumers()
+                setPackBusy(false)
                 refreshPacks()
             }
         }
+    }
+
+    private fun setPackBusy(busy: Boolean) =
+        mutableState.update { it.copy(packs = it.packs.copy(installing = busy)) }
+
+    internal fun clearPackError() { mutablePackDialog.update { it.copy(error = null) } }
+
+    private fun packError(error: Exception) {
+        mutablePackDialog.update { it.copy(error = error.message ?: string(R.string.packs_install_failed)) }
+    }
+
+    private fun invalidatePackConsumers() {
+        dictionary.invalidate()
+        translationRepository.invalidateDictionary()
+        TtsPlaybackController.onVoiceResourcesChanged()
+    }
+
+    internal fun repairPackRegistry() {
+        if (mutableState.value.packs.installing) return
+        setPackBusy(true)
+        viewModelScope.launch {
+            try {
+                val recovered = packs.repairRegistry()
+                mutablePackDialog.update { it.copy(error = null, recovered = recovered) }
+                invalidatePackConsumers()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { packError(error) }
+            finally { setPackBusy(false); refreshPacks() }
+        }
+    }
+
+    internal fun startPackDemo(onReady: (Book) -> Unit) {
+        if (mutableState.value.packs.installing) return
+        val generation = libraryGeneration
+        val owner = libraryProfiles.dataDir
+        val request = ++packPreviewRequest
+        setPackBusy(true)
+        mutablePackDialog.update { it.copy(error = null) }
+        viewModelScope.launch {
+            try {
+                val book = libraryProfiles.withSelectedLibrary(owner) {
+                    OfflinePackDemo.install(getApplication(), library, packs)
+                }
+                if (generation == libraryGeneration && owner == libraryProfiles.dataDir) {
+                    refresh()
+                    refreshPacks()
+                    if (packPreviewRequest == request) onReady(book)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                if (generation == libraryGeneration && owner == libraryProfiles.dataDir) packError(error)
+            } finally { setPackBusy(false) }
+        }
+    }
+
+    internal suspend fun packAudioCoverage(book: Book) =
+        withContext(Dispatchers.IO) { packs.offlineAudioCoverage(book) }
+
+    internal fun showBundleMembers(packId: String) {
+        viewModelScope.launch {
+            val details = withContext(Dispatchers.IO) { packs.bundleOutcome(packId) }
+            mutablePackDialog.update { it.copy(outcome = details) }
+        }
+    }
+
+    internal suspend fun tryPackWord(packId: String?, word: String): String? = withContext(Dispatchers.IO) {
+        val source = if (packId == null) packs.dictionarySource()
+            else packs.registry().byId(packId)?.dictionaryFile(packs.packsRoot) ?: return@withContext null
+        val trial = DictionaryRepository(getApplication()) { source }
+        try {
+            val entry = trial.lookup(WordLookup(word, word, word, 0, 0f, 0f)).entry
+            entry?.senses?.joinToString("\n") { it.text }?.takeIf { it.isNotBlank() }
+                ?: entry?.definitions?.joinToString("\n")?.takeIf { it.isNotBlank() }
+        } finally { trial.invalidate() }
     }
 
     /** 切换当前词典包；[packId] 为 null = 恢复内置词典。 */
@@ -801,7 +957,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             mutableState.update { it.copy(packs = it.packs.copy(remote = it.packs.remote.copy(
                 downloading = null, downloadPercent = null, error = outcome.exceptionOrNull()?.message
             ))) }
-            outcome.getOrNull()?.let { file -> installPack(Uri.fromFile(file)) }
+            outcome.getOrNull()?.let { file -> previewPack(Uri.fromFile(file)) }
         }
     }
 

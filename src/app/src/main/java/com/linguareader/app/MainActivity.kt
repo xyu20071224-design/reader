@@ -157,6 +157,8 @@ private fun LinguaReaderApp(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val releaseHistory by viewModel.releaseHistory.collectAsStateWithLifecycle()
+    var packFocus by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<PackFocus?>(null) }
+    var packBookId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val currentBook = state.currentBook
     var speechFailure by remember { mutableStateOf<SingleWordSpeaker.Failure?>(null) }
     val speak = rememberEnglishSpeaker { speechFailure = it }
@@ -217,17 +219,24 @@ private fun LinguaReaderApp(
         // 在此之前屏幕切换是 `if (currentBook == null)` 一个隐式布尔。现在走 Route：
         // 加新屏幕时 `Route.key` 的 when 会编译失败，强制作者表态由哪屏画
         // （见 NavHostLite.kt 的 RouteKey）。**两屏的渲染内容与接线逐字未改。**
-        val screens = remember(viewModel, speak, state, releaseHistory, uiAnimSpeed) {
+        val screens = remember(viewModel, speak, state, releaseHistory, uiAnimSpeed, packFocus) {
             screenRegistry {
                 screen(RouteKey.BOOKSHELF) {
                 BookshelfScreen(
                     state = state,
                     onReaderThemeChanged = onReaderThemeChanged,
-                    onLoadRemotePacks = viewModel::loadRemotePacks,
-                    onInstallRemotePack = viewModel::installRemotePack,
-                    onCancelRemotePacks = viewModel::cancelRemotePacks,
                     onImport = viewModel::importBook,
                     onOpen = viewModel::openBook,
+                    resourceSettingsContent = { dismiss ->
+                        PackCenter(viewModel, state, PackFocus.ALL, null) {
+                            viewModel.dismissPackCenter()
+                            dismiss()
+                        }
+                    },
+                    onOpenResources = { book ->
+                        packBookId = book?.id
+                        packFocus = if (book == null) PackFocus.ALL else PackFocus.BOOK
+                    },
                     onDelete = viewModel::deleteBook,
                     onAttachTranslation = viewModel::attachTranslation,
                     onDetachTranslation = viewModel::detachTranslation,
@@ -247,11 +256,6 @@ private fun LinguaReaderApp(
                     onAiSettingsChange = viewModel::setAiSettings,
                     onRefreshStorage = viewModel::refreshStorageReport,
                     onCleanOrphans = viewModel::deleteOrphans,
-                    onCleanPackResiduals = viewModel::cleanPackResiduals,
-                    onInstallPack = viewModel::installPack,
-                    onSetActiveDictionary = viewModel::setActiveDictionary,
-                    onUninstallPack = viewModel::uninstallPack,
-                    onVerifyPack = viewModel::verifyPack,
                     onLoadGlossary = viewModel::glossary,
                     onAddGlossary = viewModel::addGlossaryEntry,
                     onUpdateGlossary = viewModel::updateGlossaryEntry,
@@ -305,6 +309,11 @@ private fun LinguaReaderApp(
                     onRemindersChange = viewModel::setReminders,
                     onSpeak = speak,
                     onClose = viewModel::closeBook,
+                    packCenterOpen = packFocus != null,
+                    onOpenResources = { focus ->
+                        packBookId = book.id
+                        packFocus = focus
+                    },
                     onAppearanceChanged = onReaderThemeChanged
                 )
                 }
@@ -319,6 +328,13 @@ private fun LinguaReaderApp(
             // 也必须立即显示书架，不能拿上一帧的 Reader 路由渲染本帧的空书籍。
             route = desiredRoute
         )
+    }
+
+    packFocus?.let { focus ->
+        PackCenter(viewModel, state, focus, packBookId) {
+            viewModel.dismissPackCenter()
+            packFocus = null
+        }
     }
 
     // Keep pronunciation failures above lookup/review dialogs; the global Snackbar is behind them.

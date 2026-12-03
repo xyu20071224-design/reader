@@ -62,7 +62,8 @@ internal fun ReaderContentsSheet(
     currentChapter: Int,
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
-    onSelectSection: (Int, String) -> Unit = { i, _ -> onSelect(i) }
+    onSelectSection: (Int, String) -> Unit = { i, _ -> onSelect(i) },
+    onOpenAudio: (() -> Unit)? = null
 ) {
     LinguaSheet(
         onDismiss = onDismiss,
@@ -71,6 +72,7 @@ internal fun ReaderContentsSheet(
         // 否则标题与列表之间会多出一份 spacing.m。
         contentArrangement = Arrangement.Top
     ) {
+        onOpenAudio?.let { com.linguareader.app.components.LinguaTextButton(stringResource(R.string.pack_book_audio), onClick = it) }
         ContentsBody(
             book = book,
             currentChapter = currentChapter,

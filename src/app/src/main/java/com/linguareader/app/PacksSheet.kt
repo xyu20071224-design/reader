@@ -82,7 +82,12 @@ internal fun PacksSheet(
     onCancelRemotePacks: () -> Unit,
     ubuntuMirrorEnabled: Boolean,
     onOpenDownloadSource: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    introduction: @Composable () -> Unit = {},
+    onUse: ((PackUiItem) -> Unit)? = null,
+    emptyLabel: Int = R.string.packs_empty,
+    showBookCompatibility: Boolean = false,
+    allInstalled: List<PackUiItem> = state.items
 ) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onInstall(uri)
@@ -105,7 +110,12 @@ internal fun PacksSheet(
             onInstallRemotePack = onInstallRemotePack,
             onCancelRemotePacks = onCancelRemotePacks,
             ubuntuMirrorEnabled = ubuntuMirrorEnabled,
-            onOpenDownloadSource = onOpenDownloadSource
+            onOpenDownloadSource = onOpenDownloadSource,
+            introduction = introduction,
+            emptyLabel = emptyLabel,
+            showBookCompatibility = showBookCompatibility,
+            allInstalled = allInstalled,
+            onUse = onUse
         )
     }
 
@@ -143,8 +153,14 @@ internal fun PacksContent(
     onInstallRemotePack: (RemotePack) -> Unit,
     onCancelRemotePacks: () -> Unit = {},
     ubuntuMirrorEnabled: Boolean = false,
-    onOpenDownloadSource: () -> Unit = {}
+    onOpenDownloadSource: () -> Unit = {},
+    introduction: @Composable () -> Unit = {},
+    onUse: ((PackUiItem) -> Unit)? = null,
+    emptyLabel: Int = R.string.packs_empty,
+    showBookCompatibility: Boolean = false,
+    allInstalled: List<PackUiItem> = state.items
 ) {
+    val installedVersions = remember(allInstalled) { allInstalled.associate { it.packId to it.version } }
     val t = LocalDesignTokens.current
 
     // 这一屏的内容在 891dp 高的手机上远超一屏（四个分区 + 远端列表 + 残留），
@@ -179,6 +195,7 @@ internal fun PacksContent(
         }
         Spacer(Modifier.height(PacksHeaderGap))
 
+        introduction()
         state.loadWarning?.let { warning ->
             Text(
                 text = stringResource(
@@ -195,7 +212,7 @@ internal fun PacksContent(
 
         if (state.items.isEmpty()) {
             Text(
-                text = stringResource(R.string.packs_empty),
+                text = stringResource(emptyLabel),
                 style = t.typography.body,
                 color = t.colors.inkSoft
             )
@@ -219,7 +236,7 @@ internal fun PacksContent(
 
         // 7-9：未登记目录 / .tmp 残留 —— 它们已计入上方「磁盘实测」占用，
         // 但不在包列表里，用户看得到占用却找不到可删的东西。这里显式列出 + 给清理入口。
-        if (state.residuals.isNotEmpty()) {
+        if (state.residuals.isNotEmpty() && state.loadWarning != LoadWarning.REGISTRY_DAMAGED) {
             SectionHeader(text = stringResource(R.string.packs_residuals_title))
             Text(
                 text = stringResource(
@@ -292,10 +309,27 @@ internal fun PacksContent(
             )
         }
         state.remote.assets.forEach { asset ->
+            val localVersion = asset.packId?.let(installedVersions::get)
+            val installed = localVersion != null && localVersion == asset.version
             Spacer(Modifier.height(t.spacing.s))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(text = asset.name, style = t.typography.body, color = t.colors.ink)
+                    Text(text = asset.packId?.let { id -> "$id · ${asset.version}" } ?: asset.name,
+                        style = t.typography.body, color = t.colors.ink)
+                    if (installed) {
+                        StatusChip(text = stringResource(R.string.pack_remote_installed_version), tone = StatusChipTone.SUCCESS)
+                    }
+                    if (onUse != null) {
+                        if (asset.packId != null) Text(asset.name, style = t.typography.label)
+                        asset.type?.let { Text(stringResource(packTypeLabel(it)), style = t.typography.label) }
+                        if (showBookCompatibility) {
+                            Text(stringResource(if (asset.bookId == null) R.string.pack_check_book_preview else R.string.pack_matches_book),
+                                style = t.typography.caption)
+                        }
+                        if (asset.packId == "ecdict") {
+                            Text(stringResource(R.string.pack_ecdict_about), style = t.typography.caption)
+                        }
+                    }
                     if (asset.bytes > 0) {
                         Text(
                             text = formatStorageBytes(asset.bytes),
@@ -312,10 +346,11 @@ internal fun PacksContent(
                 }
                 LinguaTextButton(
                     text = stringResource(
-                        if (state.remote.downloading == asset.name) {
-                            R.string.packs_remote_downloading
-                        } else {
-                            R.string.packs_remote_download
+                        when {
+                            state.remote.downloading == asset.name -> R.string.packs_remote_downloading
+                            installed -> R.string.pack_remote_redownload
+                            onUse != null -> R.string.pack_download_preview
+                            else -> R.string.packs_remote_download
                         }
                     ),
                     onClick = { onInstallRemotePack(asset) },
@@ -333,7 +368,7 @@ internal fun PacksContent(
         if (dictionary.isNotEmpty()) {
             SectionHeader(text = stringResource(R.string.packs_section_dictionary))
             dictionary.forEach { item ->
-                PackRow(item, state.verifying) {
+                PackRow(item, state.verifying, onUse) {
                     DictionaryActions(
                         item = item,
                         onSetActiveDictionary = onSetActiveDictionary,
@@ -346,7 +381,7 @@ internal fun PacksContent(
         if (audio.isNotEmpty()) {
             SectionHeader(text = stringResource(R.string.packs_section_audio))
             audio.forEach { item ->
-                PackRow(item, state.verifying) {
+                PackRow(item, state.verifying, onUse) {
                     PackActions(
                         item = item,
                         onVerify = onVerify,
@@ -358,7 +393,7 @@ internal fun PacksContent(
         if (voice.isNotEmpty()) {
             SectionHeader(text = stringResource(R.string.packs_section_voice))
             voice.forEach { item ->
-                PackRow(item, state.verifying) {
+                PackRow(item, state.verifying, onUse) {
                     PackActions(
                         item = item,
                         onVerify = onVerify,
@@ -372,7 +407,7 @@ internal fun PacksContent(
             SectionHeader(text = stringResource(R.string.packs_section_bundle))
             bundle.forEach { item ->
                 Column(Modifier.fillMaxWidth()) {
-                    PackRow(item, state.verifying) {
+                    PackRow(item, state.verifying, onUse) {
                         PackActions(
                             item = item,
                             onVerify = onVerify,
@@ -402,6 +437,7 @@ internal fun PacksContent(
 private fun PackRow(
     item: PackUiItem,
     verifying: String?,
+    onUse: ((PackUiItem) -> Unit)?,
     actions: @Composable () -> Unit
 ) {
     val t = LocalDesignTokens.current
@@ -437,6 +473,7 @@ private fun PackRow(
             style = t.typography.caption,
             color = t.colors.inkFaint
         )
+        PackUseButton(item, onUse)
         Spacer(Modifier.height(PacksRowGap))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -534,7 +571,7 @@ private fun PacksUninstallDialog(
 }
 
 @Composable
-private fun packDisplayName(item: PackUiItem): String {
+internal fun packDisplayName(item: PackUiItem): String {
     val zh = java.util.Locale.getDefault().language.startsWith("zh")
     return if (zh) item.nameZh.ifBlank { item.nameEn } else item.nameEn.ifBlank { item.nameZh }
 }

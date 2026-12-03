@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
 import android.telephony.TelephonyManager
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -63,9 +64,11 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Opt-in real HTTPS workflow; run each phase in its own instrumentation process on emulator-5580.
- * Required args: runLivePackServer=true, livePackDevice=emulator-5580,
- * livePackAvdName=ReaderIssueVerify35. No fake connection, TLS trust override or SSH is used.
+ * Opt-in real HTTPS workflow. Run each phase in its own instrumentation process on the same AVD.
+ * Select the target with adb -s emulator-PORT and explicitly pass -e runLivePackServer true,
+ * -e livePackDevice emulator-PORT and -e livePackAvdName lr35packPORT. Each agent uses its own
+ * Android 35 clone and even console port. The original emulator-5580 / ReaderIssueVerify35
+ * pair is also supported. The guest AVD name must match the selected pair.
  * Phase 2 leaves a private recovery marker for phase 3; phase 3 always restores it, even on failure.
  */
 @SdkSuppress(minSdkVersion = 29)
@@ -185,7 +188,7 @@ class LivePackServerInstrumentedTest {
                     assertNotNull(ownerJob)
                     readyShelf(scenario, viewModel)
                     assertUntouchedRemoteState(viewModel)
-                    openResourcePage()
+                    openResourcePage(fromSettings = false)
                     compose.onNodeWithText(context.getString(R.string.packs_remote_none_yet)).assertExists()
                     compose.onNodeWithText(context.getString(R.string.packs_remote_server)).performScrollTo().performClick()
                     compose.waitUntil(30_000) {
@@ -210,18 +213,45 @@ class LivePackServerInstrumentedTest {
                     }
                     // The dedicated live fixture currently serves one download row; don't click an
                     // arbitrary action if that catalogue changes and makes the selector ambiguous.
-                    val download = context.getString(R.string.packs_remote_download)
+                    val download = context.getString(R.string.pack_download_preview)
+                    val installedVersion = context.getString(R.string.pack_remote_installed_version)
+                    val redownload = context.getString(R.string.pack_remote_redownload)
+                    compose.onNodeWithText(installedVersion).assertDoesNotExist()
+                    compose.onNodeWithText(redownload).assertDoesNotExist()
                     assertEquals("Live ECDICT fixture needs an unambiguous real download action", 1,
                         compose.onAllNodesWithText(download).fetchSemanticsNodes().size)
                     compose.onNodeWithText(download).performScrollTo().performClick()
                     compose.waitUntil(180_000) {
-                        val snapshot = viewModel.state.value
-                        if (snapshot.message != null) throw AssertionError(snapshot.message)
-                        if (snapshot.packs.remote.error != null) throw AssertionError(snapshot.packs.remote.error)
-                        !snapshot.packs.installing && snapshot.packs.items.any { it.packId == "ecdict" && it.active }
+                        viewModel.packDialog.value.error?.let { throw AssertionError(it) }
+                        viewModel.state.value.packs.remote.error?.let { throw AssertionError(it) }
+                        viewModel.packDialog.value.preview?.manifest?.packId == "ecdict" && !viewModel.state.value.packs.installing
                     }
+                    compose.onNodeWithText(context.getString(R.string.pack_confirm_install)).performClick()
+                    compose.waitUntil(180_000) {
+                        val snapshot = viewModel.state.value
+                        viewModel.packDialog.value.error?.let { throw AssertionError(it) }
+                        if (snapshot.packs.remote.error != null) throw AssertionError(snapshot.packs.remote.error)
+                        viewModel.packDialog.value.outcome?.installed?.packId == "ecdict" &&
+                            !snapshot.packs.installing && snapshot.packs.items.any { it.packId == "ecdict" && it.active }
+                    }
+                    compose.onNodeWithText(installedVersion).performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithText(redownload).performScrollTo().assertIsDisplayed().assertHasClickAction()
+                    compose.onNodeWithText(download).assertDoesNotExist()
                     assertInstalledRow(viewModel)
                     writeScreenshot("phase2-installed")
+                    val activeBeforeRetry = requireNotNull(viewModel.state.value.packs.dictionaryPack)
+                    assertNull(viewModel.packDialog.value.preview)
+                    compose.onNodeWithText(redownload).performScrollTo().performClick()
+                    compose.waitUntil(180_000) {
+                        viewModel.packDialog.value.error?.let { throw AssertionError(it) }
+                        viewModel.state.value.packs.remote.error?.let { throw AssertionError(it) }
+                        val manifest = viewModel.packDialog.value.preview?.manifest
+                        manifest?.packId == activeBeforeRetry.packId && manifest.version == activeBeforeRetry.version &&
+                            !viewModel.state.value.packs.installing
+                    }
+                    compose.onNodeWithText(context.getString(R.string.packs_cancel)).performClick()
+                    compose.waitUntil(15_000) { viewModel.packDialog.value.preview == null }
+                    assertEquals(activeBeforeRetry, viewModel.state.value.packs.dictionaryPack)
                     assertTrue("Real download state must be observed", downloadSeen.get())
                     assertTrue("Real install state must be observed", installSeen.get())
                     assertTrue("A genuine intermediate percentage must be emitted", percentages.any { it in 1..99 })
@@ -230,6 +260,7 @@ class LivePackServerInstrumentedTest {
                     val registry = repository.reload()
                     assertEquals("ecdict", registry.activeDictionary)
                     val installed = registry.packs.single { it.packId == "ecdict" }
+                    assertEquals(activeBeforeRetry.installedAt, installed.installedAt)
                     assertEquals(requireNotNull(asset).version, installed.version)
                     assertEquals(PackType.DICTIONARY, installed.type)
                     assertTrue(PackValidator.validateFiles(installed.manifest, installed.root(repository.packsRoot)).ok)
@@ -278,7 +309,7 @@ class LivePackServerInstrumentedTest {
                     ownerJob = viewModel.viewModelScope.coroutineContext[Job]
                     readyShelf(scenario, viewModel)
                     assertUntouchedRemoteState(viewModel)
-                    openResourcePage()
+                    openResourcePage(fromSettings = true)
                     compose.waitUntil(15_000) { viewModel.state.value.packs.items.any { it.packId == "ecdict" && it.active } }
                     assertInstalledRow(viewModel)
                     writeScreenshot("phase3-offline-installed")
@@ -319,11 +350,18 @@ class LivePackServerInstrumentedTest {
 
     private fun assertVerifyEmulator() {
         assertEquals("Only the disposable verification package is allowed", "com.linguareader.app.verify", context.packageName)
-        assertEquals("emulator-5580", arguments.getString("livePackDevice"))
-        assertEquals("ReaderIssueVerify35", arguments.getString("livePackAvdName"))
+        val device = requireNotNull(arguments.getString("livePackDevice"))
+        val expectedAvd = requireNotNull(arguments.getString("livePackAvdName"))
+        val port = requireNotNull(Regex("emulator-([1-9][0-9]{0,4})").matchEntire(device))
+            .groupValues[1].toInt()
+        assertTrue("Use a valid even emulator console port", port in 1..65534 && port % 2 == 0)
+        val legacy = device == "emulator-5580" && expectedAvd == "ReaderIssueVerify35"
+        assertTrue("Use the dedicated legacy AVD or the task's port-bound lr35 clone",
+            legacy || expectedAvd == "lr35pack$port")
         assertTrue(Build.VERSION.SDK_INT >= 29 && Build.PRODUCT.startsWith("sdk_"))
+        if (!legacy) assertEquals("The cloned lr35 system image must be Android 35", 35, Build.VERSION.SDK_INT)
         val avd = shell("getprop ro.boot.qemu.avd_name").trim().ifBlank { shell("getprop ro.kernel.qemu.avd_name").trim() }
-        assertEquals("The AVD itself must match the task", "ReaderIssueVerify35", avd)
+        assertEquals("The AVD itself must match the task", expectedAvd, avd)
         val endpoint = URI(RemotePackCatalog.DEFAULT_URL)
         assertEquals("https", endpoint.scheme)
         assertTrue("Rebuild with the user-selected 25000–26000 endpoint before running live tests", endpoint.port in 25000..26000)
@@ -382,11 +420,16 @@ class LivePackServerInstrumentedTest {
         compose.waitUntil(20_000) { !viewModel.state.value.loading }
         scenario.onActivity { viewModel.dismissLaunchPrompt() }
         compose.onNodeWithTag(UiTags.SHELF_SETTINGS).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.pack_discover)).assertIsDisplayed()
     }
-    private fun openResourcePage() {
-        compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
-        compose.onNodeWithText(context.getString(R.string.settings_storage)).performScrollTo().performClick()
-        compose.onNodeWithText(context.getString(R.string.storage_packs_manage)).assertIsDisplayed().performClick()
+    private fun openResourcePage(fromSettings: Boolean) {
+        if (fromSettings) {
+            compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
+            compose.onNodeWithText(context.getString(R.string.settings_storage)).performScrollTo().performClick()
+            compose.onNodeWithText(context.getString(R.string.storage_packs_manage)).assertIsDisplayed().performClick()
+        } else {
+            compose.onNodeWithText(context.getString(R.string.pack_discover)).performClick()
+        }
         compose.waitUntil(15_000) { compose.onAllNodesWithText(context.getString(R.string.packs_install)).fetchSemanticsNodes().isNotEmpty() }
     }
     private fun assertInstalledRow(viewModel: AppViewModel) {
@@ -394,8 +437,14 @@ class LivePackServerInstrumentedTest {
         // Match PacksSheet.packDisplayName; UI labels remain resource-driven in either locale.
         val name = if (Locale.getDefault().language.startsWith("zh")) item.nameZh.ifBlank { item.nameEn }
             else item.nameEn.ifBlank { item.nameZh }
-        compose.onNodeWithText(name).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.packs_active)).assertIsDisplayed()
+        val badge = compose.onNodeWithText(context.getString(R.string.packs_active))
+            .performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        // The catalog and receipt may repeat the title. Match the visible name on the active row.
+        assertTrue("The active badge must be beside the installed dictionary name",
+            compose.onAllNodesWithText(name).fetchSemanticsNodes().any {
+                val bounds = it.boundsInRoot
+                bounds.width > 0f && bounds.height > 0f && bounds.top < badge.bottom && bounds.bottom > badge.top
+            })
     }
     private fun remoteGeneration(viewModel: AppViewModel): Long {
         val repository = field(viewModel, "remotePacksRepository")
@@ -444,6 +493,9 @@ class LivePackServerInstrumentedTest {
         }
         moveIfPresent(File(context.filesDir, "packs"), File(root, "packs-original"))
         moveIfPresent(File(context.cacheDir, "remote-packs"), File(root, "remote-cache-original"))
+        // Preview compares the new dictionary to the current one, which may create a built-in copy.
+        // Preserve the pre-test state before launching the activity so phase 3 can restore it.
+        moveBuiltInAside(state)
         for (i in 0 until prefs.length()) {
             val p = prefs.getJSONObject(i)
             val editor = context.getSharedPreferences(p.getString("name"), Context.MODE_PRIVATE).edit()

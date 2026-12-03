@@ -169,4 +169,77 @@ class PackLifecycleFailureTest {
         assertFalse(repo.verify("voices").ok)
     }
 
+    @Test fun oldRevisionSurvivesUntilRegistryCommit() {
+        val repo = PackRepository(context)
+        install(repo, voice())
+        val observer = PackRepository(context)
+        repo.beforeInstallPublication = {
+            // Observe exactly what a reopened process would find between the payload and registry renames.
+            assertEquals("old sample", observer.packVoiceSample("pack:voices/hero")!!.readText())
+            assertTrue(observer.verify("voices").ok)
+            assertEquals(0L, observer.cleanResiduals())
+        }
+        install(repo, voice(sample = "new sample"))
+        assertEquals("new sample", observer.packVoiceSample("pack:voices/hero")!!.readText())
+        assertTrue(PackRepository(context).verify("voices").ok)
+        assertTrue(repo.residuals().isEmpty())
+    }
+
+    @Test fun voicePreviewOwnsCheckedSample() = runBlocking {
+        val repo = PackRepository(context)
+        val preview = repo.preview(Uri.fromFile(voice()))
+        val sample = preview.voiceSample!!
+        assertEquals("old sample", sample.readText())
+        assertNull(preview.dictionaryExample)
+        preview.close()
+        assertFalse(sample.exists())
+    }
+
+    @Test fun partialRepairKeepsHealthyAndProtectsDamaged() = runBlocking {
+        val repo = PackRepository(context)
+        repo.install(Uri.fromFile(voice("healthy")))
+        val damaged = repo.install(Uri.fromFile(voice("damaged")))
+        val sample = requireNotNull(repo.packVoiceSample("pack:damaged/hero"))
+        val original = sample.readBytes()
+        sample.writeText("broken")
+        File(repo.packsRoot, PackRepository.REGISTRY_NAME).writeText("{")
+        assertEquals(1, repo.repairRegistry())
+        val reopened = PackRepository(context)
+        assertTrue(reopened.verify("healthy").ok)
+        assertNull(reopened.registry().byId("damaged"))
+        assertTrue(reopened.registry().unrecovered.getValue(damaged.dir).isNotBlank())
+        assertTrue(reopened.residuals().isEmpty())
+        assertEquals(0L, reopened.cleanResiduals())
+        assertEquals("broken", sample.readText())
+        sample.writeBytes(original)
+        assertEquals(2, reopened.repairRegistry())
+        assertTrue(reopened.registry().unrecovered.isEmpty())
+        assertTrue(reopened.verify("damaged").ok)
+    }
+
+    @Test fun retryInstallsOnlyFailedMembers() = runBlocking {
+        val repo = PackRepository(context)
+        repo.install(Uri.fromFile(voice("second", version = "2.0.0")))
+        val files = linkedMapOf("first" to voice("first"), "second" to voice("second"))
+        val payloads = files.mapKeys { (id, _) -> "$id.lrpack" }.mapValues { it.value.readBytes() }
+        val descriptor = manifest("bundle", "bundle", "1.0.0", payloads)
+        val members = JSONArray()
+        files.entries.forEachIndexed { index, (id, file) ->
+            descriptor.getJSONArray("files").getJSONObject(index).put("sha256",
+                com.linguareader.shared.importer.ImportSupport.sha256(file))
+            members.put(JSONObject().put("type", "voice").put("packId", id)
+                .put("version", "1.0.0").put("path", "$id.lrpack"))
+        }
+        val bundle = archive(descriptor.put("bundle", JSONObject().put("members", members)), payloads)
+        val first = repo.installDetailed(Uri.fromFile(bundle))
+        assertEquals(listOf("second"), first.failedMembers.map { it.member.packId })
+        val firstPack = repo.registry().byId("first")!!
+        repo.uninstall("second")
+        val retried = repo.retryFailedMembers(first)
+        assertTrue(retried.failedMembers.isEmpty())
+        assertEquals(2, retried.members.size)
+        assertEquals(firstPack, repo.registry().byId("first"))
+        assertTrue(repo.verify("second").ok)
+    }
+
 }

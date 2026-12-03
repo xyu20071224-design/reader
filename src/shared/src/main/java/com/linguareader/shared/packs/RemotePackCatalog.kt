@@ -13,7 +13,8 @@ data class RemotePack(
     val packId: String? = null,
     val version: String? = null,
     val type: PackType? = null,
-    val minAppVersion: Int = 0
+    val minAppVersion: Int = 0,
+    val bookId: String? = null
 )
 
 object RemotePackCatalog {
@@ -31,6 +32,9 @@ object RemotePackCatalog {
         val maximum = pack.type?.let { PackLimits.of(it).maxSourceBytes } ?: MAX_PACK_BYTES
         require(pack.bytes in 1..maximum) { "资源包大小不合法或超过类型上限" }
         require(pack.sha256 == null || digest.matches(pack.sha256)) { "资源包 SHA-256 不合法" }
+        require(pack.bookId == null || (pack.type == PackType.AUDIO && pack.bookId.isNotBlank() && pack.bookId.length <= 256)) {
+            "音频资源的书籍标识不合法"
+        }
         require(pack.minAppVersion >= 0) { "资源包兼容版本不合法" }
         require((pack.packId == null) == (pack.version == null)) { "资源包标识和版本必须一起提供" }
         require(pack.packId == null || packId.matches(pack.packId)) { "资源包标识不合法" }
@@ -73,7 +77,7 @@ object RemotePackCatalog {
                 string(item, "name"), (urls.get(0) as? String) ?: error("资源下载地址类型不合法"), integer(item, "bytes"),
                 string(item, "sha256").lowercase(),
                 (1 until urls.length()).map { (urls.get(it) as? String) ?: error("资源下载地址类型不合法") },
-                packId, version, type, minimum
+                packId, version, type, minimum, if (item.has("bookId")) string(item, "bookId") else null
             )
             validate(pack)
             require(names.add(pack.name.lowercase(Locale.ROOT))) { "资源目录包含重复文件名" }

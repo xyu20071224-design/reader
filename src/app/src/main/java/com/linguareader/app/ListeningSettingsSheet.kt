@@ -76,7 +76,8 @@ import java.io.File
 internal fun ListeningSettingsSheet(
     onDismiss: () -> Unit,
     onlineAiEnabled: Boolean,
-    onOpenOnlineAi: () -> Unit
+    onOpenOnlineAi: () -> Unit,
+    onOpenAudio: (() -> Unit)? = null
 ) {
     LinguaSheet(
         onDismiss = onDismiss,
@@ -84,7 +85,8 @@ internal fun ListeningSettingsSheet(
         // 否则会 16（默认 spacing.m）+ 自带 Spacer 双倍叠加。
         contentArrangement = Arrangement.Top
     ) {
-        ListeningSettingsBody(onDismiss, onSaved = onDismiss, onlineAiEnabled = onlineAiEnabled, onOpenOnlineAi = onOpenOnlineAi)
+        ListeningSettingsBody(onDismiss, onSaved = onDismiss, onlineAiEnabled = onlineAiEnabled,
+            onOpenOnlineAi = onOpenOnlineAi, onOpenAudio = onOpenAudio)
     }
 }
 
@@ -156,7 +158,8 @@ internal fun ListeningSettingsBody(
     onDismiss: (() -> Unit)?,
     onSaved: () -> Unit,
     onlineAiEnabled: Boolean = true,
-    onOpenOnlineAi: (() -> Unit)? = null
+    onOpenOnlineAi: (() -> Unit)? = null,
+    onOpenAudio: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -283,6 +286,9 @@ internal fun ListeningSettingsBody(
         Text(stringResource(R.string.tts_default_voice_scope), style = t.typography.caption, color = t.colors.inkSoft)
         if (onOpenOnlineAi != null) {
             OnlineAiLink(onlineAiEnabled, onOpenOnlineAi)
+        }
+        if (onOpenAudio != null) {
+            LinguaTextButton(stringResource(R.string.pack_book_audio), onClick = onOpenAudio)
         }
 
         // 分区标题换成 SectionHeader：它的上下留白（spacing.l / spacing.s）就是

@@ -24,6 +24,20 @@ $cases = ($methods | ForEach-Object { "$suite#$_" }) -join ','
 adb shell am instrument -w -r -e class $cases com.linguareader.app.verify.nativetouch.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
+## 2026-12-03 账号同步隔离与跨端恢复
+
+- 在 `8c58f51` 上，四项 Android 35 设备回归连续两轮通过：账号切换与延迟导入、旧档认领、宿主交换以及 UTF-16 云书重导。宿主两轮均成功读回 Android 的更新。共享回归 175 项中 174 通过、1 项宿主步骤单独运行通过，Android 定向 25 项、桌面 102 项通过。本地 Lint 0 错误、111 条警告。[固定提交的 Ubuntu JVM、Lint 与资源检查](https://github.com/xyu20071224-design/reader/actions/runs/46947661263)和[三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/46947320065)均通过，云端 Lint 0 错误、122 条警告。
+- 登录身份由服务器基址和用户名确定。已认证的地址和证书指纹共同约束令牌使用。旧版本保存的未绑定令牌需要重新登录。已有同步痕迹、无法确认所属账号的旧书库、词表和待传队列留在原处；用户可在登录时明确接续。默认登录使用独立的账号目录。
+- 两端退出会向登录时的服务端撤销令牌。离线退出会清除本机凭据，并提示服务端撤销尚未确认。普通书籍的单词删除沿用已有删除协议。无来源的历史词卡要求服务端支持 `unattributed-word-deletion-v1`，遇到旧服务时保留队列。
+- 在 `sync-server/` 用 Python 3.12.10 执行 [服务端测试](sync-server/test_server.py)，15 项全部通过。共享层的 10 项 Kotlin 与 Python HTTP 集成测试均已实际执行。
+- 从 `lr35` 复制临时 AVD，使用项目 SDK 启动 Android 35（Android 15）并显式选择 `adb -s emulator-5574`。在回环测试服务上运行 [账号切换仪器用例](src/app/src/androidTest/java/com/linguareader/app/sync/AccountSyncLifecycleTest.kt)，验证 A 的未上传生词在换号后保留、B 的同键词卡独立、先同步后下载 TXT 能恢复阅读与听书位置、单词删除同步，以及登出后原令牌返回 HTTP 401。
+- 使用 [宿主 JVM 步骤](src/shared/src/test/java/com/linguareader/shared/sync/HostSideSyncStepTest.kt) 写入测试数据，运行 [Android 跨端交换](src/app/src/androidTest/java/com/linguareader/app/sync/AndroidSyncE2ETest.kt)，再由宿主读取 Android 更新后的进度、生词复习记录和术语备注。三个步骤均通过。宿主在 Windows 上运行，使用项目 JDK 17。
+- 最终构建使用项目 JDK 17、Android SDK 35 与 Gradle 参数 `-PverifyBuild`。在同一隔离设备上显式运行 `adb -s emulator-5574 install -r -t` 安装应用和测试包，账号生命周期 2 项、跨端交换 1 项全部通过。新增的升级用例模拟旧版最后登录 A、随后仅将设置改为 B，验证默认登录 B 后仍可由 A 明确认领原书库和待传队列。宿主 JVM 在设备运行前写入两条记录，运行后读回结果，两步都通过。
+- 本地 `:desktopApp:test` 为 102/102 通过。`:shared:test` 共 1,074 项，1,068 通过、2 跳过、4 失败。失败的四个语料路径与符号链接用例均在同环境的干净主线 `24f0766` 复现。账号会话 6 项、同步数据源 7 项、删除数据保护 10 项均通过。全量套件中跳过的宿主跨端步骤另行使用回环服务实测通过。
+- Windows 全量运行 Android、共享与桌面三个模块共 2,140 项，2,110 通过、26 失败、4 跳过。其中 Android 为 964 项，940 通过、22 失败、2 跳过。对照初始主线 `24f0766`，全部 26 个失败方法和原因均可复现，涉及语料路径、符号链接、SQLite、译本归档、词典包和更新等。翻译回放的四条展示差异也一致。修复实现 `a0cf4c9` 的 GitHub Ubuntu JVM、Android Lint、资源工具和三平台桌面检查全部通过。
+- 离线资源包整合时增加同一设备上的换号回归。`PackViewModelTest.switchingLibrariesRefreshesAudioBookTitlesAndDiscardsChapterTargets` 覆盖书名与待跳章节；`TtsPlaybackProfileTest.delayedPlaybackCommandsCannotReplaceAnotherAccountsSameBook` 覆盖两个账号同书 ID 的延迟播放和待命指令。
+- 新设置导航整合版 `b4f14f5` 的账号切换、旧档认领、宿主往返和 UTF-16 重导在同一 Android 35 设备上通过。书架进入同步明细并返回时，首轮断言仍读到明细标题，同一 APK 五轮独立复跑全部通过，用户名草稿和滚动位置保留。本地 Android 定向 JVM 25 项与桌面 106 项通过，Lint 0 错误、117 条警告。[原生 PR 的 Ubuntu JVM、Android Lint 和资源检查](https://github.com/xyu20071224-design/reader/actions/runs/46950574614)通过，云端 Lint 0 错误、128 条警告。
+
 ## 2026-12-01 Android v2.3.4 全屏术语表候选
 
 - 从干净的 `c365b62` 构建，补入书架全屏术语表、分类和别名处理。渲染图覆盖人物、地点与机构、其他术语和待分类四组。
@@ -4207,14 +4221,29 @@ Android 15、WebView 124.0.6367.219 上的 7 项功能验收耗时 15.764 秒，
 
 基线六轮导入耗时为 145、73、84、119、107、74 ms，重开为 293、272、263、256、234、236 ms。修复版导入为 57、57、57、56、55、48 ms，重开为 233、266、293、236、234、234 ms。两组数字仅描述这份样本和这台模拟器。原始输出保存在本机 `artifacts/android-format-fidelity-20261203/` 下的 `baseline-idle-images.log`、`candidate-idle-images.log` 和 `final-device.log`，同目录的 `pdf-original-page.png` 是设备截取的 PDF 原页。
 
-## 2026-12-03 账号同步隔离与跨端恢复
+## 2026-12-03　Android 资源包发现、离线播放与故障恢复
 
-- 在 `8c58f51` 上，四项 Android 35 设备回归连续两轮通过：账号切换与延迟导入、旧档认领、宿主交换以及 UTF-16 云书重导。宿主两轮均成功读回 Android 的更新。共享回归 175 项中 174 通过、1 项宿主步骤单独运行通过，Android 定向 25 项、桌面 102 项通过。本地 Lint 0 错误、111 条警告。[固定提交的 Ubuntu JVM、Lint 与资源检查](https://github.com/xyu20071224-design/reader/actions/runs/46947661263)和[三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/46947320065)均通过，云端 Lint 0 错误、122 条警告。
-- 登录身份由服务器基址和用户名确定。已认证的地址和证书指纹共同约束令牌使用。旧版本保存的未绑定令牌需要重新登录。已有同步痕迹、无法确认所属账号的旧书库、词表和待传队列留在原处；用户可在登录时明确接续。默认登录使用独立的账号目录。
-- 两端退出会向登录时的服务端撤销令牌。离线退出会清除本机凭据，并提示服务端撤销尚未确认。普通书籍的单词删除沿用已有删除协议。无来源的历史词卡要求服务端支持 `unattributed-word-deletion-v1`，遇到旧服务时保留队列。
-- 在 `sync-server/` 用 Python 3.12.10 执行 [服务端测试](sync-server/test_server.py)，15 项全部通过。共享层的 10 项 Kotlin 与 Python HTTP 集成测试均已实际执行。
-- 从 `lr35` 复制临时 AVD，使用项目 SDK 启动 Android 35（Android 15）并显式选择 `adb -s emulator-5574`。在回环测试服务上运行 [账号切换仪器用例](src/app/src/androidTest/java/com/linguareader/app/sync/AccountSyncLifecycleTest.kt)，验证 A 的未上传生词在换号后保留、B 的同键词卡独立、先同步后下载 TXT 能恢复阅读与听书位置、单词删除同步，以及登出后原令牌返回 HTTP 401。
-- 使用 [宿主 JVM 步骤](src/shared/src/test/java/com/linguareader/shared/sync/HostSideSyncStepTest.kt) 写入测试数据，运行 [Android 跨端交换](src/app/src/androidTest/java/com/linguareader/app/sync/AndroidSyncE2ETest.kt)，再由宿主读取 Android 更新后的进度、生词复习记录和术语备注。三个步骤均通过。宿主在 Windows 上运行，使用项目 JDK 17。
-- 最终构建使用项目 JDK 17、Android SDK 35 与 Gradle 参数 `-PverifyBuild`。在同一隔离设备上显式运行 `adb -s emulator-5574 install -r -t` 安装应用和测试包，账号生命周期 2 项、跨端交换 1 项全部通过。新增的升级用例模拟旧版最后登录 A、随后仅将设置改为 B，验证默认登录 B 后仍可由 A 明确认领原书库和待传队列。宿主 JVM 在设备运行前写入两条记录，运行后读回结果，两步都通过。
-- 本地 `:desktopApp:test` 为 102/102 通过。`:shared:test` 共 1,074 项，1,068 通过、2 跳过、4 失败。失败的四个语料路径与符号链接用例均在同环境的干净主线 `24f0766` 复现。账号会话 6 项、同步数据源 7 项、删除数据保护 10 项均通过。全量套件中跳过的宿主跨端步骤另行使用回环服务实测通过。
-- Windows 全量运行 Android、共享与桌面三个模块共 2,140 项，2,110 通过、26 失败、4 跳过。其中 Android 为 964 项，940 通过、22 失败、2 跳过。对照初始主线 `24f0766`，全部 26 个失败方法和原因均可复现，涉及语料路径、符号链接、SQLite、译本归档、词典包和更新等。翻译回放的四条展示差异也一致。修复实现 `a0cf4c9` 的 GitHub Ubuntu JVM、Android Lint、资源工具和三平台桌面检查全部通过。
+设备使用仓库提供的 Android SDK 和 lr35 的独立 AVD 副本 lr35pack5592（Android 15 / API 35）。安装和仪器测试均使用 adb -s emulator-5592，测试应用包名为 com.linguareader.app.verify。飞行模式下运行了以下四项设备验收，AndroidJUnitRunner 返回 OK (4 tests)。
+
+- 从空书架的「浏览阅读资源」进入内置两章示例 The Harbor Light，点击播放，验证录音实际前进到下一句。
+- 关闭联网语音，不配置云端凭据，用真实播放器验证包内音频播放、暂停及停止后立即恢复。首轮暴露前台服务停止和重启的竞争，修复后通过相同的十秒恢复断言。
+- 破坏临时注册表，执行清理和恢复，重建登记后从真实 SQLite 词库读取原有词条。
+- 在安装之前查看真实词典预览，确认安装后从结果页试查同一词条。
+
+共享逻辑的定向 JVM 回归通过 125 项，桌面端资源包兼容回归通过 32 项。Windows 首轮发现同版本更新时替换已有登记文件失败，修复使用跨平台原子替换。线上目录在验收期间经 HTTPS 返回 HTTP 200，列出 ECDICT。截图保存在本地验收目录。
+
+Android 定向 JVM 回归通过 103 项。Debug 主程序、仪器测试 APK 及 Android Lint 均构建成功。首轮 Lint 为 0 错误、112 警告，审阅后移除了本改动留下的一项未使用标题。
+
+资源发布脚本使用 node --test scripts/publish_packs.test.mjs，15 项通过、0 跳过。覆盖正式目录输出音频 bookId、未更新的旧目录可读及重发原包时补齐标识。
+
+在 09c581b 主线上整合后，Android 定向 JVM 103 项及上述四项设备用例均再次通过，Android Lint 为 0 错误、114 警告。真实 HTTPS 目录的 ECDICT 1.0.0 压缩包为 26,738,571 字节。设备点选下载并预览、确认安装、强制停止进程、开启飞行模式后重开。隔离内置词库的情况下，查询 apple 得到预期词义，实际打开的是已安装资源的 SQLite 文件。两个阶段分别耗时 55.326 秒和 15.178 秒。
+
+断网续传在同一设备上使用真实系统网络开关。Wi-Fi 与蜂窝双开时，在断网后保留了部分文件，原传输网络在测试时间内未完成验证。改用单一蜂窝网络、保留全部测试断言后，下载在 1,056,412 字节处断网，保留文件 1,113,756 字节。新客户端的首次恢复进度为 1,121,553 字节，完整文件的 SHA-256 为 1b1b119dadbfef93946c8ee2a491a8c85fe11b2b43e233b25bd3c04c41b0a7d0，与线上目录一致。GitHub 首版合并检查通过全量 JVM、Android Lint 和资源发布工具检查。
+
+功能提交 39116c1 在 Android 35 上通过全部四项飞行模式设备用例。真实 ECDICT 安装后显示「此版本已安装」和重新下载入口；实际点击重装、预览并取消后，活动词典与磁盘安装时间仍是原值。强制停止后重新离线启动，仍从已安装数据库查到 apple 的预期词义。这两项接续验收分别耗时 55.596、11.695 秒。该版 Android 定向 JVM 103 项通过，Lint 为 0 错误、114 警告。
+
+Windows 完整 Android JVM 共 973 项，956 通过、15 失败、2 跳过。同一环境使用主线 09c581b 复查涉及的 12 个测试类，共 80 项、15 失败；逐个比较测试名和异常类型，完全一致。功能提交的 [Linux 全量 JVM、Android Lint 与资源发布工具](https://github.com/xyu20071224-design/reader/actions/runs/46946220715) 和 [Windows、Linux、macOS 三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/46946220829) 均通过。
+
+与最新设置导航主线 4f8506e 整合后，功能提交 61fd543 的本机定向 Android JVM 共 150 项、完整桌面 JVM 共 105 项，全部通过。Android Lint 为 0 错误、120 警告。在 lr35pack5592（API 35）用 adb -s emulator-5592 运行 11 项设备验收：资源发现与下载源设置往返、离线续听、SQLite 恢复、安装预览及试查、3 项音色回退、下载源选择、真实 ECDICT 安装与取消重装、强制停止后的离线查词，以及真实网络中断后的续传。续传保留 1,097,372 字节，重新连接后的首次进度为 1,105,169 字节，最终摘要与目录一致。
+
+[整合版 Linux 全量 JVM、Android Lint、发布工具](https://github.com/xyu20071224-design/reader/actions/runs/46949592230) 均通过。三平台附加构建首轮的 Windows 任务有一项旧版阅读位置恢复测试超过 Node 进程五秒时限；主线 4f8506e 的同一项也以相同的异常失败，本机完整桌面套件复查为 105/105。[整合版三平台检查](https://github.com/xyu20071224-design/reader/actions/runs/46949592217) · [同期主线 Windows 日志](https://github.com/xyu20071224-design/reader/actions/runs/46949652172/job/143707406081)

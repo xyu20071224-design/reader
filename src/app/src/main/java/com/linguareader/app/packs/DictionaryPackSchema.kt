@@ -27,7 +27,8 @@ object DictionaryPackSchema {
             SQLiteDatabase.openDatabase(
                 file.absolutePath,
                 null,
-                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+                android.database.DatabaseErrorHandler { }
             ).use { db ->
                 REQUIRED_COLUMNS.entries.firstNotNullOfOrNull { (table, columns) ->
                     if (!hasTable(db, table)) {

@@ -37,6 +37,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.linguareader.app.tts.CloudTtsSettings
+import com.linguareader.app.tts.TtsEngineMode
+import com.linguareader.app.tts.TtsPlaybackController
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -198,6 +202,21 @@ internal fun ListeningBar(
             }
         }
 
+        if (state.offlineAudioMissing) {
+            val context = LocalContext.current
+            val settings = CloudTtsSettings.load(context)
+            Text(stringResource(R.string.pack_playback_missing), color = foreground, style = t.typography.caption)
+            Row {
+                TextButton(onClick = { TtsPlaybackController.resumeMissingAudio(context, useSystem = true) }) {
+                    Text(stringResource(R.string.pack_playback_use_system), color = accent)
+                }
+                if (settings.networkAiEnabled && settings.mode != TtsEngineMode.SYSTEM && settings.isConfigured) {
+                    TextButton(onClick = { TtsPlaybackController.resumeMissingAudio(context, useSystem = false) }) {
+                        Text(stringResource(R.string.pack_playback_use_cloud), color = accent)
+                    }
+                }
+            }
+        }
         // ── 控制行：传输键 + 停止 + 溢出菜单 ──────────────────────────
         Row(
             Modifier.fillMaxWidth().padding(top = ControlRowTopGap),

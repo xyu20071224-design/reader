@@ -9,6 +9,14 @@ object PackPaths {
     /** `<packsRoot>/<type>/<packId>/<version>`，相对 packsRoot 的路径。 */
     fun directoryFor(type: PackType, packId: String, version: String): String =
         "${type.wire}/$packId/$version"
+
+    private val revision = Regex("[a-f0-9]{32}")
+
+    /** The first installation uses the legacy directory. Replacements may use an immutable revision. */
+    fun matches(directory: String, manifest: PackManifest): Boolean {
+        val base = directoryFor(manifest.type, manifest.packId, manifest.version)
+        return directory == base || (directory.startsWith("$base~") && revision.matches(directory.removePrefix("$base~")))
+    }
 }
 
 /**
@@ -51,7 +59,9 @@ data class InstalledPack(
 data class PackRegistry(
     /** 当前生效的词典包 id；null = 用内置词典。 */
     val activeDictionary: String? = null,
-    val packs: List<InstalledPack> = emptyList()
+    val packs: List<InstalledPack> = emptyList(),
+    /** Unverified directories retained after a partial repair, mapped to their last diagnostic. */
+    val unrecovered: Map<String, String> = emptyMap()
 ) {
     fun ofType(type: PackType): List<InstalledPack> = packs.filter { it.type == type }
 
@@ -77,6 +87,11 @@ data class PackRegistry(
     fun toJson(): String = JSONObject()
         .put("version", FORMAT_VERSION)
         .apply { activeDictionary?.let { put("activeDictionary", it) } }
+        .apply {
+            if (unrecovered.isNotEmpty()) {
+                put("unrecovered", JSONObject().apply { unrecovered.forEach { (dir, reason) -> put(dir, reason) } })
+            }
+        }
         .put("packs", JSONArray().apply {
             packs.forEach { pack ->
                 put(
@@ -114,7 +129,7 @@ data class PackRegistry(
                     // 漂移时按「登记表损坏」处理（R1 的错误位会向用户暴露），否则会静默读错目录 ——
                     // 界面展示的版本与实际加载的内容不是同一个包。
                     val expectedDir = PackPaths.directoryFor(manifest.type, manifest.packId, manifest.version)
-                    if (dir != expectedDir) {
+                    if (!PackPaths.matches(dir, manifest)) {
                         throw PackFormatException(
                             "登记表第 ${index + 1} 项的目录与清单不符（登记 $dir，清单推导 $expectedDir）"
                         )
@@ -125,10 +140,23 @@ data class PackRegistry(
                         manifest = manifest
                     )
                 }
-            }.orEmpty()
+            } ?: throw PackFormatException("资源包登记表缺少包列表")
+            if (packs.distinctBy { it.packId }.size != packs.size) {
+                throw PackFormatException("资源包登记表中有重复的包标识")
+            }
+            val unrecovered = if (root.has("unrecovered")) {
+                val errors = root.getJSONObject("unrecovered")
+                errors.keys().asSequence().associate { raw ->
+                    val dir = PackManifest.normalizePath(raw)
+                    val parts = dir.split('/')
+                    require(parts.size == 3 && PackType.fromWire(parts.first()) != null) { "待修复目录格式有误" }
+                    dir to errors.getString(raw)
+                }
+            } else emptyMap()
             return PackRegistry(
                 activeDictionary = root.optString("activeDictionary").trim().takeIf { it.isNotEmpty() },
-                packs = packs
+                packs = packs,
+                unrecovered = unrecovered
             )
         }
     }

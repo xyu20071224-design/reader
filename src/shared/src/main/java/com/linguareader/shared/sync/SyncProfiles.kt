@@ -92,6 +92,12 @@ class SyncProfiles private constructor(private val home: File) {
         if (owner != null && owner != dataDir) throw IOException("Book belongs to a different account")
     }
 
+    /** Keep a local import on the library that requested it while login may change the selection. */
+    suspend fun <T> withSelectedLibrary(owner: File, action: suspend () -> T): T = operations.withLock {
+        check(dataDir == owner) { "Book belongs to a different account" }
+        action()
+    }
+
     fun activeState(): FileSyncStateStore = FileSyncStateStore(File(dataDir, "sync"))
     internal val bookLock = RepositoryFileLocks.forFile(File(home, "books"))
     internal val vocabularyLock = RepositoryFileLocks.forFile(File(home, "vocabulary.json"))
