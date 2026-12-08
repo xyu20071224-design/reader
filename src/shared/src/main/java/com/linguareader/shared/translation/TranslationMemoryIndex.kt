@@ -1,5 +1,7 @@
 package com.linguareader.shared.translation
 
+import com.linguareader.shared.tts.SentenceSplitter
+
 /**
  * 译本查询索引：按章节分桶 + 预归一化英文句/段落，**一本书构建一次**，之后
  * 每次点词只在本章桶里查。
@@ -60,7 +62,22 @@ class TranslationMemoryIndex(private val memory: TranslationMemory) {
         entries.firstOrNull {
             it.sentence.isNotBlank() && nSentence.isNotBlank() &&
                 it.sentence == nSentence && it.paragraph == nParagraph
-        }?.let { return toResult(it, TranslationMatchLevel.SENTENCE) }
+        }?.let { exact ->
+            // 点词只提供词在当前句内的偏移。若同一段原文重复了整个句子，
+            // 无法判断用户点的是哪一次，不能拿第一次出现的译法当答案。
+            if (nParagraph.indexOf(nSentence) != nParagraph.lastIndexOf(nSentence)) {
+                val occurrences = SentenceSplitter.split(paragraph).count {
+                    TranslationMemorySearch.normalize(it) == nSentence
+                }
+                if (occurrences > 1) {
+                    val matches = entries.filter { it.paragraph == nParagraph && it.sentence == nSentence }
+                    if (matches.size < occurrences || matches.any { it.pair.zhSentence != exact.pair.zhSentence }) {
+                        return toResult(exact, TranslationMatchLevel.PARAGRAPH)
+                    }
+                }
+            }
+            return toResult(exact, TranslationMatchLevel.SENTENCE)
+        }
 
         // 2) 精确句子（任意段落，优先同段落）
         val bySentence = entries.filter {
@@ -112,18 +129,7 @@ class TranslationMemoryIndex(private val memory: TranslationMemory) {
         // （「长句只翻译了其中一句」的主诉之一就是这里）。
         entries.firstOrNull { it.paragraph == nParagraph }
             ?.takeIf { it.pair.confidence >= TranslationMemorySearch.MIN_ACCEPT_CONFIDENCE }
-            ?.let {
-                return TranslationLookupResult(
-                    translationTitle = memory.translationTitle,
-                    english = it.pair.enSentence.ifBlank { it.pair.enParagraph },
-                    chinese = it.pair.zhParagraph,
-                    chineseParagraph = it.pair.zhParagraph,
-                    matchLevel = TranslationMatchLevel.PARAGRAPH,
-                    confidence = it.pair.confidence,
-                    pairIndex = it.pairIndex,
-                    englishParagraph = it.pair.enParagraph
-                )
-            }
+            ?.let { return toResult(it, TranslationMatchLevel.PARAGRAPH) }
 
         return null
     }
@@ -153,7 +159,8 @@ class TranslationMemoryIndex(private val memory: TranslationMemory) {
         return TranslationLookupResult(
             translationTitle = memory.translationTitle,
             english = pair.enSentence.ifBlank { pair.enParagraph },
-            chinese = pair.zhSentence.ifBlank { pair.zhParagraph },
+            chinese = if (level == TranslationMatchLevel.PARAGRAPH) pair.zhParagraph
+                else pair.zhSentence.ifBlank { pair.zhParagraph },
             chineseParagraph = pair.zhParagraph,
             matchLevel = level,
             confidence = pair.confidence,

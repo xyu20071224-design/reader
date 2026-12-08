@@ -42,9 +42,12 @@ interface TtsSynthesizerListener {
  * ahead of playback (slow engines keep the queue fed this way).
  */
 interface ChapterTtsPreparer {
+    /** Start with the current playback position, then prepare the rest of the chapter. */
     fun prepareChapter(
         book: Book,
         chapter: TtsChapter,
+        startSentenceIndex: Int,
+        startSegmentIndex: Int,
         onProgress: (prepared: Int, total: Int) -> Unit,
         onComplete: (success: Boolean) -> Unit
     )

@@ -196,7 +196,8 @@ fun DesktopReaderPane(
             chromeTopPx = 0,
             chromeBottomPx = 0,
             scrollEndHint = "已到本章末尾 · 快滑或点击进入下一章",
-            scrollStartHint = "已到本章开头 · 快滑或点击返回上一章"
+            scrollStartHint = "已到本章开头 · 快滑或点击返回上一章",
+            tapEdgesToTurn = true
         )
         return listOf(shim, bootstrap, ReaderScripts.savedWordsScript(savedWords))
     }

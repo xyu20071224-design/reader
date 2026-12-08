@@ -2,6 +2,11 @@ package com.linguareader.app.tts
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.linguareader.app.ai.BookContextProfile
+import com.linguareader.app.ai.BookGlossaryRepository
+import com.linguareader.app.ai.CharacterProfile
+import com.linguareader.app.ai.ContextTerm
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,6 +94,36 @@ class MiMoTtsBackendTest {
         val audio = body.getJSONObject("audio")
         assertEquals("wav", audio.getString("format"))
         assertFalse(audio.has("voice"))
+    }
+
+    @Test
+    fun `saved character context reaches MiMo voice design with the original line`() = runBlocking {
+        val bookId = "voice-profile"
+        val description = "年轻女声，音色清亮，语速紧凑，句尾干脆。"
+        val text = "别再往前走了。"
+        val profile = BookContextProfile(
+            bookId = bookId,
+            bookTitle = "Fixture",
+            characters = listOf(ContextTerm("林夏", "")),
+            characterProfiles = listOf(CharacterProfile("林夏", language = "zh", voiceDesign = description))
+        )
+        val glossary = BookGlossaryRepository(context)
+        assertTrue(glossary.importFromProfile(bookId, profile))
+        assertFalse(glossary.importFromProfile(bookId, profile))
+        val map = checkNotNull(MultiVoiceSupport.voiceMapRepository(context).ensureFor(
+            bookId, VoiceLibraryLoader.load(context, settings())
+        ))
+        val voice = checkNotNull(map.voiceFor("林夏"))
+        assertTrue(ContextVoiceDesign.isVoiceId(voice))
+        val backend = MiMoTtsBackend(settings().copy(mimoStyleInstruction = "此为全局朗读风格"), context)
+        val body = JSONObject(backend.requestBodyFor(text, voice))
+        assertEquals(MiMoTtsBackend.MODEL_VOICE_DESIGN, body.getString("model"))
+        val messages = body.getJSONArray("messages")
+        assertEquals("user", messages.getJSONObject(0).getString("role"))
+        assertEquals(description, messages.getJSONObject(0).getString("content"))
+        assertEquals("assistant", messages.getJSONObject(1).getString("role"))
+        assertEquals(text, messages.getJSONObject(1).getString("content"))
+        assertFalse(body.getJSONObject("audio").has("voice"))
     }
 
     @Test

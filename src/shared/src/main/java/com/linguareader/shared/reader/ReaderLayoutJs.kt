@@ -70,6 +70,7 @@ internal object ReaderLayoutJs {
             // when column-fill is active, so pin the pagination box explicitly.
             document.body.style.width = window.innerWidth + 'px';
             document.body.style.height = window.innerHeight + 'px';
+            document.documentElement.style.setProperty('--lr-viewport-height', window.innerHeight + 'px');
             const layout = ensureLayout();
             const scroller = layout.scroller;
             const content = layout.content;

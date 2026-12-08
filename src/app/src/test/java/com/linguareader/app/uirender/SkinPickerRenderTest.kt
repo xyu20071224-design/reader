@@ -21,17 +21,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * **皮肤选择区的视觉基线**（P9）。
- *
- * 这一块是「图片换肤」能力的**用户入口**。在本次改动之前，`ImageSkinBuilder` 在生产代码里
- * 零调用点 —— 能力建好了但用户摸不到。现在它有入口、有持久化、有测试。
- *
- * 两张基线：
- * 1. 没有自定义皮肤时（占位色块 + 引导文案）；
- * 2. 有自定义皮肤时（真实配色 + 「移除」按钮）。
- *
- * 第二种是关键：它证明「图片 → 皮肤 → UI 配色」这条链**真的通到底**，
- * 而不只是算法算出了一个对象。
+ * 记录应用配色选择区的两种状态。自动模式显示跟随规则和选图入口。
+ * 图片配色启用后显示对应选中标记，以及更换图片和移除配色的操作。
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -72,9 +63,11 @@ class SkinPickerRenderTest {
     @Test
     fun pickerWithoutCustomSkin() = snapshot("skin-picker-empty", dark = false) {
         SkinPickerSection(
-            selectedId = SkinBuiltIns.light.id,
+            selectedId = null,
             customSkin = null,
             onSelectBuiltIn = {},
+            onSelectAuto = {},
+            onSelectCustom = {},
             onPickImage = {},
             onRemoveCustom = {}
         )
@@ -87,6 +80,8 @@ class SkinPickerRenderTest {
             selectedId = custom.id,
             customSkin = custom,
             onSelectBuiltIn = {},
+            onSelectAuto = {},
+            onSelectCustom = {},
             onPickImage = {},
             onRemoveCustom = {}
         )

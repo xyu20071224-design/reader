@@ -44,6 +44,7 @@ class SkinPipelineWiringTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        SkinStore.selectAuto(context)
         SkinStore.clearCustom(context)
     }
 
@@ -87,16 +88,16 @@ class SkinPipelineWiringTest {
         SkinStore.selectBuiltIn(context, SkinBuiltIns.dark.id)
         // 内置皮肤不存 JSON —— 否则内置皮肤升级后会被旧 JSON 永久锁住。
         assertNull(SkinStore.currentCustom(context))
-        assertEquals(SkinBuiltIns.dark.id, SkinStore.selectedIdOrLight(context))
+        assertEquals(SkinBuiltIns.dark.id, SkinStore.selected(context)?.id)
     }
 
     @Test
-    fun clearingCustomFallsBackToLight() {
+    fun clearingActiveCustomRestoresAuto() {
         SkinStore.selectCustom(context, warmWoodSkin())
         assertNotNull(SkinStore.currentCustom(context))
         SkinStore.clearCustom(context)
         assertNull(SkinStore.currentCustom(context))
-        assertEquals(SkinBuiltIns.light.id, SkinStore.selectedIdOrLight(context))
+        assertNull(SkinStore.selected(context))
     }
 
     @Test
@@ -125,20 +126,12 @@ class SkinPipelineWiringTest {
     // ── 采样率：防 OOM 的关键 ──────────────────────────────
 
     @Test
-    fun sampleSizeKeepsImageAtOrAboveTarget() {
-        // 小图不采样。
+    fun samplingStartsWhenTheLongEdgeReachesTwiceTheTarget() {
         assertEquals(1, ImageSkinImporter.sampleSizeFor(128, 128))
-        assertEquals(1, ImageSkinImporter.sampleSizeFor(255, 255))
-        // 4000×3000 取「缩完最短边仍 >= 128」的最大 2 的幂：
-        // 3000/16 = 187 >= 128，3000/32 = 93 < 128，故 sample = 16。
+        assertEquals(1, ImageSkinImporter.sampleSizeFor(255, 128))
+        assertEquals(2, ImageSkinImporter.sampleSizeFor(256, 128))
+        assertEquals(2, ImageSkinImporter.sampleSizeFor(128, 256))
         assertEquals(16, ImageSkinImporter.sampleSizeFor(4000, 3000))
-
-        // 判据写成两条不变量而不是只钉一个数，这样将来改 TARGET_SIZE 时测试依然成立：
-        //   采样后最短边仍 >= 目标边长（不丢信息）
-        //   且再采样一倍就会低于目标（即这是「最大」的 2 的幂，没有白白丢分辨率）
-        val sample = ImageSkinImporter.sampleSizeFor(4000, 3000)
-        assertTrue("采样后最短边必须仍 >= 128，实际 ${3000 / sample}", 3000 / sample >= 128)
-        assertTrue("采样率不该超过必要大小，实际 sample=$sample", 3000 / (sample * 2) < 128)
     }
 
     private fun luminance(argb: Long): Double {

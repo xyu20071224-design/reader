@@ -70,7 +70,7 @@ object ImportSupport {
             }
         }.getOrNull()
         return queried?.takeIf { it.isNotBlank() }
-            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast('\\')?.takeIf { it.isNotBlank() }
             .orEmpty()
     }
 

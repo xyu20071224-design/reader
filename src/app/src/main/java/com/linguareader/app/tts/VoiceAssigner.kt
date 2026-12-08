@@ -12,7 +12,8 @@ data class VoiceCharacter(
     val importance: String = "minor",
     val language: String = TtsLanguage.ENGLISH,
     /** 书中其他称呼；分配用不到，供多角色面板展示与编辑。 */
-    val aliases: List<String> = emptyList()
+    val aliases: List<String> = emptyList(),
+    val voiceDesign: String = ""
 ) {
     val key: String get() = BookVoiceMap.keyOf(name)
 
@@ -65,7 +66,10 @@ object VoiceAssigner {
         narratorLanguages: List<String> = listOf(TtsLanguage.ENGLISH),
         /** Voice ids the user already spent elsewhere (M1 narrator/dialogue). */
         reserved: Set<String> = emptySet(),
-        lambda: Float = DEFAULT_LAMBDA
+        lambda: Float = DEFAULT_LAMBDA,
+        preferredNarrators: Map<String, String> = emptyMap(),
+        /** Per-character contextual designs, keyed by normalized character name. */
+        designedVoices: Map<String, String> = emptyMap()
     ): BookVoiceMap {
         val available = library.voices.filter { it.available }
         val locked = existing?.userLocked.orEmpty()
@@ -83,10 +87,15 @@ object VoiceAssigner {
         val takenIds = mutableSetOf<String>()
         takenIds += reserved.filter { it.isNotBlank() }
         for (language in narratorLanguages.map { it.trim().lowercase() }.distinct()) {
+            val narratorLocked = existing?.isLocked(BookVoiceMap.narratorKey(language)) == true
             val previous = existing?.narrator?.get(language)?.takeIf { it in ids }
-            val keepPrevious = previous != null &&
-                (existing.isLocked(BookVoiceMap.narratorKey(language)) || !engineChanged)
-            val chosen = if (keepPrevious) previous else pickNarrator(available, language, takenIds)
+            val preferred = preferredNarrators[language]?.takeIf { it in ids }
+            val chosen = when {
+                previous != null && narratorLocked -> previous
+                preferred != null -> preferred
+                previous != null && !engineChanged -> previous
+                else -> pickNarrator(available, language, takenIds)
+            }
             if (chosen != null) {
                 narrator[language] = chosen
                 takenIds += chosen
@@ -107,6 +116,8 @@ object VoiceAssigner {
 
         val assigned = linkedMapOf<String, String>()
         val ownerByVoice = mutableMapOf<String, String>()
+        val preservedOwners = mutableSetOf<String>()
+        val narrationAndReserved = takenIds.toSet()
 
         fun take(character: VoiceCharacter, voiceId: String) {
             assigned[character.name] = voiceId
@@ -114,11 +125,22 @@ object VoiceAssigner {
             ownerByVoice[voiceId] = character.key
         }
 
-        // ⑥ keep locked entries, and previous ones while the engine is stable.
+        // Locks beat contextual designs. An unlocked preset can be upgraded
+        // when the context profile learns a character's voice.
         for (character in roster) {
-            val previous = previousByKey[character.key]?.takeIf { it in ids } ?: continue
-            val keep = locked.any { it.equals(character.key, ignoreCase = true) } || !engineChanged
-            if (keep) take(character, previous)
+            val previous = previousByKey[character.key]?.takeIf { it in ids }
+            val isLocked = locked.any { it.equals(character.key, ignoreCase = true) }
+            val designed = designedVoices[character.key]
+            val conflictsWithReservedVoice =
+                preferredNarrators.isNotEmpty() && previous != null && previous in narrationAndReserved
+            val voice = when {
+                isLocked && previous != null -> previous
+                designed != null -> designed
+                !engineChanged && !conflictsWithReservedVoice -> previous
+                else -> null
+            } ?: continue
+            take(character, voice)
+            preservedOwners += character.key
         }
 
         for (character in roster) {
@@ -134,7 +156,9 @@ object VoiceAssigner {
                 take(character, best.id)
                 continue
             }
-            val swapped = trySwap(character, candidates, roster, assigned, takenIds, ownerByVoice, available)
+            val swapped = trySwap(
+                character, candidates, roster, assigned, takenIds, ownerByVoice, preservedOwners, available
+            )
             if (swapped != null) {
                 take(character, swapped)
                 continue
@@ -241,12 +265,13 @@ object VoiceAssigner {
         assigned: MutableMap<String, String>,
         takenIds: MutableSet<String>,
         ownerByVoice: MutableMap<String, String>,
+        preservedOwners: Set<String>,
         available: List<VoiceInfo>
     ): String? {
         val candidateIds = candidates.map { it.id }.toSet()
         val byKey = roster.associateBy { it.key }
         for ((voiceId, ownerKey) in ownerByVoice.entries.sortedBy { it.key }) {
-            if (voiceId !in candidateIds) continue
+            if (voiceId !in candidateIds || ownerKey in preservedOwners) continue
             val owner = byKey[ownerKey] ?: continue
             if (owner.importanceRank >= character.importanceRank) continue
             val replacement = hardFilter(owner, available)

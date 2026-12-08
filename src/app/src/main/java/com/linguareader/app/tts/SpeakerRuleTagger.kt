@@ -62,18 +62,43 @@ object SpeakerRuleTagger {
             "called|demanded|murmured|added|began|continued|explained|responded|" +
             "exclaimed|sighed"
     )
+    private const val ENGLISH_NAME = "([A-Z][A-Za-z]+(?:\\s+[A-Z][A-Za-z]+)?)"
     /** `X said, "…"` — name before the verb, right before the opening quote. */
     private val frontAttribution = Regex(
-        "([A-Z][A-Za-z]+(?:\\s+[A-Z][A-Za-z]+)?)\\s+(?:$speechVerb)\\s*[,:]?\\s*$"
+        "$ENGLISH_NAME\\s+(?:$speechVerb)\\s*[,:]?\\s*$"
     )
     /** `"…", said X` — verb before the name, right after the closing quote. */
     private val backAttribution = Regex(
-        "^\\s*(?:[,—–:;]\\s*)?(?:$speechVerb)\\s+([A-Z][A-Za-z]+(?:\\s+[A-Z][A-Za-z]+)?)"
+        "^\\s*(?:[,—–:;]\\s*)?(?:$speechVerb)\\s+$ENGLISH_NAME"
+    )
+    /** `"…," X said` — name and verb right after the closing quote. */
+    private val nameFirstBackAttribution = Regex(
+        "^\\s*(?:[,—–:;]\\s*)?$ENGLISH_NAME\\s+(?:$speechVerb)\\b"
     )
     /** `"…", said X, "…"` — verb+name right before the opening quote. */
     private val midAttribution = Regex(
-        "(?:$speechVerb)\\s+([A-Z][A-Za-z]+(?:\\s+[A-Z][A-Za-z]+)?)\\s*[,:]?\\s*$"
+        "(?:$speechVerb)\\s+$ENGLISH_NAME\\s*[,:]?\\s*$"
     )
+
+    // Use clause boundaries so a short suffix of a longer narration cannot become a name.
+    private const val CHINESE_NAME = "([\\u3400-\\u4DBF\\u4E00-\\u9FFF]{2,4}?)"
+    private const val CHINESE_CLAUSE_PUNCTUATION = "。！？!?；;，,：:\""
+    private const val CHINESE_SPEECH_VERB =
+        "(?:轻声|低声|小声|大声|高声|笑着|轻轻地|冷冷地)?" +
+            "(?:说道|问道|答道|回道|应道|喊道|叫道|笑道|叹道|" +
+            "反问|回答|回应|解释|补充|提醒|嘀咕|说|问|答|喊|叫|道)"
+    private val chineseFrontAttribution = Regex(
+        "(?:^|[$CHINESE_CLAUSE_PUNCTUATION])\\s*$CHINESE_NAME$CHINESE_SPEECH_VERB[:：,，]\\s*$"
+    )
+    private val chineseBackAttribution = Regex(
+        "^\\s*(?:[,，—–]\\s*)?$CHINESE_NAME$CHINESE_SPEECH_VERB" +
+            "(?=$|[$CHINESE_CLAUSE_PUNCTUATION.\\s])"
+    )
+    private val chineseNonNames = setOf(
+        "大家", "众人", "有人", "无人", "一人", "几人", "一个人", "这个人", "那个人", "对方",
+        "这人", "那人", "此人", "男人", "女人", "孩子"
+    )
+    private val chineseNonNameStart = Regex("^(?:[我你妳您他她它咱]|于是|然后|接着|随后|忽然|突然|这时)")
 
     private const val ATTRIBUTION_WINDOW = 80
 
@@ -119,14 +144,14 @@ object SpeakerRuleTagger {
             quotesByParagraph += spans.map { span ->
                 text.substring(span.first, span.last + 1).trim('"', ' ')
             }
+            val quoteSpeakers = spans.map { attribute(text, it) ?: DIALOGUE }
             for (range in ranges) {
                 // A sentence may touch two quotes (mid-sentence attribution);
                 // the first one owns it, exactly like the M1 behaviour.
                 val quoteOrdinal = spans
                     .indexOfFirst { q -> range.first <= q.last && range.last >= q.first }
                     .takeIf { it >= 0 }
-                val span = quoteOrdinal?.let { spans[it] }
-                val speaker = if (span == null) NARRATOR else attribute(text, span) ?: DIALOGUE
+                val speaker = quoteOrdinal?.let { quoteSpeakers[it] } ?: NARRATOR
                 slots += SpeakerSlot(paragraph, quoteOrdinal, speaker)
             }
         }
@@ -148,19 +173,29 @@ object SpeakerRuleTagger {
 
     /** Attribution for the sentence containing [span]; null when unknown. */
     private fun attribute(text: String, span: IntRange): String? {
-        val before = text.substring(0, span.first).takeLast(ATTRIBUTION_WINDOW)
-        frontAttribution.find(before)?.let { name ->
-            return name.groupValues[1].takeIf { !pronoun.matches(it) }
+        val beforeStart = (span.first - ATTRIBUTION_WINDOW).coerceAtLeast(0)
+        val before = text.substring(beforeStart, span.first)
+        frontAttribution.find(before)?.let { return englishName(it) }
+        midAttribution.find(before)?.let { return englishName(it) }
+        chineseFrontAttribution.find(before)?.let {
+            val atClauseStart = it.range.first > 0 || beforeStart == 0 ||
+                before.first() in CHINESE_CLAUSE_PUNCTUATION ||
+                text[beforeStart - 1] in CHINESE_CLAUSE_PUNCTUATION
+            if (atClauseStart) return chineseName(it)
         }
-        midAttribution.find(before)?.let { name ->
-            return name.groupValues[1].takeIf { !pronoun.matches(it) }
-        }
-        val after = text.substring(span.last + 1).take(ATTRIBUTION_WINDOW)
-        backAttribution.find(after)?.let { name ->
-            return name.groupValues[1].takeIf { !pronoun.matches(it) }
-        }
-        return null
+
+        val afterStart = span.last + 1
+        val after = text.substring(afterStart, (afterStart + ATTRIBUTION_WINDOW).coerceAtMost(text.length))
+        backAttribution.find(after)?.let { return englishName(it) }
+        nameFirstBackAttribution.find(after)?.let { return englishName(it) }
+        return chineseBackAttribution.find(after)?.let(::chineseName)
     }
+
+    private fun englishName(attribution: MatchResult): String? =
+        attribution.groupValues[1].takeUnless(pronoun::matches)
+
+    private fun chineseName(attribution: MatchResult): String? =
+        attribution.groupValues[1].takeUnless { it in chineseNonNames || chineseNonNameStart.containsMatchIn(it) }
 
     /** Marker for dialogue whose speaker is unknown (M1: maps to the
      *  dialogue voice like any named speaker). */

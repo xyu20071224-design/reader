@@ -2,12 +2,14 @@ package com.linguareader.app.uirender
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.toArgb
 import org.robolectric.Robolectric
-import org.robolectric.shadows.ShadowLooper
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowChoreographer
 import java.io.File
 
 /**
@@ -39,20 +41,29 @@ object ComposeRenderHarness {
         heightPx: Int = 2400,
         content: @Composable () -> Unit
     ): Bitmap {
-        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        activity.setContent(content = content)
-        val decor = activity.window.decorView
-        decor.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(widthPx, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(heightPx, android.view.View.MeasureSpec.EXACTLY)
-        )
-        decor.layout(0, 0, widthPx, heightPx)
-        ShadowLooper.idleMainLooper()
+        val wasPaused = ShadowChoreographer.isPaused()
+        ShadowChoreographer.setPaused(true)
+        val bmp = try {
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+                val activity = controller.get()
+                activity.setContent(content = content)
+                val decor = activity.window.decorView
+                // 递送窗口附着和首帧回调；不定进度动画会继续请求下一帧。
+                shadowOf(Looper.getMainLooper()).idleFor(ShadowChoreographer.getFrameDelay())
+                decor.measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(widthPx, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(heightPx, android.view.View.MeasureSpec.EXACTLY)
+                )
+                decor.layout(0, 0, widthPx, heightPx)
 
-        val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        bmp.eraseColor(android.graphics.Color.WHITE)
-        decor.draw(canvas)
+                Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888).also { bitmap ->
+                    bitmap.eraseColor(android.graphics.Color.WHITE)
+                    decor.draw(Canvas(bitmap))
+                }
+            }
+        } finally {
+            ShadowChoreographer.setPaused(wasPaused)
+        }
 
         val out = File(OUTPUT_DIR + "/" + name + ".png")
         out.parentFile?.mkdirs()

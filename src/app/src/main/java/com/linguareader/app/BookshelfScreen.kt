@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
@@ -59,7 +60,6 @@ import com.linguareader.app.shelf.ShelfBookCard
 import com.linguareader.app.shelf.ShelfDeleteBookDialog
 import com.linguareader.app.shelf.ShelfDetachTranslationDialog
 import com.linguareader.app.shelf.ShelfEmptyState
-import com.linguareader.app.shelf.ShelfGlossaryDialog
 import com.linguareader.app.shelf.ShelfManualRejectedDialog
 import com.linguareader.app.shelf.ShelfManualTranslationDialog
 import com.linguareader.app.shelf.ShelfMessageDialog
@@ -79,12 +79,14 @@ private val IMPORT_MIME_TYPES = arrayOf(
     "application/zip",
     "application/octet-stream",
     "text/plain",
+    com.linguareader.shared.importer.DocxImporter.MIME,
     "application/x-fictionbook+xml",
     "application/pdf"
 )
 
 /** 「加译本 → 导入译本文件」的可选文件类型（中文译本）。 */
 private val TRANSLATION_MIME_TYPES = arrayOf(
+    com.linguareader.shared.importer.DocxImporter.MIME,
     "application/epub+zip",
     "application/zip",
     "application/octet-stream",
@@ -234,7 +236,8 @@ internal fun BookshelfScreen(
         onRefreshSyncDetail()
         if (state.syncSettings.enabled) onRefreshCloudBooks()
     }
-    var glossaryBook by remember { mutableStateOf<Book?>(null) }
+    var glossaryBookId by rememberSaveable { mutableStateOf<String?>(null) }
+    val bookshelfGridState = rememberLazyGridState()
     var rosterBook by remember { mutableStateOf<Book?>(null) }
 
     // 书架外观：本地加载/保存（照听书设置弹层的先例，不走 AppViewModel），
@@ -248,6 +251,21 @@ internal fun BookshelfScreen(
     // 设计 token：本屏所有样式从这里取（P3 硬约束）。背景层与书卡仍用旧调色板 API
     // 的语义色名（Ink/Accent…）——它们由同一份 SkinSpec 派生，与 token 永远同源。
     val t = LocalDesignTokens.current
+
+    val glossaryBook = state.books.firstOrNull { it.id == glossaryBookId }
+    BackHandler(enabled = glossaryBook != null) { glossaryBookId = null }
+    if (glossaryBook != null) {
+        GlossaryEditorBody(
+            books = listOf(glossaryBook),
+            lockedBookId = glossaryBook.id,
+            onLoad = onLoadGlossary,
+            onAdd = onAddGlossary,
+            onUpdate = onUpdateGlossary,
+            onRemove = onRemoveGlossary,
+            onBack = { glossaryBookId = null }
+        )
+        return
+    }
 
     Box(Modifier.fillMaxSize()) {
         if (showCustomBackground) {
@@ -404,6 +422,7 @@ internal fun BookshelfScreen(
                     val lanternHeight = (LocalConfiguration.current.screenHeightDp * .22f).dp.coerceIn(108.dp, 192.dp)
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(ShelfColumnMinWidth),
+                        state = bookshelfGridState,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = t.spacing.m)
@@ -427,7 +446,7 @@ internal fun BookshelfScreen(
                                 containerAlpha = if (showCustomBackground) 0.9f else 1f,
                                 lanternSurface = lanternMode != null,
                                 onOpen = { onOpen(book) },
-                                onGlossary = { glossaryBook = book },
+                                onGlossary = { glossaryBookId = book.id },
                                 onTranslation = {
                                     when {
                                         // 生成中：按钮变「取消生成」。
@@ -666,17 +685,6 @@ internal fun BookshelfScreen(
             onUpdateGlossary = onUpdateGlossary,
             onRemoveGlossary = onRemoveGlossary,
             onDismiss = { showAiDrawer = false }
-        )
-    }
-
-    glossaryBook?.let { book ->
-        ShelfGlossaryDialog(
-            book = book,
-            onLoad = onLoadGlossary,
-            onAdd = onAddGlossary,
-            onUpdate = onUpdateGlossary,
-            onRemove = onRemoveGlossary,
-            onDismiss = { glossaryBook = null }
         )
     }
 

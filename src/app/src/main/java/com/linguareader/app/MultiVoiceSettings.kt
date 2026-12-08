@@ -103,6 +103,7 @@ import com.linguareader.app.multivoice.statusText
 import com.linguareader.app.multivoice.MiMoCustomVoicesPanel
 import com.linguareader.app.tts.BookVoiceMap
 import com.linguareader.app.tts.CloudTtsSettings
+import com.linguareader.app.tts.ContextVoiceDesign
 import com.linguareader.app.tts.MiMoVoiceStore
 import com.linguareader.app.tts.MultiVoiceStatus
 import com.linguareader.app.tts.MultiVoiceStatusKind
@@ -190,17 +191,25 @@ internal fun MultiVoiceSection(
                 bookId = bookId,
                 library = loadedLibrary,
                 narratorLanguages = MultiVoiceSupport.NARRATOR_LANGUAGES,
-                reserved = MultiVoiceSupport.reservedVoices(settings)
+                reserved = MultiVoiceSupport.reservedVoices(settings),
+                preferredNarrators = MultiVoiceSupport.mimoNarrators(settings)
             )
         }.getOrNull()
         library = loadedLibrary
-        characters = roster
+        characters = roster + if (settings.mode == TtsEngineMode.MIMO) {
+            map?.observedCharacters.orEmpty().map { (name, language) ->
+                VoiceCharacter(name, language = language)
+            }
+        } else {
+            emptyList()
+        }
         voiceMap = map
         status = MultiVoiceSupport.status(
             taggingReady = MultiVoiceSupport.taggingReady(context),
             rosterSize = roster.size,
             library = loadedLibrary,
-            map = map
+            map = map,
+            mimo = settings.mode == TtsEngineMode.MIMO
         )
         loading = false
     }
@@ -236,7 +245,7 @@ internal fun MultiVoiceSection(
         }
     }
 
-    fun audition(speaker: String, voiceId: String) {
+    fun audition(speaker: String, voiceId: String, speakerLanguage: String? = null) {
         if (voiceId.isBlank()) return
         if (playingVoice == voiceId) {
             VoiceAudition.stop()
@@ -245,7 +254,11 @@ internal fun MultiVoiceSection(
         }
         playingVoice = voiceId
         scope.launch {
-            val voiceLanguage = library.byId(voiceId)?.language ?: TtsLanguage.ENGLISH
+            val voiceLanguage = if (ContextVoiceDesign.isVoiceId(voiceId)) {
+                speakerLanguage ?: TtsLanguage.ENGLISH
+            } else {
+                library.byId(voiceId)?.language ?: TtsLanguage.ENGLISH
+            }
             val text = MultiVoiceSupport.sampleText(speaker, voiceLanguage)
             VoiceAudition.play(
                 context = context,
@@ -418,6 +431,7 @@ internal fun MultiVoiceSection(
     SettingRow(
         title = stringResource(R.string.multivoice_title),
         subtitle = when {
+            settings.mode == TtsEngineMode.MIMO -> stringResource(R.string.multivoice_mimo_local_hint)
             engineSupported -> stringResource(R.string.multivoice_subtitle)
             systemMode -> stringResource(R.string.multi_voice_annotate_hint)
             else -> stringResource(R.string.multivoice_unsupported)
@@ -628,12 +642,22 @@ internal fun MultiVoiceSection(
         )
         return
     }
-    if (characters.isEmpty()) {
-        Text(
-            stringResource(R.string.multivoice_no_characters),
-            style = t.typography.label,
-            color = t.colors.inkSoft
+    if (addingCharacter) {
+        AddCharacterDialog(
+            onConfirm = { name, gender ->
+                if (addCharacter(name, gender)) addingCharacter = false
+            },
+            onDismiss = { addingCharacter = false }
         )
+    }
+    if (characters.isEmpty()) {
+        if (settings.mode != TtsEngineMode.MIMO) {
+            Text(
+                stringResource(R.string.multivoice_no_characters),
+                style = t.typography.label,
+                color = t.colors.inkSoft
+            )
+        }
         return
     }
     characters
@@ -650,14 +674,22 @@ internal fun MultiVoiceSection(
             VoiceRow(
                 title = character.name,
                 subtitle = characterSubtitle(character),
-                currentVoice = current,
+                currentVoice = if (ContextVoiceDesign.isVoiceId(current)) {
+                    stringResource(R.string.multivoice_context_design)
+                } else {
+                    current
+                },
                 locked = map.isLocked(character.key),
                 playing = playingVoice != null && playingVoice == current,
                 onOpenPicker = { picker = target },
-                onAudition = { audition(character.name, current) },
+                onAudition = { audition(character.name, current, character.language) },
                 onRelease = { releaseVoice(target) },
-                onEdit = { editTargetName = character.name },
-                onDelete = { deleteTarget = character }
+                onEdit = if (character.name in map.observedCharacters) null else {
+                    { editTargetName = character.name }
+                },
+                onDelete = if (character.name in map.observedCharacters) null else {
+                    { deleteTarget = character }
+                }
             )
         }
     Spacer(Modifier.height(LabelGap))
@@ -675,21 +707,19 @@ internal fun MultiVoiceSection(
     )
 
     picker?.let { target ->
+        val current = target.narratorLanguage?.let { map.narratorFor(it) }
+            ?: map.voiceFor(target.speaker).orEmpty()
         VoicePickerDialog(
             target = target,
             library = library,
-            currentVoice = if (target.narratorLanguage != null) {
-                map.narratorFor(target.narratorLanguage).orEmpty()
-            } else {
-                map.voiceFor(target.speaker).orEmpty()
-            },
+            currentVoice = current,
             locked = if (target.narratorLanguage != null) {
                 map.isLocked(BookVoiceMap.narratorKey(target.narratorLanguage))
             } else {
                 map.isLocked(BookVoiceMap.keyOf(target.speaker))
             },
             playingVoice = playingVoice,
-            onAudition = { voice -> audition(target.speaker, voice) },
+            onAudition = { voice -> audition(target.speaker, voice, target.language) },
             onPick = { voice ->
                 applyVoice(target, voice)
                 picker = null
@@ -698,16 +728,8 @@ internal fun MultiVoiceSection(
                 releaseVoice(target)
                 picker = null
             },
-            onDismiss = { picker = null }
-        )
-    }
-
-    if (addingCharacter) {
-        AddCharacterDialog(
-            onConfirm = { name, gender ->
-                if (addCharacter(name, gender)) addingCharacter = false
-            },
-            onDismiss = { addingCharacter = false }
+            onDismiss = { picker = null },
+            contextVoiceDesign = map.contextVoicePrompts[current]
         )
     }
 

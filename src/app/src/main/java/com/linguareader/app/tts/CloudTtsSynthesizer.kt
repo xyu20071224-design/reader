@@ -11,12 +11,15 @@ import com.linguareader.app.data.Book
 import com.linguareader.app.packs.PackRepository
 import com.linguareader.shared.tts.TtsCacheKey
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -38,8 +41,8 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Cloud synthesizer (F-151).
  *
- * Pre-generates a whole chapter on first play, writes MP3s into the app cache
- * and plays them with [MediaPlayer]. Playback speed is applied locally, so
+ * Pre-generates chapter audio starting at the playback position, caches it,
+ * and plays it with [MediaPlayer]. Playback speed is applied locally, so
  * changing speed never re-synthesizes or re-bills. On any generation failure
  * the service falls back to the system TTS engine for the rest of the chapter.
  */
@@ -51,7 +54,7 @@ class CloudTtsSynthesizer(
      *  text to the voice id to synthesize with (multi-voice M1/M3). Must be the
      *  same resolver the playback engine uses, or pre-generated audio would be
      *  cached under a voice that playback never asks for. */
-    private val voiceForSpeaker: (String, String) -> String? = { _, _ -> null }
+    private val voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null }
 ) : TtsSynthesizer, ChapterTtsPreparer, BookTtsPreparer {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -81,15 +84,20 @@ class CloudTtsSynthesizer(
     @Volatile
     private var chapterFailed = false
 
-    /** BUG-005: set by stop() so an in-flight synthesis (still waiting for its
-     *  file) neither posts audio nor flips the UI back to "playing" after a
-     *  pause landed inside that wait window. */
-    @Volatile
-    private var stopped = false
+    private data class ChapterPreparation(
+        val key: String,
+        val chapter: TtsChapter,
+        val queue: ChapterSynthesisQueue,
+        val job: Job
+    )
 
-    private var prepareJob: Job? = null
+    @Volatile
+    private var chapterPreparation: ChapterPreparation? = null
+    private val chapterSynthesisSlots = Semaphore(CHAPTER_CONCURRENCY)
+    // A newer click or pause invalidates the old waiter without cancelling shared synthesis.
+    @Volatile
+    private var playbackJob: Job? = null
     private var bookPrepareJob: Job? = null
-    private var preparedChapterKey: String? = null
     private var currentPlayer: MediaPlayer? = null
 
     /** Cache files currently being synthesized, so two preparers never double-bill one sentence. */
@@ -113,47 +121,58 @@ class CloudTtsSynthesizer(
     override fun prepareChapter(
         book: Book,
         chapter: TtsChapter,
+        startSentenceIndex: Int,
+        startSegmentIndex: Int,
         onProgress: (Int, Int) -> Unit,
         onComplete: (Boolean) -> Unit
     ) {
         val key = "${book.id}:${chapter.chapterIndex}"
-        if (key == preparedChapterKey && prepareJob?.isActive == true) return
-        preparedChapterKey = key
+        val active = chapterPreparation
+        if (active?.key == key && active.job.isActive && active.chapter.speakers == chapter.speakers) {
+            active.queue.prioritize(startSentenceIndex, startSegmentIndex)
+            return
+        }
         chapterFailed = false
-        prepareJob?.cancel()
+        active?.job?.cancel()
         val total = chapter.utterances.size
         if (total == 0) {
+            chapterPreparation = null
             mainHandler.post { onComplete(true) }
             return
         }
-        prepareJob = scope.launch {
-            val semaphore = Semaphore(3)
+        val queue = ChapterSynthesisQueue(chapter.utterances)
+        queue.prioritize(startSentenceIndex, startSegmentIndex)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             val failed = AtomicBoolean(false)
             val completed = AtomicInteger(0)
-            val jobs = chapter.utterances.map { utterance ->
-                async {
-                    semaphore.withPermit {
-                        if (failed.get() || shutdown) {
-                            false
-                        } else {
-                            val ok = generateOne(book, chapter, utterance)
-                            if (!ok) failed.set(true)
-                            val done = completed.incrementAndGet()
-                            mainHandler.post { onProgress(done, total) }
-                            ok
+            coroutineScope {
+                repeat(CHAPTER_CONCURRENCY) {
+                    launch worker@{
+                        // Claim work after a slot opens, so a new click can move the pending queue.
+                        while (!failed.get() && !shutdown) {
+                            chapterSynthesisSlots.withPermit {
+                                if (failed.get() || shutdown) return@worker
+                                val utterance = queue.takeNext() ?: return@worker
+                                if (!generateOne(book, chapter, utterance)) failed.set(true)
+                                val done = completed.incrementAndGet()
+                                mainHandler.post {
+                                    if (chapterPreparation?.queue === queue) onProgress(done, total)
+                                }
+                            }
                         }
                     }
                 }
             }
-            val allOk = jobs.all { it.await() }
             trimCache(book.id, chapter.chapterIndex)
-            if (allOk && !shutdown) {
-                mainHandler.post { onComplete(true) }
-            } else if (!shutdown) {
-                chapterFailed = true
-                mainHandler.post { onComplete(false) }
+            mainHandler.post {
+                if (!shutdown && chapterPreparation?.queue === queue) {
+                    chapterFailed = failed.get()
+                    onComplete(!chapterFailed)
+                }
             }
         }
+        chapterPreparation = ChapterPreparation(key, chapter, queue, job)
+        job.start()
     }
 
     override fun speak(text: String, rate: Float, utteranceId: String, voice: String?) {
@@ -170,30 +189,27 @@ class CloudTtsSynthesizer(
         ) ?: cacheFile(
             parsed.bookId, parsed.chapterIndex, parsed.sentenceIndex, parsed.segmentIndex, effectiveVoice
         )
-        stopped = false
-        scope.launch {
-            val ready = waitForFileOrSynthesize(file, text, effectiveVoice)
-            if (!ready || shutdown || stopped) {
-                if (!ready && !stopped) mainHandler.post { listener.onError(utteranceId) }
-                return@launch
-            }
-            if (!stopped) {
-                // 第四轮审查 6-13：命中缓存并真的拿去播放时，记下「最近访问」，
-                // 让 TtsAudioCache 的淘汰按真 LRU 走（音频包命中的文件不在缓存根下，会被忽略）。
-                cache.markAccessed(file)
-                mainHandler.post { play(file, rate, utteranceId) }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val request = coroutineContext.job
+            val ready = waitForFileOrSynthesize(file, text, effectiveVoice, request)
+            if (ready) cache.markAccessed(file)
+            mainHandler.post {
+                if (!isCurrentPlayback(request)) return@post
+                if (ready) play(file, rate, utteranceId, request) else listener.onError(utteranceId)
             }
         }
+        playbackJob = job
+        job.start()
     }
 
     override fun stop() {
-        stopped = true
+        playbackJob = null
         mainHandler.post { releaseCurrentPlayer() }
     }
 
     override fun shutdown() {
         shutdown = true
-        prepareJob?.cancel()
+        chapterPreparation?.job?.cancel()
         bookPrepareJob?.cancel()
         scope.cancel()
         mainHandler.post { releaseCurrentPlayer() }
@@ -201,7 +217,7 @@ class CloudTtsSynthesizer(
 
     // internal 而非 private：M3 的「包命中不合成」由单测直接驱动这条分支（避免 25s 等待）。
     internal suspend fun generateOne(book: Book, chapter: TtsChapter, utterance: TtsUtterance): Boolean {
-        val voice = voiceForSpeaker(utterance.speaker, utterance.text)?.takeIf { it.isNotBlank() }
+        val voice = voiceForSpeaker(book.id, utterance.speaker, utterance.text)?.takeIf { it.isNotBlank() }
             ?: backend.voiceFor(utterance.text)
         val file = cacheFile(book.id, chapter.chapterIndex, utterance.sentenceIndex, utterance.segmentIndex, voice)
         // 包已覆盖这句：不预生成、不写缓存（预生成会把整包再抄一遍，纯浪费）。
@@ -248,7 +264,7 @@ class CloudTtsSynthesizer(
     private suspend fun awaitInflight(file: File, key: String): Boolean {
         val deadline = System.currentTimeMillis() + 60_000
         while (
-            !shutdown && !chapterFailed && !stopped &&
+            !shutdown && !chapterFailed &&
             inflightFiles.containsKey(key) &&
             System.currentTimeMillis() < deadline
         ) {
@@ -364,15 +380,16 @@ class CloudTtsSynthesizer(
     private suspend fun waitForFileOrSynthesize(
         file: File,
         text: String,
-        voice: String
+        voice: String,
+        request: Job
     ): Boolean {
         val deadline = System.currentTimeMillis() + 25_000
         while (!file.exists() && System.currentTimeMillis() < deadline) {
-            if (shutdown || chapterFailed || stopped) break
+            if (chapterFailed || !isCurrentPlayback(request)) return false
             delay(100)
         }
         if (file.exists() && file.length() > 0) return true
-        if (chapterFailed || shutdown || stopped) return false
+        if (chapterFailed || !isCurrentPlayback(request)) return false
         // Chapter preparation may simply be slower than the first-sentence
         // deadline (long sentences, slow self-hosted servers). Waiting for the
         // in-flight preparation avoids synthesizing the same sentence twice —
@@ -383,18 +400,19 @@ class CloudTtsSynthesizer(
         while (
             !file.exists() &&
             System.currentTimeMillis() < waitDeadline &&
-            (prepareJob?.isActive == true || bookPrepareJob?.isActive == true) &&
-            !shutdown && !chapterFailed && !stopped
+            (chapterPreparation?.job?.isActive == true || bookPrepareJob?.isActive == true) &&
+            !chapterFailed && isCurrentPlayback(request)
         ) {
             delay(100)
         }
         if (file.exists() && file.length() > 0) return true
-        if (chapterFailed || shutdown || stopped) return false
+        if (chapterFailed || !isCurrentPlayback(request)) return false
         return synthesizeOnce(file, text, voice)
     }
 
-    private fun play(file: File, rate: Float, utteranceId: String) {
-        if (stopped || shutdown) return
+    private fun isCurrentPlayback(request: Job): Boolean = playbackJob === request && !shutdown
+
+    private fun play(file: File, rate: Float, utteranceId: String, request: Job) {
         releaseCurrentPlayer()
         val player = MediaPlayer()
         currentPlayer = player
@@ -411,7 +429,7 @@ class CloudTtsSynthesizer(
                 return
             }
         player.setOnPreparedListener { prepared ->
-            if (shutdown || currentPlayer !== prepared) {
+            if (!isCurrentPlayback(request) || currentPlayer !== prepared) {
                 releasePlayer(prepared)
                 return@setOnPreparedListener
             }
@@ -425,11 +443,11 @@ class CloudTtsSynthesizer(
             prepared.start()
         }
         player.setOnCompletionListener {
-            listener.onDone(utteranceId)
+            if (isCurrentPlayback(request)) listener.onDone(utteranceId)
             releasePlayer(player)
         }
         player.setOnErrorListener { _, _, _ ->
-            listener.onError(utteranceId)
+            if (isCurrentPlayback(request)) listener.onError(utteranceId)
             releasePlayer(player)
             true
         }
@@ -486,3 +504,4 @@ class CloudTtsSynthesizer(
  * 再加次数就是拿云计费赌偶发故障。放在文件级是为了让单测直接引用同一个值。
  */
 private const val SYNTHESIS_RETRY_DELAY_MS = 1_000L
+private const val CHAPTER_CONCURRENCY = 3

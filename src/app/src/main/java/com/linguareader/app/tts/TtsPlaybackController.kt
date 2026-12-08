@@ -59,4 +59,7 @@ object TtsPlaybackController {
 
     fun onCloudSettingsChanged(context: Context) =
         TtsPlaybackService.onCloudSettingsChanged(context)
+
+    internal fun onBookContextChanged(bookId: String) =
+        TtsPlaybackService.onBookContextChanged(bookId)
 }

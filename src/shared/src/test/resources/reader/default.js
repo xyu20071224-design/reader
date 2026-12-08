@@ -140,7 +140,7 @@
               #lingua-reader-content h2 { font-size: 1.4em !important; }
               #lingua-reader-content h3 { font-size: 1.25em !important; }
               #lingua-reader-content h4 { font-size: 1.12em !important; }
-              img, svg, video { max-width: calc(100vw - 56px) !important; max-height: 72vh; }
+              img, svg, video { max-width: calc(100vw - 56px) !important; max-height: calc(var(--lr-viewport-height) * 0.72); }
               a { color: inherit; text-decoration-color: var(--lr-link); }
               p { orphans: 2; widows: 2; }
               ::selection { background: var(--lr-selection); }
@@ -208,6 +208,7 @@
             // when column-fill is active, so pin the pagination box explicitly.
             document.body.style.width = window.innerWidth + 'px';
             document.body.style.height = window.innerHeight + 'px';
+            document.documentElement.style.setProperty('--lr-viewport-height', window.innerHeight + 'px');
             const layout = ensureLayout();
             const scroller = layout.scroller;
             const content = layout.content;

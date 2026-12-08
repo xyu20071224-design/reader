@@ -59,7 +59,7 @@ class TtsPlaybackEngine(
     /** Maps a speaker tag ("narrator" / name / "dialogue") plus the sentence
      *  text (M3 uses it to route the narration language) to the voice to
      *  synthesize with; null keeps the engine default. */
-    private val voiceForSpeaker: (String, String) -> String? = { _, _ -> null }
+    private val voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null }
 ) {
     /**
      * 注意 [CoroutineExceptionHandler]：`SupervisorJob` 只负责「兄弟协程互不牵连」，
@@ -212,6 +212,7 @@ class TtsPlaybackEngine(
         synthesizer?.stop()
         sentenceIndex++
         segmentIndex = 0
+        preparedChapterKey = null
         loadAndSpeakCurrent()
     }
 
@@ -220,6 +221,7 @@ class TtsPlaybackEngine(
         navigationVersion++
         playing = true
         synthesizer?.stop()
+        preparedChapterKey = null
         if (sentenceIndex > 0) {
             // 回退到上一句的**句首**（听书的自然语义），不是上一片段。
             sentenceIndex--
@@ -373,10 +375,9 @@ class TtsPlaybackEngine(
      * Upgrades the loaded chapter with refined speaker tags (M2: the LLM
      * tagger answers a few seconds after playback started).
      *
-     * Only the tag list of the currently loaded chapter is replaced - the
-     * queue, the sentence index, the utterance ids and the highlight all stay
-     * untouched, so the next sentence simply picks up its new voice. A stale
-     * answer (other book/chapter, wrong length) is dropped.
+     * Keep the current sentence's segments until they have finished playing.
+     * The next chapter load applies the revised tags and rebuilds preparation
+     * from the next playback position.
      */
     fun applySpeakerTags(bookId: String, taggedChapter: Int, speakers: List<String>) {
         scope.launch {
@@ -387,14 +388,9 @@ class TtsPlaybackEngine(
             rememberSpeakerTags(bookId, taggedChapter, speakers)
             if (chapterIndex != taggedChapter) return@launch
             val loaded = chapter ?: return@launch
-            if (speakers.size != loaded.sentenceCount) return@launch
-            // While a sentence waits for the reader chapter handshake the
-            // pending speak is tied to this chapter *instance*; swapping it
-            // would drop that sentence, so let the next load pick the tags up.
-            if (waitingForChapter()) return@launch
-            // 片段划分只依赖引号区间（与 speakers 无关），换标签不改变片段数，
-            // 正在播放句的 segmentIndex 保持有效。
-            chapter = loaded.withSpeakers(speakers)
+            if (speakers.size == loaded.sentenceCount && speakers != loaded.speakers) {
+                preparedChapterKey = null
+            }
         }
     }
 
@@ -414,12 +410,17 @@ class TtsPlaybackEngine(
     private fun withRefinedSpeakers(loaded: TtsChapter): TtsChapter {
         if (refinedSpeakersBookId != book?.id) return loaded
         val speakers = refinedSpeakers[chapterIndex] ?: return loaded
-        return loaded.withSpeakers(speakers)
+        return if (speakers == loaded.speakers) loaded else loaded.withSpeakers(speakers)
     }
 
     private fun forgetSpeakerTags() {
         refinedSpeakers.clear()
         refinedSpeakersBookId = null
+    }
+
+    /** The active book's character roster changed. */
+    fun clearSpeakerTags() {
+        forgetSpeakerTags()
     }
 
     // ── Reader handshake ──────────────────────────────────────────────────
@@ -530,6 +531,8 @@ class TtsPlaybackEngine(
                 preparer.prepareChapter(
                     currentBook,
                     loadedChapter,
+                    startSentenceIndex = sentenceIndex,
+                    startSegmentIndex = segmentIndex,
                     onProgress = { _, _ -> },
                     onComplete = { success ->
                         scope.launch {
@@ -630,7 +633,7 @@ class TtsPlaybackEngine(
             )
         }
         scheduleProgressSave()
-        val voice = voiceForSpeaker(utterance.speaker, utterance.text)
+        val voice = voiceForSpeaker(currentBook.id, utterance.speaker, utterance.text)
         synthesizer?.speak(utterance.text, speechRate, utteranceId, voice)
     }
 

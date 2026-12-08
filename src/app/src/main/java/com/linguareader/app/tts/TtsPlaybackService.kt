@@ -79,14 +79,17 @@ class TtsPlaybackService : Service() {
      */
     @Volatile
     private var cachedVoiceSettings: CloudTtsSettings? = null
+    @Volatile
+    private var voiceSettingsVersion = 0
     /**
      * Chapters whose speaker tags were already resolved this session
-     * ("bookId:chapter"). The engine reloads the chapter for every single
+     * (book, chapter, settings revision). The engine reloads the chapter for every single
      * sentence, so without this the cache would be re-read - and a failed
      * request re-issued - once per sentence.
      */
-    private val resolvedTagChapters: MutableSet<String> =
+    private val resolvedTagChapters: MutableSet<Triple<String, Int, Int>> =
         Collections.synchronizedSet(mutableSetOf())
+    private val chapterVoiceMutex = Mutex()
 
     private var mediaSession: MediaSession? = null
     private var isForeground = false
@@ -104,7 +107,7 @@ class TtsPlaybackService : Service() {
     @Volatile
     private var playGeneration = 0
 
-    private val engine by lazy {
+    private val engine: TtsPlaybackEngine by lazy {
         TtsPlaybackEngine(
             synthesizerFactory = { listener ->
                 // The pre-generation path inside the cloud synthesizer must
@@ -112,29 +115,7 @@ class TtsPlaybackService : Service() {
                 // would sit under a voice nobody asks for.
                 TtsSynthesizerFactory.create(applicationContext, listener, ::resolveVoice)
             },
-            chapterLoader = { book, index ->
-                withContext(Dispatchers.IO) {
-                    val loaded = extractor.chapter(book, index)
-                    // Multi-voice M2, once per chapter: cached LLM tags are
-                    // applied immediately, an untagged chapter starts on the
-                    // rule-layer tags while a background request refines them.
-                    // Listening never waits for the network. Later sentences see
-                    // the tags through the extractor cache.
-                    if (!resolvedTagChapters.add(book.id + ":" + index)) {
-                        loaded
-                    } else {
-                        val cached =
-                            speakerTags.cachedSpeakers(book.id, index, loaded.sentenceCount)
-                        if (cached != null) {
-                            extractor.applySpeakers(book.id, index, cached)
-                            loaded.withSpeakers(cached)
-                        } else {
-                            requestSpeakerTags(book, index, loaded)
-                            loaded
-                        }
-                    }
-                }
-            },
+            chapterLoader = ::loadChapterForPlayback,
             isSystemEngine = { it is SystemTtsSynthesizer },
             // BUG-001: the engine's last resort — a real system engine, never
             // the settings factory (which would recreate the broken cloud one).
@@ -199,16 +180,19 @@ class TtsPlaybackService : Service() {
             ACTION_PREVIOUS -> previousSentence()
             ACTION_STOP -> stopPlayback()
             ACTION_RATE -> intent.getFloatExtra(EXTRA_RATE, engine.currentSpeechRate).let(::setRate)
-            ACTION_RECONFIGURE -> {
-                // Settings changed: drop the snapshot and re-assign voices for
-                // the new engine (the voice library may be a different one).
-                cachedVoiceSettings = null
-                engine.currentBook?.let { refreshVoiceMap(it) }
-                engine.reconfigure()
-            }
+            ACTION_RECONFIGURE -> reconfigureVoices()
             ACTION_CACHE_BOOK -> engine.cacheWholeBook()
         }
         return START_NOT_STICKY
+    }
+
+    private fun reconfigureVoices() {
+        cachedVoiceSettings = null
+        voiceSettingsVersion++
+        resolvedTagChapters.clear()
+        activeVoiceMap = null
+        engine.currentBook?.let { refreshVoiceMap(it) }
+        engine.reconfigure()
     }
 
     private fun handleStandby(intent: Intent) {
@@ -221,8 +205,8 @@ class TtsPlaybackService : Service() {
             return
         }
         val requestedChapter = intent.getIntExtra(EXTRA_CHAPTER, 0)
-        refreshVoiceMap(newBook)
         engine.startStandby(newBook, requestedChapter)
+        refreshVoiceMap(newBook)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -246,6 +230,27 @@ class TtsPlaybackService : Service() {
     }
 
     // ── Multi-voice speaker tagging (M2) ─────────────────────────────────
+
+    private suspend fun loadChapterForPlayback(book: Book, index: Int): TtsChapter =
+        withContext(Dispatchers.IO) {
+            chapterVoiceMutex.withLock {
+                val loaded = extractor.chapter(book, index)
+                val key = Triple(book.id, index, voiceSettingsVersion)
+                if (key in resolvedTagChapters) return@withLock loaded
+                val settings = voiceSettings()
+                val cached = speakerTags.cachedSpeakers(book.id, index, loaded.sentenceCount)
+                if (cached != null) extractor.applySpeakers(book.id, index, cached)
+                val chapter = if (cached == null) loaded else loaded.withSpeakers(cached)
+                // Resolve local MiMo voices before the first slice is queued.
+                // Optional LLM refinement starts after this and never delays playback.
+                if (settings.mode == TtsEngineMode.MIMO && multiVoiceRequested(settings)) {
+                    updateVoiceMap(book, settings, MultiVoiceSupport.observedCharacters(chapter))
+                }
+                resolvedTagChapters.add(key)
+                if (cached == null) requestSpeakerTags(book, index, chapter)
+                chapter
+            }
+        }
 
     /**
      * Requests LLM speaker tags for one chapter in the background.
@@ -282,10 +287,14 @@ class TtsPlaybackService : Service() {
      * voice assignment - playback is exactly the pre-M1 single-voice one plus
      * the manual narrator/dialogue overrides.
      */
-    private fun multiVoiceRequested(): Boolean =
+    private fun multiVoiceRequested(settings: CloudTtsSettings = voiceSettings()): Boolean =
         MultiVoiceSupport.multiVoiceActive(
-            voiceSettings(),
-            MultiVoiceSupport.systemUsableVoiceCount(applicationContext)
+            settings,
+            if (settings.mode == TtsEngineMode.SYSTEM) {
+                MultiVoiceSupport.systemUsableVoiceCount(applicationContext)
+            } else {
+                0
+            }
         )
 
     private fun voiceSettings(): CloudTtsSettings =
@@ -303,18 +312,27 @@ class TtsPlaybackService : Service() {
      * M4 panel), then the manually configured narrator / dialogue voice (M1),
      * then null = "engine default" so the backend keeps its language routing.
      */
-    private fun resolveVoice(speaker: String, text: String): String? {
+    private fun resolveVoice(bookId: String, speaker: String, text: String): String? {
         // The assigned mapping only exists while multi-voice is on, and the M4
         // panel edits exactly that mapping, so it wins over the M1 fields; those
         // remain the single-voice fallback (and the narration voice for a
         // language the mapping has no entry for).
         // 三级优先级抽在 resolveVoiceFor（有单测守着，审查 3-2）。
         val settings = voiceSettings()
+        val language = TtsLanguage.of(text)
+        val map = activeVoiceMap?.takeIf { it.bookId == bookId }
+        val mimoNarrator = if (settings.mode == TtsEngineMode.MIMO && multiVoiceRequested(settings)) {
+            map?.narratorFor(language) ?: MultiVoiceSupport.mimoNarrators(settings).getValue(language)
+        } else {
+            null
+        }
         return resolveVoiceFor(
             speaker = speaker,
-            mappingVoice = activeVoiceMap?.voiceFor(speaker, TtsLanguage.of(text)),
-            narratorVoice = settings.narratorVoice,
-            dialogueVoice = settings.dialogueVoice
+            mappingVoice = map?.voiceFor(speaker, language),
+            narratorVoice = mimoNarrator ?: settings.narratorVoice,
+            dialogueVoice = settings.dialogueVoice.ifBlank {
+                mimoNarrator?.let { MultiVoiceSupport.mimoDialogueVoice(language, it) }.orEmpty()
+            }
         )
     }
 
@@ -326,22 +344,37 @@ class TtsPlaybackService : Service() {
      * M1 narrator/dialogue voices.
      */
     private fun refreshVoiceMap(book: Book) {
-        if (!multiVoiceRequested()) {
-            activeVoiceMap = null
-            return
-        }
         val settings = voiceSettings()
+        if (!multiVoiceRequested(settings) || settings.mode == TtsEngineMode.MIMO) return
         tagScope.launch {
-            val map = runCatching {
-                val library = MultiVoiceSupport.library(applicationContext, settings)
-                voiceMaps.ensureFor(
-                    bookId = book.id,
-                    library = library,
-                    narratorLanguages = MultiVoiceSupport.NARRATOR_LANGUAGES,
-                    reserved = MultiVoiceSupport.reservedVoices(settings)
-                )
-            }.getOrNull()
-            if (map != null && map.bookId == book.id) activeVoiceMap = map
+            updateVoiceMap(book, settings)
+        }
+    }
+
+    private suspend fun updateVoiceMap(
+        book: Book,
+        settings: CloudTtsSettings,
+        observed: List<VoiceCharacter> = emptyList()
+    ) {
+        val map = try {
+            val library = MultiVoiceSupport.library(applicationContext, settings)
+            voiceMaps.ensureFor(
+                bookId = book.id,
+                library = library,
+                narratorLanguages = MultiVoiceSupport.NARRATOR_LANGUAGES,
+                reserved = MultiVoiceSupport.reservedVoices(settings),
+                observedCharacters = observed,
+                preferredNarrators = MultiVoiceSupport.mimoNarrators(settings)
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        withContext(Dispatchers.Main.immediate) {
+            if (map != null && engine.currentBook?.id == book.id && cachedVoiceSettings === settings) {
+                activeVoiceMap = map
+            }
         }
     }
 
@@ -353,7 +386,6 @@ class TtsPlaybackService : Service() {
         val requestedChapter = intent.getIntExtra(EXTRA_CHAPTER, 0)
         val blockText = intent.getStringExtra(EXTRA_BLOCK_TEXT).orEmpty()
         val blockOffset = intent.getIntExtra(EXTRA_BLOCK_OFFSET, 0)
-        refreshVoiceMap(newBook)
 
         // BUG-009: ACTION_STOP can land while the chapter query below is still
         // running; without a generation check the query would resurrect the
@@ -366,10 +398,14 @@ class TtsPlaybackService : Service() {
                 // 点到句内的引语/旁白片段就从那一声部起读；落在句间空白退回句首。
                 val (index, segment) = chapter.utteranceAt(blockText, blockOffset) ?: (0 to 0)
                 engine.startPlayback(newBook, requestedChapter, index, segment)
+                refreshVoiceMap(newBook)
             }
 
             // 没带起点（如点到空块）时从章首起播，纯防御兜底。
-            else -> engine.startPlayback(newBook, requestedChapter, 0)
+            else -> {
+                engine.startPlayback(newBook, requestedChapter, 0)
+                refreshVoiceMap(newBook)
+            }
         }
     }
 
@@ -674,6 +710,19 @@ class TtsPlaybackService : Service() {
                 context.startService(
                     Intent(context, TtsPlaybackService::class.java).setAction(ACTION_RECONFIGURE)
                 )
+            }
+        }
+
+        internal fun onBookContextChanged(bookId: String) {
+            val service = companionInstance ?: return
+            service.scope.launch {
+                if (service.engine.currentBook?.id != bookId) return@launch
+                val settings = service.voiceSettings()
+                if (service.multiVoiceRequested(settings)) {
+                    service.extractor.clear()
+                    service.engine.clearSpeakerTags()
+                    service.reconfigureVoices()
+                }
             }
         }
     }

@@ -2,6 +2,8 @@ package com.linguareader.shared.sync
 
 import java.io.File
 import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -17,6 +19,21 @@ class BookFormatDetectorTest {
     fun detectsEpubByZipHeader() {
         val epub = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00)
         assertEquals(BookFormatDetector.EPUB, BookFormatDetector.detect(epub))
+    }
+
+    @Test
+    fun detectsPackagedEpubWithoutAFileExtension() {
+        val source = File.createTempFile("download-", ".blob")
+        try {
+            ZipOutputStream(source.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("META-INF/container.xml"))
+                zip.write("<container/>".toByteArray())
+                zip.closeEntry()
+            }
+            assertEquals(BookFormatDetector.EPUB, BookFormatDetector.detect(source))
+        } finally {
+            source.delete()
+        }
     }
 
     @Test

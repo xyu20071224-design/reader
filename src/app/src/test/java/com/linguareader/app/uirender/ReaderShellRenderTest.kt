@@ -243,7 +243,7 @@ class ReaderShellRenderTest {
         val out = File("build/ui-render-probe/reader-sheet-settings.png")
         assertTrue("出图应当落盘：" + out.absolutePath, out.isFile)
         assertTrue(
-            "设置内容体必须画出滑块与七个主题色块（实际 " + countNonBackground(bmp, PalettePaper.toArgb()) + " 个采样点）",
+            "设置内容体必须画出滑块与阅读主题色块（实际 " + countNonBackground(bmp, PalettePaper.toArgb()) + " 个采样点）",
             countNonBackground(bmp, PalettePaper.toArgb()) > 1500
         )
         assertAgainstBaseline("screen-reader-settings", bmp)

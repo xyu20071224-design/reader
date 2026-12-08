@@ -89,7 +89,9 @@
         <item quantity="other">The local copy, reading progress and %1$d saved words from this book will be deleted. This cannot be undone.</item>
     </plurals>
     <string name="shelf_empty_title">Start with an English book</string>
-    <string name="shelf_empty_body">Import a DRM-free reflowable EPUB, TXT, FB2 or text-based PDF. Books and progress stay on this device.</string>
+    <string name="book_import_unsupported">Choose an EPUB, TXT, FB2, DOCX, or text-based PDF file.</string>
+    <string name="book_import_docx_failed">Could not read the DOCX content. Check that the document is intact and unencrypted.</string>
+    <string name="shelf_empty_body">Import a DRM-free reflowable EPUB, TXT, FB2, DOCX or text-based PDF. Books and progress stay on this device.</string>
     <string name="shelf_empty_action">Choose an e-book file</string>
     <string name="shelf_progress_read">%1$d%% read</string>
     <string name="shelf_ai_pending">AI context: not built</string>
@@ -101,15 +103,33 @@
     <string name="shelf_remove">Remove</string>
 
     <!-- Per-book glossary -->
-    <string name="glossary_title">Glossary · %1$s</string>
     <string name="glossary_term_label">English term</string>
     <string name="glossary_translation_label">Translation (blank = keep original)</string>
     <string name="glossary_add">Add term</string>
     <string name="glossary_hint">Manual entries win over AI ones; the switch controls whether the term is used for Azure sentence translation, otherwise it only shows on tap.</string>
     <string name="glossary_empty">No glossary entries yet.</string>
     <string name="glossary_no_books">No books yet — import one to manage its glossary.</string>
-    <string name="glossary_search_hint">Search terms</string>
+    <string name="glossary_search_hint">Search terms, translations or aliases</string>
+    <string name="glossary_clear_search">Clear glossary search</string>
     <string name="glossary_filter_all">All</string>
+    <string name="glossary_filter_origin">All sources</string>
+    <string name="glossary_filter_category">All categories</string>
+    <string name="glossary_sentence_translation">Sentence translation</string>
+    <string name="glossary_toggle_label">%1$s: Use in Azure sentence translation</string>
+    <plurals name="glossary_result_count">
+        <item quantity="one">%1$d term</item>
+        <item quantity="other">%1$d terms</item>
+    </plurals>
+    <string name="glossary_category_characters">Characters</string>
+    <string name="glossary_category_places">Places &amp; organizations</string>
+    <string name="glossary_category_terms">Other terms</string>
+    <string name="glossary_category_unclassified">Uncategorized</string>
+    <string name="glossary_category_count">%1$s · %2$d</string>
+    <string name="glossary_aliases">Aliases: %1$s</string>
+    <string name="glossary_merge_into">Merge into character</string>
+    <string name="glossary_merged">Merged \"%1$s\"</string>
+    <string name="glossary_separate">Restore separate entry</string>
+    <string name="glossary_separated">Restored \"%1$s\" as a separate entry</string>
     <string name="glossary_origin_manual">Manual</string>
     <string name="glossary_origin_auto">AI auto</string>
     <string name="glossary_origin_local">Local freq</string>
@@ -117,7 +137,7 @@
     <string name="glossary_save">Save</string>
     <string name="glossary_delete">Delete term</string>
     <string name="glossary_added">Added \"%1$s\"</string>
-    <string name="glossary_saved">Saved translation of \"%1$s\"</string>
+    <string name="glossary_saved">Saved \"%1$s\"</string>
     <string name="glossary_removed">Removed \"%1$s\"</string>
     <string name="glossary_toggle_on">\"%1$s\" now used in sentence translation</string>
     <string name="glossary_toggle_off">\"%1$s\" removed from sentence translation; tap lookup only</string>
@@ -366,6 +386,9 @@
     <string name="multivoice_status_no_library">This engine has no voice list yet: fetch or fill in voices above (Azure fetches them; a self-hosted server exposes /voices).</string>
     <string name="multivoice_status_no_roster">This book has no character list yet: build the AI context profile and the characters will show up here.</string>
     <string name="multivoice_status_rule_mode">No DeepSeek key: speaker detection runs in rule mode (narration vs dialogue only), so character voices stay inactive.</string>
+    <string name="multivoice_mimo_local_hint">Separates narration from character dialogue. The context profile can guide each character’s voice design.</string>
+    <string name="multivoice_context_design">Context-designed voice</string>
+    <string name="multivoice_mimo_local_status">Detected characters appear here after you start listening.</string>
     <string name="multivoice_status_no_map">No voice mapping yet.</string>
     <string name="multi_voice_annotate_empty">No offline system voices detected: the engine may still be loading, please reopen later.</string>
     <string name="multi_voice_annotate_entry">Annotate system voices</string>
@@ -851,7 +874,7 @@
     <string name="sync_cloud_download">Download</string>
     <string name="sync_cloud_downloading">Downloading %1$s…</string>
     <string name="sync_cloud_downloaded">Downloaded %1$s from the cloud</string>
-    <string name="sync_cloud_unknown_format">The cloud file is not a recognized book (EPUB/TXT/FB2/PDF)</string>
+    <string name="sync_cloud_unknown_format">The cloud file is not a recognized book (EPUB/TXT/FB2/DOCX/PDF)</string>
     <string name="sync_download_failed">Cloud download failed: %1$s</string>
     <string name="sync_need_login_for_cloud">Sign in first to load cloud books</string>
     <string name="sync_upload_failed">Failed to upload %1$s: %2$s</string>
@@ -885,8 +908,14 @@
     <string name="sync_detail_not_logged_in">Cloud sync is off or you are not signed in. Open "Cloud sync", enter the server and account, and sign in — synced, pending, and local-only items will be listed here.</string>
     <string name="sync_detail_empty_books">No books yet.</string>
     <string name="sync_detail_empty_words">No vocabulary yet.</string>
-    <!-- Skin (P9): image-based theming. 7 entries, keys must match values/. -->
+    <!-- App colors and image palettes -->
     <string name="skin_section_title">App colors</string>
+    <string name="skin_follow_auto">Auto</string>
+    <string name="skin_follow_hint">App colors follow your reading theme’s light or dark mode. Until you choose a reading theme, they follow your system.</string>
+    <string name="skin_day">Day</string>
+    <string name="skin_custom_name">Image palette</string>
+    <string name="skin_replace_image">Replace palette image</string>
+    <string name="skin_import_loading">Extracting colors…</string>
     <string name="skin_custom_hint">Pick a photo to generate a palette. Best results: soft-toned photos with large areas of one colour.</string>
     <string name="skin_custom_active">Using image skin: %1$s</string>
     <string name="skin_pick_image">Extract colors from image</string>

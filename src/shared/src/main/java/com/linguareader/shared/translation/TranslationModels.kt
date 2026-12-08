@@ -114,7 +114,9 @@ data class TranslationMemory(
      * 旧档案没有 `alignerVersion` 字段，读出即 0，天然判旧。**纯判定，不做重对齐**：
      * 调用方（阶段 2 的接线）据此决定是否提示/触发重跑。
      */
-    fun isOutdated(current: Int = TranslationAligner.VERSION): Boolean = alignerVersion < current
+    fun isOutdated(
+        current: Int = TranslationAligner.requiredVersion(translationBookId.startsWith(Book.AI_TRANSLATION_ID_PREFIX))
+    ): Boolean = alignerVersion < current
 
     fun toJson(): JSONObject {
         val enParagraphs = ArrayList<String>()

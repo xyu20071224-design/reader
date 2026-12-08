@@ -62,6 +62,43 @@ class BookGlossaryTest {
     }
 
     @Test
+    fun `typographic matching preserves every original text range`() {
+        val glossary = BookGlossary("book-1", listOf(GlossaryEntry("Bilbo's gold", "比尔博的黄金")))
+        val sentence = "  ＢＩＬＢＯ’s\u00A0  gold and Bilbo's gold."
+
+        val matches = glossary.matchesIn(sentence)
+
+        assertEquals(listOf("ＢＩＬＢＯ’s\u00A0  gold", "Bilbo's gold"), matches.map { it.text })
+        assertEquals(2, matches.first().start)
+        assertEquals(sentence.indexOf(" and"), matches.first().endExclusive)
+        matches.forEach { assertEquals(it.text, sentence.substring(it.start, it.endExclusive)) }
+        assertTrue(glossary.matchesIn("Underbilbo’s gold.").isEmpty())
+    }
+
+    @Test
+    fun `older typographic duplicates keep a manual edit and normalize alias links`() {
+        val manual = GlossaryEntry("Bilbo’s\u00A0 gold", "手动译法", enabled = false, updatedAt = 10L)
+        val glossary = BookGlossary("book-1", listOf(
+            GlossaryEntry("BILBO'S GOLD", "自动译法", origin = "auto", updatedAt = 20L),
+            manual,
+            GlossaryEntry("Baggins", aliasOf = "bilbo’s\u00A0 gold")
+        ))
+
+        val cleaned = glossary.sanitized()
+
+        assertEquals(listOf(manual, GlossaryEntry("Baggins", aliasOf = manual.key)), cleaned.entries)
+        assertEquals(cleaned, cleaned.sanitized())
+    }
+
+    @Test
+    fun `formatting normalization does not remove meaningful punctuation`() {
+        val spellings = listOf("Baggins, Bilbo", "Baggins Bilbo", "Baggins–Bilbo", "Baggins-Bilbo")
+        val glossary = BookGlossary("book-1", spellings.map { GlossaryEntry(it) })
+
+        assertEquals(spellings, glossary.sanitized().entries.map { it.term })
+    }
+
+    @Test
     fun `disabled entries are ignored`() {
         val glossary = BookGlossary(
             bookId = "book-1",

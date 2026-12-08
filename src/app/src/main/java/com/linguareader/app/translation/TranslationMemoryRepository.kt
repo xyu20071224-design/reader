@@ -83,10 +83,14 @@ class TranslationMemoryRepository(
      * 快读不成立（文件缺失、字段今后被挪走）时退回 [load]，由
      * [TranslationMemory.isOutdated] 给最终答案 —— 慢但正确，绝不会给出错判。
      */
-    suspend fun isMemoryOutdated(bookId: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun isMemoryOutdated(bookId: String, isAiTranslation: Boolean? = null): Boolean = withContext(Dispatchers.IO) {
         val file = memoryFile(bookId)
         if (!file.isFile) return@withContext false
-        trailingAlignerVersion(file)?.let { return@withContext it < TranslationAligner.VERSION }
+        trailingAlignerVersion(file)?.let { version ->
+            if (isAiTranslation != null) return@withContext version < TranslationAligner.requiredVersion(isAiTranslation)
+            if (version >= TranslationAligner.VERSION) return@withContext false
+            if (version < TranslationAligner.requiredVersion(true)) return@withContext true
+        }
         load(bookId)?.isOutdated() ?: false
     }
 

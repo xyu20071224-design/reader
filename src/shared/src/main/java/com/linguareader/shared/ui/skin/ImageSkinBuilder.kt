@@ -84,8 +84,19 @@ object ImageSkinBuilder {
         height: Int,
         name: String = "图片皮肤",
         id: String? = null
-    ): SkinSpec {
+    ): SkinSpec = fromImageOrNull(pixels, width, height, name, id)
+        ?: fromClusters(emptyList(), name, id ?: fingerprint(emptyList()))
+
+    /** 相册导入时，调用方可在没有可用颜色时保留当前皮肤。 */
+    fun fromImageOrNull(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        name: String = "图片皮肤",
+        id: String? = null
+    ): SkinSpec? {
         val clusters = ImagePaletteExtractor.extract(pixels, width, height)
+        if (clusters.isEmpty()) return null
         return fromClusters(clusters, name = name, id = id ?: fingerprint(clusters))
     }
 

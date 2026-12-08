@@ -5,13 +5,21 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,7 +39,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -47,57 +54,92 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.linguareader.app.ai.BookGlossary
+import com.linguareader.app.ai.GlossaryCategory
 import com.linguareader.app.ai.GlossaryEntry
+import com.linguareader.app.ai.GlossaryGroup
+import com.linguareader.app.ai.category
+import com.linguareader.app.ai.groupGlossaryEntries
+import com.linguareader.shared.ai.glossaryTermKey
+import com.linguareader.app.components.LinguaScaffold
+import com.linguareader.app.components.LinguaSheet
+import com.linguareader.app.components.PrimaryButton
 import com.linguareader.app.data.Book
 import com.linguareader.app.skin.LocalDesignTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * 本书术语表编辑器：书架弹窗与 AI 抽屉「术语表」Tab 共用。
- *
- * 相比旧版（每行常驻输入框）的改进：
- *  - 行默认只读展示（术语 + 译法预览 + 来源徽标 + 开关），点行才展开编辑，
- *     长列表可扫读；
- *  - 顶部搜索框 + 来源过滤 chips，条目多时能快速定位；
- *  - 按「手动 / AI 自动 / 本地词频」分组展示，组内按字母排序；
- *  - 增删改都有行内确认反馈（抽屉与弹窗都是覆盖窗口，全局 Snackbar 会被遮住，
- *     所以沿用 AiDrawerSheet 的行内提示方案）。
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 书架全屏页和 AI 抽屉共用的本书术语表编辑器。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun GlossaryEditorBody(
     books: List<Book>,
-    /** 弹窗入口固定书目时传非空；抽屉入口传 null，由组件自己提供书目下拉。 */
+    /** 全屏入口固定书目时传非空；抽屉入口传 null，由组件提供书目下拉。 */
     lockedBookId: String?,
     onLoad: suspend (String) -> BookGlossary,
     onAdd: suspend (String, String, String) -> BookGlossary,
     onUpdate: suspend (String, GlossaryEntry) -> BookGlossary,
-    onRemove: suspend (String, String) -> BookGlossary
+    onRemove: suspend (String, String) -> BookGlossary,
+    onBack: (() -> Unit)? = null
 ) {
     val t = LocalDesignTokens.current
     val scope = rememberCoroutineScope()
+    val fullScreen = onBack != null
     var selectedId by rememberSaveable { mutableStateOf(lockedBookId ?: books.firstOrNull()?.id ?: "") }
     val book = books.firstOrNull { it.id == selectedId }
     var entries by remember(selectedId) { mutableStateOf<List<GlossaryEntry>>(emptyList()) }
-    var loading by remember(selectedId) { mutableStateOf(false) }
-    var query by remember(selectedId) { mutableStateOf("") }
-    var originFilter by remember(selectedId) { mutableStateOf<String?>(null) }
+    var loading by remember(selectedId) { mutableStateOf(book != null) }
+    var query by rememberSaveable(selectedId) { mutableStateOf("") }
+    var originFilter by rememberSaveable(selectedId) { mutableStateOf<String?>(null) }
+    var categoryFilter by rememberSaveable(selectedId) { mutableStateOf<GlossaryCategory?>(null) }
     var editingTerm by remember(selectedId) { mutableStateOf<String?>(null) }
-    var newTerm by remember { mutableStateOf("") }
-    var newTranslation by remember { mutableStateOf("") }
-    var notice by remember { mutableStateOf<String?>(null) }
+    var adding by rememberSaveable(selectedId) { mutableStateOf(false) }
+    var newTerm by rememberSaveable(selectedId) { mutableStateOf("") }
+    var newTranslation by rememberSaveable(selectedId) { mutableStateOf("") }
+    var submitting by remember(selectedId) { mutableStateOf(false) }
+    var notice by remember(selectedId) { mutableStateOf<String?>(null) }
 
     val addedMsg = stringResource(R.string.glossary_added, "%s")
     val savedMsg = stringResource(R.string.glossary_saved, "%s")
     val removedMsg = stringResource(R.string.glossary_removed, "%s")
+    val mergedMsg = stringResource(R.string.glossary_merged, "%s")
+    val separatedMsg = stringResource(R.string.glossary_separated, "%s")
     val toggleOnMsg = stringResource(R.string.glossary_toggle_on, "%s")
     val toggleOffMsg = stringResource(R.string.glossary_toggle_off, "%s")
+
+    fun addEntry() {
+        val target = book ?: return
+        val term = newTerm.trim()
+        if (term.isEmpty() || submitting) return
+        val translation = newTranslation
+        submitting = true
+        scope.launch {
+            try {
+                entries = onAdd(target.id, term, translation).entries
+                newTerm = ""
+                newTranslation = ""
+                adding = false
+                if (fullScreen) {
+                    query = ""
+                    categoryFilter = null
+                    originFilter = "manual"
+                }
+                notice = addedMsg.format(term)
+            } finally {
+                submitting = false
+            }
+        }
+    }
 
     // 行内反馈自动消失；同一时刻只保留最新一条。
     LaunchedEffect(notice) {
@@ -126,7 +168,31 @@ internal fun GlossaryEditorBody(
         return
     }
 
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+    val groups = remember(entries) { groupGlossaryEntries(entries) }
+    val categories = remember(groups) {
+        GlossaryCategory.entries.filter { category -> groups.any { it.category == category } }
+    }
+    val needle = glossaryTermKey(query)
+    val filtered = groups.filter { group ->
+        val spellings = listOf(group.main) + group.variants
+        (categoryFilter == null || group.category == categoryFilter) &&
+            (originFilter == null || spellings.any { normalizeOrigin(it.origin) == originFilter }) &&
+            (needle.isEmpty() ||
+                spellings.any { it.key.contains(needle) || glossaryTermKey(it.translation).contains(needle) } ||
+                group.otherNames.any { glossaryTermKey(it).contains(needle) })
+    }
+
+    GlossaryEditorLayout(onBack, onAdd = { adding = true }, addEnabled = !loading && book != null) {
+        if (fullScreen && book != null) {
+            Text(
+                text = book.title,
+                style = t.typography.body.copy(lineBreak = LineBreak.Heading),
+                color = t.colors.inkSoft,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(bottom = t.spacing.s)
+            )
+        }
         if (lockedBookId == null) {
             BookPickerRow(books, book) { selectedId = it.id }
             Spacer(Modifier.height(t.spacing.xs))
@@ -140,7 +206,10 @@ internal fun GlossaryEditorBody(
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Default.Close, contentDescription = null)
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = stringResource(R.string.glossary_clear_search)
+                        )
                     }
                 }
             },
@@ -149,92 +218,149 @@ internal fun GlossaryEditorBody(
         )
         Spacer(Modifier.height(t.spacing.s))
 
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(t.spacing.xs)
-        ) {
-            FilterChip(
-                selected = originFilter == null,
-                onClick = { originFilter = null },
-                label = { Text(stringResource(R.string.glossary_filter_all)) }
-            )
-            listOf("manual", "auto", "local").forEach { origin ->
-                FilterChip(
-                    selected = originFilter == origin,
-                    onClick = { originFilter = if (originFilter == origin) null else origin },
-                    label = { Text(originLabel(origin)) }
-                )
-            }
-        }
-        Spacer(Modifier.height(t.spacing.s))
-
-        OutlinedTextField(
-            value = newTerm,
-            onValueChange = { newTerm = it },
-            label = { Text(stringResource(R.string.glossary_term_label)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(t.spacing.xs))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = newTranslation,
-                onValueChange = { newTranslation = it },
-                label = { Text(stringResource(R.string.glossary_translation_label)) },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(Modifier.width(t.spacing.s))
-            Button(
-                onClick = {
-                    val target = book ?: return@Button
-                    val term = newTerm.trim()
-                    if (term.isBlank()) return@Button
-                    scope.launch {
-                        entries = onAdd(target.id, term, newTranslation).entries
-                        newTerm = ""
-                        newTranslation = ""
-                        notice = addedMsg.format(term)
-                    }
-                },
-                enabled = newTerm.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = t.colors.accent, contentColor = OnAccent)
+        if (fullScreen) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(t.spacing.xs)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(t.spacing.m))
-                Spacer(Modifier.width(GapTight))
-                Text(stringResource(R.string.glossary_add))
+                listOf(null, "manual", "auto", "local").forEach { origin ->
+                    FilterChip(
+                        selected = originFilter == origin,
+                        onClick = { originFilter = origin },
+                        label = {
+                            Text(origin?.let { originLabel(it) } ?: stringResource(R.string.glossary_filter_all))
+                        }
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(t.spacing.xs)
+            ) {
+                Text(
+                    pluralStringResource(R.plurals.glossary_result_count, filtered.size, filtered.size),
+                    style = t.typography.caption,
+                    color = t.colors.inkSoft,
+                    modifier = Modifier.weight(1f)
+                )
+                if (categories.isNotEmpty()) {
+                    GlossaryCategoryPicker(
+                        categories = categories,
+                        selected = categoryFilter,
+                        onSelect = { categoryFilter = it },
+                        modifier = Modifier.weight(1.5f)
+                    )
+                }
+                Text(
+                    stringResource(R.string.glossary_sentence_translation),
+                    style = t.typography.caption,
+                    color = t.colors.inkSoft,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1.2f)
+                )
+            }
+            HorizontalDivider(color = t.colors.outline)
+        } else {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(t.spacing.xs)
+            ) {
+                FilterChip(
+                    selected = categoryFilter == null,
+                    onClick = { categoryFilter = null },
+                    label = { Text(stringResource(R.string.glossary_filter_all)) }
+                )
+                categories.forEach { category ->
+                    FilterChip(
+                        selected = categoryFilter == category,
+                        onClick = { categoryFilter = if (categoryFilter == category) null else category },
+                        label = { Text(categoryLabel(category)) }
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = { adding = !adding }) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(t.spacing.m))
+                    Spacer(Modifier.width(GapTight))
+                    Text(stringResource(R.string.glossary_add))
+                }
+                Box {
+                    var expanded by remember { mutableStateOf(false) }
+                    TextButton(onClick = { expanded = true }) {
+                        Text(originFilter?.let { originLabel(it) } ?: stringResource(R.string.glossary_filter_origin))
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        listOf(null, "manual", "auto", "local").forEach { origin ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(origin?.let { originLabel(it) } ?: stringResource(R.string.glossary_filter_origin))
+                                },
+                                onClick = {
+                                    originFilter = origin
+                                    expanded = false
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
-        Text(
-            stringResource(R.string.glossary_hint),
-            style = t.typography.caption,
-            color = t.colors.inkSoft
-        )
-        Spacer(Modifier.height(t.spacing.s))
-
-        val needle = query.trim().lowercase()
-        val filtered = entries.filter { entry ->
-            (originFilter == null || entry.origin == originFilter) &&
-                (needle.isEmpty() ||
-                    entry.term.lowercase().contains(needle) ||
-                    entry.translation.contains(needle))
-        }
-        when {
-            loading -> CircularProgressIndicator(color = t.colors.accent, modifier = Modifier.size(SmallSpinnerSize))
-            entries.isEmpty() -> Text(stringResource(R.string.glossary_empty), color = t.colors.inkSoft)
-            filtered.isEmpty() -> Text(stringResource(R.string.glossary_no_match), color = t.colors.inkSoft)
-            else -> groupedEntries(filtered).forEach { (origin, list) ->
-                Text(
-                    "${originLabel(origin)} · ${list.size}",
-                    style = t.typography.caption,
-                    fontWeight = FontWeight.SemiBold,
-                    color = t.colors.inkSoft,
-                    modifier = Modifier.padding(top = t.spacing.xs, bottom = PaddingHairline)
-                )
-                list.forEach { entry ->
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = fullScreen)) {
+            if (adding && !fullScreen) {
+                item {
+                    Column {
+                        GlossaryAddFields(
+                            term = newTerm,
+                            onTermChange = { newTerm = it },
+                            translation = newTranslation,
+                            onTranslationChange = { newTranslation = it }
+                        )
+                        Button(
+                            onClick = ::addEntry,
+                            enabled = newTerm.isNotBlank() && !submitting,
+                            colors = ButtonDefaults.buttonColors(containerColor = t.colors.accent, contentColor = OnAccent)
+                        ) { Text(stringResource(R.string.glossary_add)) }
+                        Text(
+                            stringResource(R.string.glossary_hint),
+                            style = t.typography.caption,
+                            color = t.colors.inkSoft
+                        )
+                    }
+                }
+            }
+            when {
+                loading -> item {
+                    CircularProgressIndicator(color = t.colors.accent, modifier = Modifier.size(SmallSpinnerSize))
+                }
+                groups.isEmpty() -> item { Text(stringResource(R.string.glossary_empty), color = t.colors.inkSoft) }
+                filtered.isEmpty() -> item { Text(stringResource(R.string.glossary_no_match), color = t.colors.inkSoft) }
+            }
+            for (category in GlossaryCategory.entries) {
+                val section = filtered.filter { it.category == category }
+                if (section.isEmpty()) continue
+                item {
+                    Text(
+                        stringResource(R.string.glossary_category_count, categoryLabel(category), section.size),
+                        style = t.typography.body,
+                        fontWeight = FontWeight.SemiBold,
+                        color = t.colors.ink,
+                        modifier = Modifier.semantics { heading() }.padding(top = t.spacing.xs, bottom = PaddingHairline)
+                    )
+                }
+                items(section, key = { it.main.key }) { group ->
+                    val entry = group.main
                     GlossaryEntryRow(
-                        entry = entry,
+                        group = group,
                         editing = editingTerm == entry.key,
+                        mergeTargets = if (editingTerm == entry.key) {
+                            groups.filter {
+                                it.main.key != entry.key && it.canOwnAliases
+                            }.map { it.main }
+                        } else {
+                            emptyList()
+                        },
                         onToggleEdit = {
                             editingTerm = if (editingTerm == entry.key) null else entry.key
                         },
@@ -243,7 +369,11 @@ internal fun GlossaryEditorBody(
                             scope.launch {
                                 entries = onUpdate(target.id, updated).entries
                                 editingTerm = null
-                                notice = savedMsg.format(updated.term)
+                                notice = when {
+                                    updated.key != entry.key -> separatedMsg.format(updated.term)
+                                    updated.aliasOf != entry.aliasOf -> mergedMsg.format(updated.term)
+                                    else -> savedMsg.format(updated.term)
+                                }
                             }
                         },
                         onToggleEnabled = { enabled ->
@@ -282,16 +412,146 @@ internal fun GlossaryEditorBody(
             }
         }
     }
+
+    if (fullScreen && adding) {
+        LinguaSheet(
+            onDismiss = { adding = false },
+            title = stringResource(R.string.glossary_add),
+            contentArrangement = Arrangement.Top
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(t.spacing.s)
+            ) {
+                GlossaryAddFields(
+                    term = newTerm,
+                    onTermChange = { newTerm = it },
+                    translation = newTranslation,
+                    onTranslationChange = { newTranslation = it }
+                )
+                Text(
+                    stringResource(R.string.glossary_hint),
+                    style = t.typography.caption,
+                    color = t.colors.inkSoft
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { adding = false }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                    PrimaryButton(
+                        text = stringResource(R.string.glossary_save),
+                        onClick = ::addEntry,
+                        enabled = newTerm.isNotBlank() && !submitting
+                    )
+                }
+            }
+        }
+    }
 }
 
-/** 手动条目排最前（优先级最高），其后 AI 自动、本地词频；组内按字母排序便于扫读。 */
-private fun groupedEntries(entries: List<GlossaryEntry>): List<Pair<String, List<GlossaryEntry>>> =
-    listOf("manual", "auto", "local").mapNotNull { origin ->
-        val group = entries
-            .filter { normalizeOrigin(it.origin) == origin }
-            .sortedBy { it.term.lowercase() }
-        if (group.isEmpty()) null else origin to group
+@Composable
+private fun GlossaryEditorLayout(
+    onBack: (() -> Unit)?,
+    onAdd: () -> Unit,
+    addEnabled: Boolean,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val t = LocalDesignTokens.current
+    if (onBack == null) {
+        Column(Modifier.fillMaxWidth(), content = content)
+    } else {
+        LinguaScaffold(
+            title = stringResource(R.string.shelf_glossary),
+            onBack = onBack,
+            actions = {
+                PrimaryButton(
+                    text = stringResource(R.string.glossary_add),
+                    onClick = onAdd,
+                    enabled = addEnabled,
+                    icon = Icons.Default.Add
+                )
+            }
+        ) {
+            Column(
+                Modifier.fillMaxSize().imePadding().padding(horizontal = t.spacing.gutter),
+                content = content
+            )
+        }
     }
+}
+
+@Composable
+private fun GlossaryCategoryPicker(
+    categories: List<GlossaryCategory>,
+    selected: GlossaryCategory?,
+    onSelect: (GlossaryCategory?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        TextButton(
+            onClick = { expanded = true },
+            contentPadding = PaddingValues(horizontal = GapTight)
+        ) {
+            Text(
+                selected?.let { categoryLabel(it) } ?: stringResource(R.string.glossary_filter_category),
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            (listOf(null) + categories).forEach { category ->
+                DropdownMenuItem(
+                    text = {
+                        Text(category?.let { categoryLabel(it) } ?: stringResource(R.string.glossary_filter_category))
+                    },
+                    onClick = {
+                        onSelect(category)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlossaryAddFields(
+    term: String,
+    onTermChange: (String) -> Unit,
+    translation: String,
+    onTranslationChange: (String) -> Unit
+) {
+    val t = LocalDesignTokens.current
+    Column(verticalArrangement = Arrangement.spacedBy(t.spacing.xs)) {
+        OutlinedTextField(
+            value = term,
+            onValueChange = onTermChange,
+            label = { Text(stringResource(R.string.glossary_term_label)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = translation,
+            onValueChange = onTranslationChange,
+            label = { Text(stringResource(R.string.glossary_translation_label)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun categoryLabel(category: GlossaryCategory): String = stringResource(
+    when (category) {
+        GlossaryCategory.CHARACTERS -> R.string.glossary_category_characters
+        GlossaryCategory.PLACES -> R.string.glossary_category_places
+        GlossaryCategory.TERMS -> R.string.glossary_category_terms
+        GlossaryCategory.UNCLASSIFIED -> R.string.glossary_category_unclassified
+    }
+)
 
 private fun normalizeOrigin(origin: String): String =
     if (origin in setOf("manual", "auto")) origin else "local"
@@ -344,23 +604,22 @@ private fun BookPickerRow(
     }
 }
 
-/**
- * 单条术语行：默认只读（术语 + 译法预览 + 来源徽标 + 开关），点文字区展开编辑态
- * （译法输入框 + 保存 / 删除）。开关直接切换是否参与整句翻译并给出反馈。
- */
 @Composable
-internal fun GlossaryEntryRow(
-    entry: GlossaryEntry,
+private fun GlossaryEntryRow(
+    group: GlossaryGroup,
     editing: Boolean,
+    mergeTargets: List<GlossaryEntry>,
     onToggleEdit: () -> Unit,
     onUpdate: (GlossaryEntry) -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onRemove: () -> Unit
 ) {
     val t = LocalDesignTokens.current
-    var translation by remember(entry.key, entry.translation) {
+    val entry = group.main
+    var translation by remember(entry.key, entry.translation, editing) {
         mutableStateOf(entry.translation)
     }
+    var category by remember(entry.key, group.category, editing) { mutableStateOf(group.category) }
     Column(Modifier.fillMaxWidth().padding(vertical = t.spacing.xs)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(
@@ -380,7 +639,22 @@ internal fun GlossaryEntryRow(
             Spacer(Modifier.width(t.spacing.s))
             OriginBadge(entry.origin)
             Spacer(Modifier.width(t.spacing.s))
-            Switch(checked = entry.enabled, onCheckedChange = onToggleEnabled)
+            val toggleLabel = stringResource(R.string.glossary_toggle_label, entry.term)
+            Switch(
+                checked = entry.enabled,
+                onCheckedChange = onToggleEnabled,
+                modifier = Modifier.semantics { contentDescription = toggleLabel }
+            )
+        }
+        val names = group.variants.map { it.term } + group.otherNames
+        if (names.isNotEmpty()) {
+            Text(
+                stringResource(R.string.glossary_aliases, names.joinToString(", ")),
+                style = t.typography.caption,
+                color = t.colors.inkSoft,
+                maxLines = if (editing) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         if (!editing && entry.note.isNotBlank()) {
             Text(
@@ -393,18 +667,46 @@ internal fun GlossaryEntryRow(
         }
         if (editing) {
             Spacer(Modifier.height(GapTight))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = translation,
-                    onValueChange = { translation = it },
-                    label = { Text(stringResource(R.string.glossary_translation_label)) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(t.spacing.xs))
-                TextButton(onClick = {
-                    onUpdate(entry.copy(translation = translation.trim(), origin = "manual"))
-                }) { Text(stringResource(R.string.glossary_save)) }
+            OutlinedTextField(
+                value = translation,
+                onValueChange = { translation = it },
+                label = { Text(stringResource(R.string.glossary_translation_label)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Box(Modifier.weight(1f)) {
+                    var expanded by remember { mutableStateOf(false) }
+                    TextButton(onClick = { expanded = true }) {
+                        Text(categoryLabel(category))
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        GlossaryCategory.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(categoryLabel(option)) },
+                                onClick = {
+                                    category = option
+                                    expanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        onUpdate(entry.copy(
+                            translation = translation.trim(),
+                            kind = if (category == entry.category && category != GlossaryCategory.UNCLASSIFIED) {
+                                entry.kind
+                            } else {
+                                category.kind
+                            },
+                            origin = "manual"
+                        ))
+                    },
+                    enabled = translation.trim() != entry.translation || category != group.category
+                ) { Text(stringResource(R.string.glossary_save)) }
                 IconButton(onClick = onRemove) {
                     Icon(
                         Icons.Default.Delete,
@@ -412,6 +714,45 @@ internal fun GlossaryEntryRow(
                         tint = t.colors.danger,
                         modifier = Modifier.size(BadgeIconSize)
                     )
+                }
+            }
+            for (variant in group.variants) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(variant.term, style = t.typography.caption)
+                        if (variant.translation.isNotBlank()) {
+                            Text(variant.translation, style = t.typography.caption, color = t.colors.inkSoft)
+                        }
+                    }
+                    TextButton(onClick = { onUpdate(variant.copy(aliasOf = "")) }) {
+                        Text(stringResource(R.string.glossary_separate))
+                    }
+                }
+            }
+            if (mergeTargets.isNotEmpty()) {
+                Box {
+                    var expanded by remember { mutableStateOf(false) }
+                    TextButton(onClick = { expanded = true }) {
+                        Text(stringResource(R.string.glossary_merge_into))
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        mergeTargets.forEach { target ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(target.term)
+                                        if (target.translation.isNotBlank()) {
+                                            Text(target.translation, style = t.typography.caption, color = t.colors.inkSoft)
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    expanded = false
+                                    onUpdate(entry.copy(aliasOf = target.key))
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }

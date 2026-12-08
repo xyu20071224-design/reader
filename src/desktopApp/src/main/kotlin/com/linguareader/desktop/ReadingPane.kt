@@ -39,6 +39,8 @@ import com.linguareader.shared.data.VocabularyRepository
 import com.linguareader.shared.data.WordLookup
 import com.linguareader.shared.tts.SentenceSplitter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 阅读屏（M2 桌面）：章内正文纯文本渲染，点词 → 语境查词 → 收藏。
@@ -66,7 +68,8 @@ fun ReadingPane(
     var choosingPassage by remember(chapterIndex) { mutableStateOf(false) }
 
     LaunchedEffect(book.id) {
-        chapters = ChapterTextExtractor().extract(book).map { it.text }
+        val extracted = withContext(Dispatchers.IO) { ChapterTextExtractor().extract(book).associateBy { it.index } }
+        chapters = book.chapters.indices.map { extracted[it]?.text.orEmpty() }
     }
 
     val chapterText = chapters.getOrNull(chapterIndex).orEmpty()

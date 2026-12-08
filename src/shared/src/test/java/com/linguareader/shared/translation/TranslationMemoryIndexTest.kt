@@ -229,6 +229,9 @@ class TranslationMemoryIndexTest {
         // 版本相等或更新 → 不旧。
         assertFalse(memory.copy(alignerVersion = TranslationAligner.VERSION).isOutdated())
         assertFalse(memory.copy(alignerVersion = TranslationAligner.VERSION + 1).isOutdated())
+        val ai = memory.copy(translationBookId = "ai-book")
+        assertFalse(ai.copy(alignerVersion = 11).isOutdated())
+        assertTrue(ai.copy(alignerVersion = 10).isOutdated())
         // 显式传入当前版本（阶段 2 接线时由调用方决定）。
         assertTrue(memory.copy(alignerVersion = 0).isOutdated(current = 7))
         assertFalse(memory.copy(alignerVersion = 7).isOutdated(current = 7))

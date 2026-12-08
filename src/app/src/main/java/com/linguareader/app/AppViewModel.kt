@@ -55,6 +55,7 @@ import com.linguareader.shared.update.GitHubReleaseParser
 import com.linguareader.app.packs.toUiItem
 import com.linguareader.app.tts.MultiVoiceSupport
 import com.linguareader.app.tts.TtsAudioCache
+import com.linguareader.app.tts.TtsPlaybackController
 import com.linguareader.app.update.AppUpdateRepository
 import com.linguareader.app.update.UpdateCheckOutcome
 import com.linguareader.shared.update.AppUpdatePhase
@@ -236,6 +237,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return com.linguareader.shared.ai.AiTranslators.forSettings(settings)
     }
     private val glossaryRepository = BookGlossaryRepository(application)
+    private val loadedContextGlossaries = mutableSetOf<String>()
     private val translationRepository =
         TranslationMemoryRepository(application) { packs.dictionarySource() }
     /** AI 整本翻译（生成译本对照）。 */
@@ -412,7 +414,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // 版本闸门：已配译本的书里，档案由更旧版对齐器写出的挑出来（尾部快读，
             // 不解析整份 JSON）。没有这一步，对齐器的改进永远触达不到既有档案。
             val outdated = books.filter { it.hasTranslation }
-                .filter { translationRepository.isMemoryOutdated(it.id) }
+                .filter { translationRepository.isMemoryOutdated(it.id, it.isAiTranslation) }
                 .map { it.id }
                 .toSet()
             mutableState.value = mutableState.value.copy(
@@ -869,7 +871,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val settings = mutableState.value.aiSettings
         if (!settings.enabled) return
         val current = mutableState.value.aiStatuses[book.id]
-        if (current?.generating == true || current?.ready == true) return
+        if (current?.generating == true) return
+        if (current?.ready == true) {
+            if (loadedContextGlossaries.add(book.id)) {
+                viewModelScope.launch {
+                    val existing = aiRepository.profileFor(book)
+                    if (existing != null && existing.characterProfiles.any { it.aliases.isNotEmpty() }) {
+                        importContextGlossary(book.id, existing, forceRetag = false)
+                    }
+                }
+            }
+            return
+        }
         // 已降级的书（配了 Key 但生成时连接失败、落到本地档案）：下次打开时用
         // force 重新调 DeepSeek，让换了有效 Key 的用户自动升级到远程语境，而不是
         // 永远卡在本地档案；仍是坏 Key 则本次再次降级，下次打开再试（每次仅一次，
@@ -879,9 +892,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             setAiStatus(book.id, AiBookStatus(generating = true))
             runCatching { aiRepository.generate(book, force = retryRemote) }
                 .onSuccess { profile ->
-                    runCatching { glossaryRepository.importFromProfile(book.id, profile) }
-                    // 强制重生成意味着角色名单可能变化：清理说话人缓存，按需重标。
-                    if (retryRemote) speakerTagRepository.delete(book.id)
+                    importContextGlossary(book.id, profile, forceRetag = retryRemote)
                     setAiStatus(book.id, statusFor(profile))
                 }
                 .onFailure {
@@ -900,10 +911,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             setAiStatus(book.id, AiBookStatus(generating = true))
             runCatching { aiRepository.generate(book, force = true) }
                 .onSuccess { profile ->
-                    runCatching { glossaryRepository.importFromProfile(book.id, profile) }
-                    // A fresh profile means a fresh character roster, so cached
-                    // chapter speaker tags are re-requested on demand (M2).
-                    speakerTagRepository.delete(book.id)
+                    importContextGlossary(book.id, profile, forceRetag = true)
                     setAiStatus(book.id, statusFor(profile))
                 }
                 .onFailure {
@@ -913,6 +921,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
         }
+    }
+
+    private suspend fun importContextGlossary(
+        bookId: String,
+        profile: BookContextProfile,
+        forceRetag: Boolean
+    ) {
+        val rolesChanged = runCatching { glossaryRepository.importFromProfile(bookId, profile) }
+            .onSuccess { loadedContextGlossaries.add(bookId) }
+            .onFailure { loadedContextGlossaries.remove(bookId) }
+            .getOrDefault(false)
+        if (forceRetag || rolesChanged) speakerTagRepository.delete(bookId)
+        if (rolesChanged) TtsPlaybackController.onBookContextChanged(bookId)
     }
 
     /** internal：单测需要预置某本书的状态来验证播种不覆盖既有状态。 */
