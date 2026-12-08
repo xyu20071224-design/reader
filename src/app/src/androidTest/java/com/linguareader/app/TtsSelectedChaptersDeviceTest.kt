@@ -32,6 +32,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 /** Explicitly opted-in device acceptance. Run cache, reboot without a network, then offline. */
 @RunWith(AndroidJUnit4::class)
@@ -43,6 +49,7 @@ class TtsSelectedChaptersDeviceTest {
     private val evidenceDir get() = File(context.filesDir, "tts-selected-acceptance-v2").apply { mkdirs() }
     private val bookId = "tts-selected-device-20261208-v2"
     private val manager get() = OfflineChapterAudio.get(context)
+    private val evidenceLock = Any()
 
     @Test fun selectedChaptersRealUiCacheAndRetry() {
         assumeTrue("Run explicitly with ttsSelectedPhase=cache", phase == "cache")
@@ -91,7 +98,7 @@ class TtsSelectedChaptersDeviceTest {
     @Test fun offlineRestartDirectoryPlaybackPauseSkipCompletionAndDelete() {
         assumeTrue("Run after an actual host reboot with network disabled", phase == "offline")
         check(context.packageName.endsWith(".verify"))
-        val book = fixture(existing = true)
+        val book = playbackFixture(4)
         val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
         instrumentation.uiAutomation.adoptShellPermissionIdentity(android.Manifest.permission.ACCESS_NETWORK_STATE)
         try {
@@ -121,8 +128,18 @@ class TtsSelectedChaptersDeviceTest {
                 compose.waitUntil(10_000) { TtsPlaybackController.state.value.sentenceIndex > paused }
                 compose.waitUntil(25_000) { TtsPlaybackController.state.value.let {
                     it.sentenceIndex >= 2 || it.chapterIndex != 4 } }
-                compose.waitUntil(25_000) { !TtsPlaybackController.state.value.isPlaying }
+                compose.waitUntil("Uncached chapter six must produce the explicit missing-audio state", 25_000) {
+                    TtsPlaybackController.state.value.let { it.chapterIndex == 5 && it.offlineAudioMissing }
+                }
                 assertFalse("Saved media must not fall back to system synthesis", TtsPlaybackController.state.value.degradedReason != null)
+                assertTrue("The uncached sixth chapter must explicitly stop offline playback", TtsPlaybackController.state.value.offlineAudioMissing)
+                val missingLabel = context.getString(R.string.pack_playback_missing)
+                if (compose.onAllNodesWithText(missingLabel).fetchSemanticsNodes().isEmpty()) {
+                    val display = context.resources.displayMetrics
+                    shell("input tap ${display.widthPixels / 2} ${display.heightPixels / 2}")
+                }
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(missingLabel).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(missingLabel).assertIsDisplayed()
                 assertEquals("Offline playback must send zero synthesis requests", 0, sentinel.requests.size)
                 assertEquals(expected, File(evidenceDir, "online-request-count.txt").readText().trim().toInt())
                 screenshot("offline-real-media-completed")
@@ -144,6 +161,43 @@ class TtsSelectedChaptersDeviceTest {
         }
     }
 
+    @Test fun offlineNinthChapterPlaysFullyWithoutSynthesis() {
+        assumeTrue("Run explicitly after the offline reboot", phase == "full")
+        check(context.packageName.endsWith(".verify"))
+        val book = playbackFixture(8)
+        instrumentation.uiAutomation.adoptShellPermissionIdentity(android.Manifest.permission.ACCESS_NETWORK_STATE)
+        try { assertNull(context.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork) }
+        finally { instrumentation.uiAutomation.dropShellPermissionIdentity() }
+        CountingAudioServer(failOnce = false).use { sentinel ->
+            launch(book) { _, _ ->
+                compose.waitUntil(20_000) { rows().any { it.chapterIndex == 8 && it.canPlay } }
+                openContents()
+                tapTag("tts-cache-open")
+                tapTag("tts-cache-play-8", scroll = true)
+                compose.waitUntil(15_000) { TtsPlaybackController.state.value.let {
+                    it.bookId == bookId && it.chapterIndex == 8 && it.sentenceIndex == 0 && it.isPlaying } }
+                val audio = context.getSystemService(AudioManager::class.java)
+                compose.waitUntil(10_000) { audio.isMusicActive }
+                val fullStarted = SystemClock.elapsedRealtime()
+                for (sentence in 1..2) {
+                    compose.waitUntil(15_000) { TtsPlaybackController.state.value.let {
+                        it.chapterIndex == 8 && it.sentenceIndex == sentence && it.isPlaying } }
+                    evidence("FULL_CHAPTER9 observed sentence=$sentence elapsedMs=${SystemClock.elapsedRealtime() - fullStarted}")
+                }
+                compose.waitUntil(30_000) { !TtsPlaybackController.state.value.isPlaying }
+                assertTrue("Three two-second WAV files must finish in real time", SystemClock.elapsedRealtime() - fullStarted >= 5_000)
+                compose.waitUntil(10_000) { !audio.isMusicActive }
+                evidence("FULL_CHAPTER9 completed all three sentences without seek/skip elapsedMs=${SystemClock.elapsedRealtime() - fullStarted} synthesisRequests=${sentinel.requests.size} state=${TtsPlaybackController.state.value}")
+                assertEquals("Full chapter playback must send zero synthesis requests", 0, sentinel.requests.size)
+                screenshot("offline-nine-full-chapter-complete")
+            }
+        }
+    }
+
+    private fun playbackFixture(chapter: Int): Book = fixture(existing = true).copy(
+        ttsChapterIndex = chapter, ttsSentenceIndex = 0
+    ).also { File(it.extractedDir, "metadata.json").writeText(it.toJson().toString()) }
+
     private fun rows() = manager.items.value.filter { it.bookId == bookId }
 
     private fun fixture(existing: Boolean = false): Book {
@@ -164,7 +218,9 @@ class TtsSelectedChaptersDeviceTest {
     }
 
     private fun launch(book: Book, block: (ActivityScenario<MainActivity>, AppViewModel) -> Unit) {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        val traceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        traceScope.launch { TtsPlaybackController.state.collect { evidence("STATE $it") } }
+        try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var vm: AppViewModel
             scenario.onActivity { vm = ViewModelProvider(it)[AppViewModel::class.java] }
             compose.waitUntil(20_000) { !vm.state.value.loading }
@@ -176,7 +232,7 @@ class TtsSelectedChaptersDeviceTest {
                     .indices.joinToString("\n") { compose.onAllNodes(isRoot(), useUnmergedTree = true)[it].printToString(15) })
                 throw error
             }
-        }
+        } } finally { traceScope.cancel() }
     }
 
     private fun openContents() {
@@ -226,8 +282,10 @@ class TtsSelectedChaptersDeviceTest {
     }
 
     private fun evidence(message: String) {
-        File(evidenceDir, "evidence.txt").appendText("${System.currentTimeMillis()} $message\n")
-        instrumentation.sendStatus(0, Bundle().apply { putString("stream", "TTS_SELECTED $message\n") })
+        synchronized(evidenceLock) {
+            File(evidenceDir, "evidence.txt").appendText("${System.currentTimeMillis()} $message\n")
+            instrumentation.sendStatus(0, Bundle().apply { putString("stream", "TTS_SELECTED $message\n") })
+        }
     }
 
     /** A real HTTP backend returning PCM WAV that Android's MediaPlayer actually decodes. */
