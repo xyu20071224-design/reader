@@ -129,13 +129,15 @@ fun EpubPage(
     onScrollModeChanged: (Boolean) -> Unit = {},
     onScrollProgress: (Float, Int, Int) -> Unit = { _, _, _ -> },
     /** 朗读句离屏/回到视口（用户接管期间的主动提示）。 */
-    onSpeakingOffscreen: (Boolean) -> Unit = {}
+    onSpeakingOffscreen: (Boolean) -> Unit = {},
+    onExplainSelection: (org.json.JSONObject) -> Unit = {}
 ) {
     val latestPreferences by rememberUpdatedState(preferences)
     val latestReady by rememberUpdatedState(onReady)
     val latestPageChanged by rememberUpdatedState(onPageChanged)
     val latestChapterRequested by rememberUpdatedState(onChapterRequested)
     val latestWord by rememberUpdatedState(onWord)
+    val latestExplainSelection by rememberUpdatedState(onExplainSelection)
     val latestToolbarRequested by rememberUpdatedState(onToolbarRequested)
     val latestSentenceTapped by rememberUpdatedState(onSentenceTapped)
     val latestInitialScrollMode by rememberUpdatedState(initialScrollMode)
@@ -156,7 +158,7 @@ fun EpubPage(
         modifier = modifier,
         factory = { context ->
             val artworkScript by lazy { ReaderArtwork.installation(context.assets) }
-            WebView(context).apply {
+            ExplanationWebView(context) { latestExplainSelection(it) }.apply {
                 setBackgroundColor(Color.parseColor(preferences.theme.background))
                 isHorizontalScrollBarEnabled = false
                 isVerticalScrollBarEnabled = false

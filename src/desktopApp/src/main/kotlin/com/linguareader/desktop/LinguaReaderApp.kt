@@ -233,16 +233,22 @@ fun AppScaffold(
     var pane by remember { mutableStateOf(Pane.Library) }
     var reading by remember { mutableStateOf(initialBook) }
     val reviewPrefs = remember { context.prefs("review_settings") }
+    val passagePrefs = remember(context) { context.prefs("reading_explanation_provider") }
+    val passageStore = remember(context) {
+        com.linguareader.shared.ai.ReadingExplanationStore(File(context.filesDir, "ai/reading-explanations"))
+    }
+    var passage by remember(reading?.id) { mutableStateOf<com.linguareader.shared.ai.ReadingExplanationAnchor?>(null) }
     val syncScope = rememberCoroutineScope()
     val sync = remember { DesktopSyncController(context, library, vocabulary, home, syncScope) }
     val deletion = remember(library, vocabulary, engine) {
-        DesktopBookDeletionController(library, vocabulary, beforeDeletion = { book ->
+        DesktopBookDeletionController(library, vocabulary, additionalStores = listOf(passageStore), beforeDeletion = { book ->
             if (ttsState.value.bookId == book.id) engine.stop()
         })
     }
 
     Scaffold { padding ->
         if (reading != null) {
+            passage?.let { anchor -> DesktopExplanationDialog(reading!!, anchor, passageStore, passagePrefs) { passage = null } }
             Surface(Modifier.fillMaxSize().padding(padding)) {
                 if (DesktopCefRuntime.available) {
                     DesktopReaderPane(
@@ -253,6 +259,7 @@ fun AppScaffold(
                         reviewPrefs = reviewPrefs,
                         library = library,
                         progressScope = syncScope,
+                        onExplain = { passage = it },
                         onBack = { reading = null; pane = Pane.Library }
                     )
                 } else {
@@ -261,6 +268,7 @@ fun AppScaffold(
                             modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.labelMedium)
                         ReadingPane(
                         book = reading!!,
+                        onExplain = { passage = it },
                         dictionary = dictionary,
                         vocabulary = vocabulary,
                         reviewPrefs = reviewPrefs,

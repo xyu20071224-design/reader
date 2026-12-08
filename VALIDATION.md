@@ -1,3 +1,70 @@
+## 2026-12-08 Android / 桌面选段解释（F-153）
+
+### 新版解释规则已上线并完成公网复测（2026-12-08）
+
+独立阅读服务切换到发行版本 `cfd49e59570cf35c0c0f5a19`，远端规则与交付客户端的 SHA-256 一致。服务 active、enabled，本地及 TLS 鉴权路由检查通过，原阅读令牌仍可使用。[部署记录](artifacts/reading-explanation-20261208/first-answer-validation/updated-public/deployment.json)
+
+两道《史记》首问均由交付的桌面 JAR 调用公网 DSH。读者口语短问耗时 37 秒，首条详档已结合入学、考课、补缺与籍奏解释“路”，简短档仍是环节清单。原验收题首次返回 HTTP 502，重试耗时 67 秒，首条简短档仍保留原词，具体制度在下一条说明。两题共 12 处引文连续逐字匹配。此次上线成功，简短档首条独立答清问题的质量标准仍未通过。[口语短问原答](artifacts/reading-explanation-20261208/first-answer-validation/updated-public/natural/shiji-validated.json) · [首次错误](artifacts/reading-explanation-20261208/first-answer-validation/updated-public/original/failure.json) · [原题重试回答](artifacts/reading-explanation-20261208/first-answer-validation/updated-public/original-retry/shiji-validated.json) · [引文校验](artifacts/reading-explanation-20261208/first-answer-validation/updated-public/verification.json)
+
+### 文言文首答改进与公网规则版本核对（2026-12-08）
+
+新客户端要求文言文首条的三个档位各自先用现代汉语回答，引用选区和实际采用的同篇证据，解释材料写明的条件、过程与结果。没有注本时保留字义歧义。已构建[签名 Android APK](artifacts/reading-explanation-20261208/first-answer-validation/android/app-debug.apk)和[桌面启动器](artifacts/reading-explanation-20261208/first-answer-validation/desktop-binaries/uber-jar/launch.cmd)对应的[独立 JAR](artifacts/reading-explanation-20261208/first-answer-validation/desktop-binaries/uber-jar/LinguaReader-reading-explanation.jar)。三份包内规则均与源文件逐字节一致，Android 签名与原版相同。[包内校验](artifacts/reading-explanation-20261208/first-answer-validation/artifact-check.json)
+
+用新桌面 JAR 分别提交读者口语短问和原验收题，选区与所给四份证据保持一致，均为首次提问。两题分别耗时 55 秒和 110 秒，合计 11 处引文均能在对应材料中逐字定位。两题首条都未把进学、考课和有条件的进用连成白话。公网网关使用启动时锁定的服务端提示，当前部署记录仍为旧版本。这两题验证了客户端传输与旧规则表现；新版规则的公网效果有待服务端切换后实测。[版本与引文核对](artifacts/reading-explanation-20261208/first-answer-validation/public-comparison.json) · [网关离线测试](artifacts/reading-explanation-20261208/first-answer-validation/gateway-tests.log)
+
+本次三模块 JVM 回归共 1,765 项，1,761 项通过，4 项跳过，0 项失败。阅读解释专项 47 项全过，已计入 JVM 数字；网关和部署另有 32 项全过。Android Lint 为 0 错误、106 个警告。首次全量调用卡在 Windows 商店版 Python 启动器，使用已验证签名的临时 Python 3.12.10 后重跑成功。评读和程序校验分别记录。[自动测试统计](artifacts/reading-explanation-20261208/first-answer-validation/verification.json) · [首次短问与原验收题评读](artifacts/reading-explanation-20261208/first-answer-validation/review.md)
+
+### 《史记》公网首答与追问（2026-12-08 北京时间 17:24 起）
+
+使用已交付的桌面 JAR，通过公网 HTTPS 端点调用 `deepseek-flash`。对“广厉学官之路”提交首问和一次追问，两轮使用相同选段和四份原文材料。两次均收到模型回答。首问耗时 106 秒，5 条解释通过客户端校验；追问耗时 103 秒，4 条通过。独立评读将两轮共 9 处引文与实际发给模型的相应材料逐字核对，全部匹配。[首问运行摘要](artifacts/reading-explanation-20261208/dsh-live/public-recheck-20261208T063730Z/run-summary.json) · [追问运行摘要](artifacts/reading-explanation-20261208/dsh-live/public-recheck-20261208T063730Z/followup/run-summary.json)
+
+当前语义验收结果为部分达成。首答列出了择选博士弟子、考课、补缺与籍奏，仍未直接说明这些步骤与“路”的关系。追问给出“制度上的途径／门路”，但简短档仍以“推广劝勉学官的那条路子”释原句。“补文学掌故缺”与“太常籍奏”也须分别说明，后者写明的是登记奏报。两份评读均将编辑补充与模型原答分列。[首答评读](artifacts/reading-explanation-20261208/dsh-live/public-recheck-20261208T063730Z/review.md) · [追问评读](artifacts/reading-explanation-20261208/dsh-live/public-recheck-20261208T063730Z/followup/review.md)
+
+### 常驻公网部署
+
+2026-12-08 已在指定主机启用 `linguareader-reading.service`，配置开机自启。阅读器使用 `https://62.234.28.97:25447/reading-ai/v1`、OpenAI 兼容 Chat Completions、模型 `deepseek-flash` 和独立阅读令牌。关闭本次所有 SSH 会话后，从工作站按系统证书信任验证 HTTPS：带令牌查询模型返回 200，无令牌返回 401，格式错误的生成请求返回 400。原 HTTPS 健康页、资源索引和原任务服务均返回 200。[公网检查](artifacts/reading-explanation-20261208/dsh-live/production-20261208-mxeb9vn6/public-routes.json)
+
+使用交付的桌面 JAR 从公网实际提交《史记》样文。首次生成遇到上游 429。网关细分额度与短时限流后再测，DSH 报告 `upstream_quota`，未提供可转交的重试时间，本轮未产生新解读。恢复该模型的可用额度后需再做公网生成验收。首次部署曾在 Nginx 重载后的路由交接期间回滚；加入限时就绪检查后部署成功。部署与网关测试共 32 项通过。[部署与生成验收](artifacts/reading-explanation-20261208/dsh-live/production-20261208-mxeb9vn6/deployment.json)
+
+### DSH 服务身份与阅读材料归属
+
+最终三模块 JVM 回归共 1,762 项，1,758 项通过、4 项跳过、0 项失败。共享模块通过 908 项、跳过 2 项，桌面 66 项全部通过，Android 通过 784 项、跳过 2 项。网关与部署程序另有 24 项测试全部通过。Android Lint 为 0 项错误、106 项警告。[回归统计](artifacts/reading-explanation-20261208/platform-validation/test-summary.json) · [Android Lint](artifacts/reading-explanation-20261208/platform-validation/android/lint-results-debug.html)
+
+交付[最终签名 Android 调试包](artifacts/reading-explanation-20261208/platform-validation/android/app-debug-explanation-final.apk)和[独立桌面 JAR](artifacts/reading-explanation-20261208/platform-validation/desktop-binaries/uber-jar/LinguaReader-reading-explanation.jar)。桌面可使用同目录的[Windows 启动器](artifacts/reading-explanation-20261208/platform-validation/desktop-binaries/uber-jar/launch.cmd)。实际从 JAR 启动并通过六项 Chromium 验收。两端包内均含正式的解释规则。Windows 原生安装映像打包遇到输出目录权限错误，交付的桌面程序使用 Java 17 或更高版本。[桌面验收结果](artifacts/reading-explanation-20261208/platform-validation/desktop-jar-native/home/reader-acceptance.json) · [最终交付校验与签名](artifacts/reading-explanation-20261208/platform-validation/final-report.json)
+
+本轮尝试在 Android 35 模拟器复跑材料来源表单。测试 APK 构建成功；模拟器线程挂起，ADB 维持离线，未执行本轮设备断言。先前设备上的实际选区和材料保存结果见下方，二者验证的版本和范围不同。
+
+最终 Android 客户端另跑解释面板的 12 项 JVM / Compose 专项，全部通过。新增用例直接点击实际表单的来源选择控件，验证“补充材料”改标为“原作或作者自释”后，两项设置和其余草稿字段同时保留。弹窗整窗在 Robolectric 上等待空闲超时，专项验证的是控件交互。此组与全量回归存在重叠，不将 12 项重复计入全量数字。[解释面板专项 XML](artifacts/reading-explanation-20261208/platform-validation/android/material-source-picker-tests.xml)
+
+在指定主机上使用 DSH 自己的模型服务身份，以仅提供文本生成的临时实例调用 `deepseek-flash`。早期普通 SSH 账号缺凭据的结果保留在下方。第一次以 8192 token 请求遇到输出上限。调整为解释专用的 16384 token 和 240 秒客户端读取时限后，两案均获得真实模型答复，分别用时 49 秒、67 秒。[首轮调用记录](artifacts/reading-explanation-20261208/dsh-live/http-20261208-130931-078/run-summary.json)
+
+首轮逐项评读发现《史记》缩写了适任与奏报条件，《第二沉思》错译了一处系词结构，作者另文答辩也因被标成解释者陈述而未展示。已保存原答和失败判断。修订后的共享规则要求各档保留条件、忠实处理原句的语法关系并区分另著自释。共享引擎和材料工作流专项测试共 32 项通过，覆盖实际导入、旧格式材料、角色持久化及跨作品自释。[首轮逐条评读](artifacts/reading-explanation-20261208/dsh-live/http-20261208-130931-078/review.md)
+
+### 通用网关和真实文献对照
+
+第二轮通过可接受任意图书的[通用 DSH 网关](tools/dsh-reading-gateway/gateway.mjs)及独立 Bearer 鉴权执行。无令牌查询返回 401，携带专用阅读令牌查询返回 `deepseek-flash`。《史记》用时 83 秒，展示 5 条；《第二沉思》用时 58 秒，展示 4 条。共 13 处引文逐字匹配，四条哲学说明正确分开原章与后来的答辩。史记中“补缺”与“籍奏”的区分仍需读者对照原文，报告保留原回答以及单列的现代汉语校读。[真实模型调用](artifacts/reading-explanation-20261208/dsh-live/http-20261208-132020-089/run-summary.json) · [逐条评读](artifacts/reading-explanation-20261208/dsh-live/http-20261208-132020-089/review.md)
+
+另选霍布斯《第三组反驳》第二条和笛卡尔相应答复，测试双方是否赞成从思考者存在进一步断定其物质性。DSH 上游三次返回 429，包括间隔五分钟以上的退避重试，未产生第三案的 DSH 答复。另一次独立模型作答经过同一个产品校验器回放，显示 6 条陈述及 7 处引文。霍布斯承认存在判断的陈述和有关物质性的意见分别归给霍布斯，答复归给笛卡尔，材料缺少的指代和后续论证保留为缺口。[材料与版本](artifacts/reading-explanation-20261208/dsh-live/objections/sources.md) · [独立模型原答](artifacts/reading-explanation-20261208/dsh-live/objections/independent-answer.json) · [产品回放](artifacts/reading-explanation-20261208/dsh-live/validate-20261208-133019-932/objections-validated.json)
+
+部署预检确认既有 HTTPS 站点的 IPv4 证书通过系统信任校验；启用前阅读路由返回 404。服务器的既有 DSH 包可供部署程序复制，现有 Nginx 配置校验通过。独立部署模板仅在管理员明确执行时安装服务及重载 Nginx。[部署步骤](tools/dsh-reading-gateway/DEPLOY.txt)
+
+第三案由评读代理逐条对照原文复核。六条均保留双方姓名和论断范围，另标出末条法文摘录因省略前文而留下的指代缺口。[霍布斯与笛卡尔对读评语](artifacts/reading-explanation-20261208/dsh-live/validate-20261208-133019-932/review.md)
+
+最终客户端再次回放通用网关返回的原始答复。《史记》保留 5 条解释、5 处引文和两个缺口；《第二沉思》保留 4 条解释、8 处引文和零个缺口，作者标签已去重。临时网关已停止，两端临时令牌和远程验收目录已清理，原 DSH 任务服务健康检查返回 200。[史记最终回放](artifacts/reading-explanation-20261208/dsh-live/validate-20261208-133559-512/shiji-validated.json) · [沉思最终回放](artifacts/reading-explanation-20261208/dsh-live/validate-20261208-133600-467/meditation-validated.json)
+
+### 客户端与早期验证
+
+- [功能与评读标准](FEATURE_SPEC.md#313-文言文与哲学选段解释f-153)覆盖文言训释、哲学文本归属、单次推论授权、三档解释与离线复看。跨端共用的[工作流测试](src/shared/src/test/java/com/linguareader/shared/ai/ReadingPassageWorkflowTest.kt)通过本地 HTTP 返回固定答案，检验两部样书的材料选择、逐字引文、版本保存、请求故障及删除书籍时的并发处理。
+- JDK 17 下运行 `:shared:test :desktopApp:test`。共享模块 899 项，897 项通过、2 项跳过；桌面 66 项全部通过。独立 Windows Python 3.12.10 运行的 10 项现有同步服务测试全部通过。
+- 默认应用包名下运行 `:app:testDebugUnitTest :app:lintDebug`，Android JVM 测试 780 项中 778 项通过、2 项跳过。三模块合计通过 1,741 项、跳过 4 项、失败 0 项。[Android JVM 报告](src/app/build/reports/tests/testDebugUnitTest/index.html) · [Lint 报告](src/app/build/reports/lint-results-debug.html)（0 项错误、105 项警告）。本机为 Android JVM 测试分配 1.5 GiB 堆，每 80 个测试类轮换进程。Android 独立设备包经 `:app:assembleDebug :app:assembleDebugAndroidTest` 构建，未安装或替换日常使用的阅读器。
+- 桌面使用既有 Chromium / JCEF 运行时、固定 EPUB 和独立书库。六项验收通过，程序正常退出。真实 DOM 选区 “Mira” 经桥接返回第 0 章、第 1 段、偏移 0–4，并匹配原段摘录。启动配置与逐条证据见[桌面验收](artifacts/reading-explanation-20261208/jcef-native-selection-v3/home/reader-acceptance.json)和[桥接记录](artifacts/reading-explanation-20261208/jcef-native-selection-v3/home/reader-acceptance.jsonl)。该脚本自动创建浏览器选区，未做桌面鼠标手势或对话框视觉验收。
+- 实样使用 GPT‑6.1‑sol high 根据引擎实际生成的请求独立作答。两案均预先提供核过版本的公版原文与有限的相关材料。原始回答逐字送入生产校验器，然后由另一模型对照来源评读。首轮 11 条解释的 15 条引文全部匹配，评读仍发现《史记》简档把暂释写得太肯定，以及两案的缺口提示过于笼统。[来源与版本](artifacts/reading-explanation-20261208/quality/sources.json) · [首轮评读](artifacts/reading-explanation-20261208/quality/quality-review.md)
+- 第二轮保留相同问题与材料，改用明确要求各档保留歧义、允许空缺口并区分训诂与上下文不足的提示。另一个独立作答者给出 12 条解释和 12 处引用，全部通过逐字校验。《史记》简档改为暂释，《第二沉思》区分了命题之真与主观相信，也将“自明”的说法归于作者答辩。剩余问题包括“籍奏”容易被读成已授官，个别哲学条目需结合相邻条目理解。[史记结果](artifacts/reading-explanation-20261208/quality-v2/shiji-validated.json) · [沉思录结果](artifacts/reading-explanation-20261208/quality-v2/meditation-validated.json) · [第二轮评读](artifacts/reading-explanation-20261208/quality-v2/quality-review.md)
+- Android 使用独立包 `com.linguareader.app.passagecheck` 和模拟器 `emulator-5580`。系统触摸长按、点击原生选区菜单、按真实 Range 提取文本、打开离线解释及选区与翻页互不干扰，连续 3 轮各 3 项通过。[第一轮通过](artifacts/reading-explanation-20261208/android-selection-repeat-2.txt) · [第二轮通过](artifacts/reading-explanation-20261208/android-selection-repeat-3.txt) · [第三轮通过](artifacts/reading-explanation-20261208/android-selection-repeat-4.txt)。另以 [资料编辑设备测试](artifacts/reading-explanation-20261208/android-material-device.txt) 模拟保存失败，验证标题、作者、版本、角色与正文均保留，关闭重开后可重试并成功关闭编辑器。前期的[触摸目标窗口失败](artifacts/reading-explanation-20261208/android-selection-final.txt)与[自动化服务重复注册](artifacts/reading-explanation-20261208/android-selection-repeat-1.txt)保留供复核。
+- 实样与本地 HTTP 链路测试分别验证释义和适配器。样文质量由模型交叉评读，尚待人文学科读者复核。
+- 2026-12-08 对指定主机 62.234.28.97 实测。SSH 登录及主机密钥核对成功，DSH 版本 `0.2.0-rc.2`。现有任务服务在服务器本机的 `127.0.0.1:25200/health` 返回健康，`POST /v1/tasks` 需要任务令牌，未认证请求返回 401。默认 HTTPS 443 在本次测试连接超时。
+- [阅读器验证程序](artifacts/reading-explanation-20261208/dsh-live/run.ps1)经 SSH 隧道连接[临时文本网关](artifacts/reading-explanation-20261208/dsh-live/dsh-text-check.mjs)，网关只接受前述两份公版测试提示，以 DSH 的 `llm.stream` 调用 `deepseek-official / deepseek-flash`，不注册模型工具。第一案到达网关并进入模型调用，但 SSH 用户的默认模型配置缺少凭据，网关返回 502。该账号的 DSH 登录状态为 `signed-out`。第二案未提交模型；本轮无 DSH 释义可供评读。三种协议的本地回环模拟均通过，这些结果另存于[模拟链路记录](artifacts/reading-explanation-20261208/dsh-live/smoke-20261208-124622-469/run-summary.json)。
+
 ## 2026-11-25 桌面自定义复习设置
 
 **修复内容**

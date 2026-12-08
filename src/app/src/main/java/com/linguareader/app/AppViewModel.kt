@@ -216,6 +216,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val launchPrefs = application.getSharedPreferences("launch_promo", android.content.Context.MODE_PRIVATE)
     private val aiSettingsStore = AiSettingsStore(application)
     private val aiRepository = BookContextRepository(application, aiSettingsStore)
+    internal val explanationStore = com.linguareader.shared.ai.ReadingExplanationStore(
+        java.io.File(application.filesDir, "ai/reading-explanations")
+    )
+
+    internal suspend fun passageBookContext(book: Book, passage: String): String {
+        val profile = aiRepository.profileFor(book)
+        val terms = glossaryRepository.load(book.id).entries.filter { entry ->
+            entry.enabled && (passage.contains(entry.term, ignoreCase = true) ||
+                (entry.translation.isNotBlank() && passage.contains(entry.translation, ignoreCase = true)))
+        }.take(30)
+        return listOfNotNull(profile?.summary?.take(700), profile?.styleNotes?.joinToString("；")?.take(300),
+            terms.joinToString("\n") { "${it.term} → ${it.translation}" }).joinToString("\n")
+    }
+
+    internal fun passageClient(providerId: String = ""): com.linguareader.shared.ai.AiChatClient? {
+        val settings = com.linguareader.app.reader.resolveReaderExplanationSettings(aiSettingsStore.load(), providerId)
+            ?: return null
+        return com.linguareader.shared.ai.AiTranslators.forSettings(settings)
+    }
     private val glossaryRepository = BookGlossaryRepository(application)
     private val translationRepository =
         TranslationMemoryRepository(application) { packs.dictionarySource() }
@@ -297,6 +316,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         library,
         vocabulary,
         aiRepository,
+        explanationStore,
         glossaryRepository,
         speakerTagRepository,
         translationRepository,

@@ -1,0 +1,46 @@
+[Unit]
+Description=LinguaReader text-only DSH gateway
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=linguareader-reading
+StateDirectoryMode=0700
+RuntimeDirectory=linguareader-reading
+RuntimeDirectoryMode=0700
+WorkingDirectory=/var/lib/linguareader-reading
+EnvironmentFile=@ENV_FILE@
+UnsetEnvironment=TASK_API_TOKEN SSH_AUTH_SOCK SSH_AGENT_PID
+LoadCredential=reading-gateway-token:/etc/linguareader-reading/token
+ExecStartPre=/usr/bin/install -m 0400 ${CREDENTIALS_DIRECTORY}/reading-gateway-token /run/linguareader-reading/token
+ExecStart=/opt/linguareader-reading/current/launch.sh
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=@ENV_FILE@
+MemoryMax=1G
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

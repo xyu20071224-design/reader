@@ -67,6 +67,7 @@ class BookDeletionCascadeTest {
     private fun perBookStores(book: Book): Map<String, File> = mapOf(
         "books/<id>" to File(context.filesDir, "books/${book.id}"),
         "ai/book-context" to File(context.filesDir, "ai/book-context/${book.id}.json"),
+        "ai/reading-explanations" to explanationFile(book.id),
         "ai/glossary" to File(context.filesDir, "ai/glossary/${book.id}.json"),
         "ai/speaker-tags" to File(context.filesDir, "ai/speaker-tags/${book.id}"),
         "translation-memory" to File(context.filesDir, "translation-memory/${book.id}.json"),
@@ -81,6 +82,9 @@ class BookDeletionCascadeTest {
         File(root, "metadata.json").writeText(book.toJson().toString())
         File(root, "chapter1.xhtml").writeText("<html><body><p>hi</p></body></html>")
         writeFile("ai/book-context/${book.id}.json", "{}")
+        val explanationFile = explanationFile(book.id)
+        explanationFile.parentFile!!.mkdirs()
+        explanationFile.writeText(org.json.JSONObject().put("bookId", book.id).toString())
         writeFile("ai/glossary/${book.id}.json", "[]")
         writeFile("ai/speaker-tags/${book.id}/0.json", "[]")
         writeFile("translation-memory/${book.id}.json", "{}")
@@ -88,6 +92,12 @@ class BookDeletionCascadeTest {
         writeFile("ai/ai-translations/${book.id}/0-0.json", "{}")
         writeFile("tts_cache/${book.id}/0/voice/0.mp3", "id3")
         writeFile("voice_maps/${book.id}.json", "{}")
+    }
+
+    private fun explanationFile(bookId: String): File {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bookId.toByteArray(Charsets.UTF_8))
+        val key = digest.joinToString("") { "%02x".format(it.toInt() and 255) }
+        return File(context.filesDir, "ai/reading-explanations/books/$key.json")
     }
 
     private fun writeFile(relative: String, content: String) {
@@ -267,6 +277,7 @@ class BookDeletionCascadeTest {
                 "books",
                 "vocabulary",
                 "ai/book-context",
+                "ai/reading-explanations",
                 "ai/glossary",
                 "ai/speaker-tags",
                 "translations",

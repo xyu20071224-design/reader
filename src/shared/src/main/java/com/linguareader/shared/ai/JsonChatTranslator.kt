@@ -17,7 +17,7 @@ abstract class JsonChatTranslator(
     internal val endpointApiKey: String,
     internal val endpointModel: String,
     override val displayName: String
-) : AiTranslator, SentenceTranslator, AiChatClient, AiTranslationChatClient {
+) : AiTranslator, SentenceTranslator, AiChatClient, AiTranslationChatClient, AiReadingExplanationChatClient {
 
     override val offline = false
 
@@ -103,6 +103,10 @@ abstract class JsonChatTranslator(
      */
     override suspend fun chatJson(system: String, user: String): JSONObject =
         chat(system, user, jsonMode = true, DEFAULT_READ_TIMEOUT_MS, null)
+
+    /** Three detail levels plus evidence need a larger answer than a word/context lookup. */
+    override suspend fun explainReadingPassage(system: String, user: String): JSONObject =
+        chat(system, user, jsonMode = true, readTimeoutMs = 240_000, maxTokens = 16_384)
 
     /**
      * 整本书翻译的批量出口（[AiTranslationChatClient]）。与语境请求不同，

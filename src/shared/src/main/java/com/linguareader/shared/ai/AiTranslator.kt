@@ -14,6 +14,12 @@ interface AiChatClient {
     suspend fun chatJson(system: String, user: String): JSONObject
 }
 
+/** Optional long-form capability; small lookups and existing mock clients keep [AiChatClient]. */
+interface AiReadingExplanationChatClient {
+    /** Generates the short, medium and detailed levels in one JSON response. */
+    suspend fun explainReadingPassage(system: String, user: String): JSONObject
+}
+
 /**
  * AI 整本书翻译的批量出网出口。与 [AiChatClient] 分开定义，因为整本翻译
  * 每批的输出量级远大于语境请求：需要更长的读超时与显式 max_tokens，

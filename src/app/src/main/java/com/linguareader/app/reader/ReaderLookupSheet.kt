@@ -230,7 +230,8 @@ internal fun ReaderLookupSheet(
     onSpeak: () -> Unit,
     onToggleSave: () -> Unit,
     onTranslateSentence: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onExplainSentence: (() -> Unit)? = null
 ) {
     // 设计 token：本面板的颜色全部是「外壳」语义。
     // 它不像顶栏/底栏/听书条那样贴正文——查词面板是浮在正文之上的一层纸，
@@ -538,6 +539,11 @@ internal fun ReaderLookupSheet(
                     style = t.typography.label,
                     color = t.colors.inkSoft
                 )
+            }
+            if (onExplainSentence != null && lookup.sentence.isNotBlank()) {
+                TextButton(onClick = onExplainSentence) {
+                    Text(stringResource(R.string.reader_explain_selection))
+                }
             }
             if (sentenceTranslationReady || translation != null) {
                 Spacer(Modifier.height(t.spacing.m))

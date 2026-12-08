@@ -37,6 +37,8 @@ import com.linguareader.shared.data.ReviewPace
 import com.linguareader.shared.data.VocabularyRepository
 import com.linguareader.shared.data.WordLookup
 import com.linguareader.shared.reader.ReaderScripts
+import com.linguareader.shared.reader.ReadingPassageSelection
+import com.linguareader.shared.ai.ReadingExplanationAnchor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
@@ -62,6 +64,7 @@ fun DesktopReaderPane(
     reviewPrefs: PreferencesStore,
     library: com.linguareader.shared.data.LibraryRepository,
     progressScope: CoroutineScope,
+    onExplain: (ReadingExplanationAnchor) -> Unit = {},
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -158,6 +161,7 @@ fun DesktopReaderPane(
               }
               window.ReaderBridge = {
                 __cef: true,
+                onExplain: function(args){ call('onExplain', args || {}); },
                 __documentToken: $token,
                 __restorePending: function(){ return restorePending; },
                 onReady: function(page, pageCount){
@@ -203,6 +207,11 @@ fun DesktopReaderPane(
         val args = JSONObject(argsJson)
         if (!leaving && args.optString("documentToken") == progress.token) {
         when (method) {
+            "onExplain" -> {
+                val anchor = ReadingPassageSelection.anchor(book.id, chapterIndex, args)
+                if (anchor != null) onExplain(anchor)
+                else status = if (args.optBoolean("tooLong")) "请将选段缩短至 4000 个字符以内" else "请先在正文中拖选要解释的文字"
+            }
             "onWord" -> {
                 val request = WordLookup(
                     word = args.optString("word").take(120),
@@ -301,6 +310,11 @@ fun DesktopReaderPane(
                 enabled = browser != null && DesktopCefRuntime.nativeReady && !exiting) { Text("下一页", maxLines = 1, softWrap = false) }
         }
 
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { DesktopCefRuntime.executeJavaScript(
+                "window.ReaderBridge && window.ReaderBridge.onExplain(" + ReadingPassageSelection.script + ")"
+            ) }, enabled = browser != null && !exiting) { Text("解释选段") }
+        }
         lookupResult?.let { result ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

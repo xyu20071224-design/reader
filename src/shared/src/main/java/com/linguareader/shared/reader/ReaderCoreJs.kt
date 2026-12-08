@@ -200,7 +200,19 @@ internal object ReaderCoreJs {
             }
             if (!range || !range.startContainer || range.startContainer.nodeType !== Node.TEXT_NODE) return null;
 
-            const text = range.startContainer.textContent || '';
+            const node = range.startContainer;
+            const text = node.textContent || '';
+            if (!text.length) return null;
+            // A caret can snap to the start or end of a line from its margin.
+            // Check both adjacent characters, including when they span two lines.
+            const hit = document.createRange();
+            hit.setStart(node, Math.max(0, range.startOffset - 1));
+            hit.setEnd(node, Math.min(text.length, range.startOffset + 1));
+            if (!Array.from(hit.getClientRects()).some(function(rect) {
+              return rect.width > 0 && clientX >= rect.left && clientX <= rect.right &&
+                clientY >= rect.top && clientY <= rect.bottom;
+            })) return null;
+
             let offset = clamp(range.startOffset, 0, Math.max(0, text.length - 1));
             const wordChar = /[A-Za-zÀ-ÖØ-öø-ÿ.'’\-]/;
             if (!wordChar.test(text.charAt(offset)) && offset > 0 && wordChar.test(text.charAt(offset - 1))) offset -= 1;
@@ -312,15 +324,38 @@ internal object ReaderCoreJs {
           }
           window.lrLookupAt = textAtPoint;
 
+          // Native ranges and their handles belong to the browser. Never turn
+          // their drag into pagination, scrolling, or a fresh word lookup.
+          function hasReaderSelection() {
+            const selection = window.getSelection ? window.getSelection() : null;
+            if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
+            const content = document.getElementById('lingua-reader-content');
+            return !!(content && content.contains(selection.getRangeAt(0).commonAncestorContainer));
+          }
+
           let down = null;
           document.addEventListener('pointerdown', function(event) {
-            down = { x: event.clientX, y: event.clientY, time: Date.now() };
+            if (event.isPrimary === false || (event.button != null && event.button !== 0)) {
+              down = null;
+              return;
+            }
+            down = {
+              x: event.clientX, y: event.clientY, time: Date.now(),
+              selecting: hasReaderSelection(),
+              mouseText: event.pointerType === 'mouse' && !!textAtPoint(event.clientX, event.clientY, true)
+            };
             dragScrollActive = false;
             lastScrollY = event.clientY;
           }, true);
 
           document.addEventListener('pointermove', function(event) {
             if (!down) return;
+            if (down.selecting || hasReaderSelection() ||
+                (down.mouseText && (Math.abs(event.clientX - down.x) > 12 || Math.abs(event.clientY - down.y) > 12))) {
+              down = null;
+              dragScrollActive = false;
+              return;
+            }
             if (dragScrollActive) {
               const scroller = document.getElementById('lr-scroller');
               if (scroller) {
@@ -360,6 +395,11 @@ internal object ReaderCoreJs {
 
           document.addEventListener('pointerup', function(event) {
             if (!down) return;
+            if (down.selecting || hasReaderSelection()) {
+              down = null;
+              dragScrollActive = false;
+              return;
+            }
             const rawDx = event.clientX - down.x;
             const rawDy = event.clientY - down.y;
             const dx = Math.abs(rawDx);
@@ -412,7 +452,6 @@ internal object ReaderCoreJs {
               ? event.target.closest('a, #lr-scroll-hint')
               : null;
             if (target) return;
-            const ratio = event.clientX / window.innerWidth;
             const result = textAtPoint(event.clientX, event.clientY, !!window.__lrChoosingStart);
             // Only while "choose start point" is enabled does a text tap start
             // playback from the tapped sentence. The flag is consumed by the
@@ -431,15 +470,15 @@ internal object ReaderCoreJs {
                 result.word, result.sentence, result.paragraph,
                 Number(result.sentenceOffset), Number(result.x), Number(result.y)
               );
-            } else if (!scrollMode && ratio < 0.13) {
-              event.preventDefault();
-              window.lrTurn(-1);
-            } else if (!scrollMode && ratio > 0.87) {
-              event.preventDefault();
-              window.lrTurn(1);
-            } else {
-              ReaderBridge.onToolbarRequested();
+              return;
             }
+            const ratio = event.clientX / window.innerWidth;
+            if (tapEdgesToTurn && !scrollMode && (ratio < 0.13 || ratio > 0.87)) {
+              event.preventDefault();
+              window.lrTurn(ratio < 0.13 ? -1 : 1);
+              return;
+            }
+            ReaderBridge.onToolbarRequested();
           }, true);
 
           document.addEventListener('pointercancel', function() {
