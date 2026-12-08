@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Android 界面改版对照</title>
+<style>
+:root{color-scheme:light;--ink:#2f2923;--paper:#faf7f1;--sub:#675e53;--accent:#875032;--line:#dcd2c4}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}
+header{display:flex;gap:1rem;align-items:baseline;padding:17px clamp(18px,4vw,64px);border-bottom:1px solid var(--line)}h1{font-size:20px;margin:0;line-height:1.35;font-weight:650}header span{color:var(--sub);font-size:13px}
+main{max-width:1260px;margin:0 auto;padding:18px clamp(14px,3vw,38px) 28px}.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+select,button{font:inherit;color:var(--ink);background:#fffcf7;border:1px solid var(--line);border-radius:7px;min-height:38px}
+select{padding:5px 30px 5px 10px;max-width:100%}button{cursor:pointer;width:38px;font-size:19px;line-height:1}button:hover,select:hover{border-color:var(--accent)}a:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid #9d7249;outline-offset:2px}
+#pagepath{margin:0;color:var(--sub);font-size:13px}.paging{display:flex;align-items:center;gap:10px}output{white-space:nowrap;color:var(--sub);font-size:13px;font-variant-numeric:tabular-nums}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(10px,3vw,38px);margin-top:14px}.panel{margin:0;min-width:0}
+figcaption{display:flex;justify-content:space-between;align-items:baseline;gap:8px;border-bottom:1px solid var(--line);margin:0 0 10px;padding-bottom:6px;font-weight:600}
+figcaption a{color:var(--accent);font-size:13px;font-weight:400;text-decoration:none}figcaption a:hover{text-decoration:underline}
+.photo{display:flex;justify-content:center;align-items:center;min-height:140px;text-decoration:none}
+.photo img{display:block;max-width:100%;height:auto;max-height:max(540px,calc(100dvh - 206px));width:auto;border:1px solid #d6cfc2}
+@media(max-width:590px){header{padding:13px 14px}main{padding-top:14px}.pair{grid-template-columns:minmax(0,1fr);gap:20px}.new{grid-row:1}.bar{gap:8px}.paging{gap:4px}select{padding-right:5px;font-size:14px}.photo img{max-height:none;width:min(100%,380px)}}
+</style>
+<header><h1>Android 界面改版对照</h1><span>静态设计预览</span></header>
+<main><div class="bar"><select id="screen" aria-label="选择界面"></select><div class="paging"><button id="prev" type="button" aria-label="上一张">‹</button><output id="count" aria-live="polite"></output><button id="next" type="button" aria-label="下一张">›</button></div></div><p id="pagepath"></p>
+<div class="pair"><figure class="panel"><figcaption>原界面<a id="old-full" target="_blank" rel="noopener">打开原图 ↗</a></figcaption><a class="photo" id="old-photo" target="_blank" rel="noopener"><img id="old" width="1080" height="2400"></a></figure>
+<figure class="panel new"><figcaption>改版预览<a id="lookup-more" hidden href="previews/lookup-more-review-20261208.png" target="_blank" rel="noopener">更多菜单展开图 ↗</a><a id="new-full" target="_blank" rel="noopener">打开大图 ↗</a></figcaption><a class="photo" id="new-photo" target="_blank" rel="noopener"><img id="new" width="1080" height="2400"></a></figure></div></main>
+<script>
+const pages=[{"id":"resources","title":"浏览阅读资源","group":"书架","route":"书架 › 浏览阅读资源"},{"id":"packs","title":"管理资源包","group":"设置","route":"设置 › 存储与资源包 › 管理资源包"},{"id":"sync","title":"云同步登录","group":"设置","route":"设置 › 云同步"},{"id":"sync-details","title":"同步明细","group":"设置","route":"设置 › 云同步 › 同步明细"},{"id":"translation-enabled","title":"查词与翻译","group":"设置","route":"设置 › 查词与翻译"},{"id":"providers","title":"服务商管理","group":"设置","route":"设置 › 查词与翻译 › 服务商管理"},{"id":"roles-enabled","title":"本书角色与配音","group":"书架","route":"书架 › 角色"},{"id":"reader-settings","title":"阅读排版","group":"阅读","route":"阅读 › Aa"},{"id":"book-translation","title":"添加中文译本","group":"书架","route":"书架 › 加译本"},{"id":"audio-chapters","title":"选择听书章节","group":"书架","route":"书架 › 本书听书 › 选择章节"},{"id":"book-audio","title":"本书听书","group":"书架","route":"书架 › 本书听书"},{"id":"lookup","title":"点词释义","group":"阅读","route":"阅读 › 点按单词"}];
+const select=document.getElementById('screen'), count=document.getElementById('count');
+function addOptions(label,list) {const group=document.createElement('optgroup');group.label=label;for(const page of list){group.append(new Option(page.title,page.id));}select.add(group);}
+addOptions('本次重绘',pages.slice(0,10));addOptions('此前预览',pages.slice(10));
+function setImage(key,url,alt){const img=document.getElementById(key);img.src=url;img.alt=alt;document.getElementById(key+'-full').href=url;document.getElementById(key+'-photo').href=url;}
+function show(){let index=pages.findIndex(page=>page.id===location.hash.slice(1));if(index<0)index=0;const page=pages[index];select.value=page.id;document.getElementById('lookup-more').hidden=page.id!=='lookup';count.value=(index+1)+' / '+pages.length;document.getElementById('pagepath').textContent=page.route;document.title=page.title+' · Android 界面改版对照';setImage('old','originals/'+page.id+'.png',page.title+'，原界面');setImage('new','previews/'+page.id+'-review-20261208.png',page.title+'，改版预览');}
+function move(step){const index=pages.findIndex(p=>p.id===select.value);location.hash=pages[(index+step+pages.length)%pages.length].id;}
+select.addEventListener('change',()=>{location.hash=select.value});document.getElementById('prev').addEventListener('click',()=>move(-1));document.getElementById('next').addEventListener('click',()=>move(1));window.addEventListener('hashchange',show);show();
+</script></html>

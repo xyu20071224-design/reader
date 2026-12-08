@@ -28,6 +28,11 @@ $runner = 'com.linguareader.app.verify.test/androidx.test.runner.AndroidJUnitRun
 & $adb -s emulator-5580 shell am instrument -w -e class $suite -e dictionaryPhase live -e dictionaryExpectedBytes 10352076 -e dictionaryExpectedSha256 4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea $runner
 ```
 
+## 2026-12-08 Android 界面改版设计稿
+
+- [离线对照页](docs/ui-review/2026-12-08/index.html)包含 12 组界面，可在「点词释义」中另外打开「更多」菜单展开图。原界面来自 Android 35 上的 `f49bbdc`，对应的改版为静态设计预览。
+- 用 PowerShell `Get-FileHash -Algorithm SHA256` 比对 25 张 PNG 与交付原件，全部一致。用 Edge 无界面模式逐页解码图片，25 张均为 1080 × 2400。已检查上一张、下一张、原图链接及 390 像素宽视口的纵向布局。
+
 ## 2026-12-03 Android 与桌面二级菜单
 
 - 从项目自带 Android SDK 的 `lr35` 配置建立独立 AVD，API 35，1080 × 2400，420 dpi。应用和测试包均以 `adb -s emulator-5586 install -r` 安装。通过同一序列号执行 `shell am instrument -w -e class … com.linguareader.app.test/androidx.test.runner.AndroidJUnitRunner`，关闭临时设备的系统过渡动画后 12/12 通过。
