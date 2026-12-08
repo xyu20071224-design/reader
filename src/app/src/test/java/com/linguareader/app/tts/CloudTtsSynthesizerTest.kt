@@ -168,7 +168,13 @@ class CloudTtsSynthesizerTest {
             parentFile?.mkdirs()
             writeText("fake-mp3")
         }
+        val backend = RecordingBackend()
         val sha = com.linguareader.shared.importer.ImportSupport.sha256(payload)
+        ChapterAudioEvidence.record(payload, ChapterAudioEvidence.identity(payload.parentFile!!.name, "default",
+            "Hello.", backend.synthesisConfiguration("default")))
+        val proof = File(payload.parentFile, payload.name + ".proof")
+        val proofSha = ChapterAudioEvidence.checksum(proof)
+        val tree = mapOf("audio/$relative" to sha, "audio/$relative.proof" to proofSha)
         val manifest = JSONObject()
             .put("packId", "synth-pack").put("type", "audio").put("version", "1.0.0")
             .put("nameZh", "音频包").put("schemaVersion", 1).put("minAppVersion", 0)
@@ -177,7 +183,7 @@ class CloudTtsSynthesizerTest {
                 JSONArray().put(
                     JSONObject().put("path", "audio/$relative").put("sha256", sha)
                         .put("bytes", payload.length())
-                )
+                ).put(JSONObject().put("path", "audio/$relative.proof").put("sha256", proofSha).put("bytes", proof.length()))
             )
             .put(
                 "audio",
@@ -186,8 +192,8 @@ class CloudTtsSynthesizerTest {
                     .put(
                         "chapters",
                         JSONArray().put(
-                            JSONObject().put("index", 0).put("files", 1)
-                                .put("treeSha256", PackHasher.treeSha256("audio/0", mapOf("audio/$relative" to sha)))
+                            JSONObject().put("index", 0).put("files", 2)
+                                .put("treeSha256", PackHasher.treeSha256("audio/0", tree))
                         )
                     )
             )
@@ -199,10 +205,12 @@ class CloudTtsSynthesizerTest {
             out.putNextEntry(ZipEntry("audio/$relative"))
             out.write(payload.readBytes())
             out.closeEntry()
+            out.putNextEntry(ZipEntry("audio/$relative.proof"))
+            out.write(proof.readBytes())
+            out.closeEntry()
         }
         PackRepository(context, appVersionCode = 15).install(Uri.fromFile(zip))
 
-        val backend = RecordingBackend()
         val synth = CloudTtsSynthesizer(context, backend, RecordingListener())
         val chapter = TtsChapter(0, "Chapter", listOf("Hello. Goodbye."))
         val book = com.linguareader.shared.data.Book(
@@ -229,6 +237,13 @@ class CloudTtsSynthesizerTest {
         // 包里没有的句子：照常合成
         assertEquals(true, synth.generateOne(book, chapter, unpacked))
         assertEquals(1, backend.synthesizeCalls)
+
+        val saved = SavedTtsChapterStore(context) { true }
+        assertTrue(saved.save(book, chapter, backend, engineTag, { "default" }, 0).ready)
+        assertEquals(1, backend.synthesizeCalls, "Both installed and ordinary audio have matching provenance")
+        val changed = chapter.copy(blocks = listOf("Changed. Goodbye."))
+        assertTrue(saved.save(book, changed, backend, engineTag, { "default" }, 0).ready)
+        assertEquals(2, backend.synthesizeCalls, "A changed sentence at the same coordinates must be synthesized")
 
         synth.shutdown()
     }

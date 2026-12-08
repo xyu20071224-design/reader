@@ -429,6 +429,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun onLibraryProfileChanged() {
+        com.linguareader.app.tts.OfflineChapterAudio.get(getApplication()).refresh()
         libraryGeneration++
         storageReportDir = null
         mutablePackReaderTarget.value = null
@@ -1054,6 +1055,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // 本类只剩这一个取消入口——**不要**因为这里看着像多余的清理就删掉它。
             // 新增任何「按书挂后台任务」的机制时，也要在这里补上对应的取消。
             translationCoordinator.cancelForBookDeletion(book)
+            com.linguareader.app.tts.OfflineChapterAudio.get(getApplication()).beforeBookDeletion(book)
             // 单处清理失败（文件被占用、目录权限异常）不该中断其余清理 ——
             // 半清理的残留比一次报错更难查。失败的项留给孤儿对账兜底（方案 D1.7）。
             val result = try {
@@ -1067,6 +1069,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 return@launch
             }
+            com.linguareader.app.tts.OfflineChapterAudio.get(getApplication()).refresh()
             if (!result.isComplete) {
                 android.util.Log.w("AppViewModel", "删书残留：${result.failedStoreIds.joinToString()}（书 ${book.id}）")
             }

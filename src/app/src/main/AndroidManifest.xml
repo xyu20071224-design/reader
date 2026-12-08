@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 复习提醒是单次闹钟，重启会被系统清空；靠它在开机后重排（D3.2）。
          ColorOS 等 ROM 的自启限制可能直接拦掉这条广播 —— 那时仍由「打开 App 时
@@ -55,6 +56,10 @@
             android:name=".tts.TtsPlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <service
+            android:name=".tts.ChapterAudioDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- 自动更新：共享下载好的 APK 给系统安装器。authority 用 applicationId 占位，
              verify 并存包（applicationId 加 .verify）天然各用各的。 -->
         <provider

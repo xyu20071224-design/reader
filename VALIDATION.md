@@ -4282,3 +4282,15 @@ Windows 完整 Android JVM 共 973 项，956 通过、15 失败、2 跳过。同
 与最新设置导航主线 4f8506e 整合后，功能提交 61fd543 的本机定向 Android JVM 共 150 项、完整桌面 JVM 共 105 项，全部通过。Android Lint 为 0 错误、120 警告。在 lr35pack5592（API 35）用 adb -s emulator-5592 运行 11 项设备验收：资源发现与下载源设置往返、离线续听、SQLite 恢复、安装预览及试查、3 项音色回退、下载源选择、真实 ECDICT 安装与取消重装、强制停止后的离线查词，以及真实网络中断后的续传。续传保留 1,097,372 字节，重新连接后的首次进度为 1,105,169 字节，最终摘要与目录一致。
 
 [整合版 Linux 全量 JVM、Android Lint、发布工具](https://github.com/xyu20071224-design/reader/actions/runs/46949592230) 均通过。三平台附加构建首轮的 Windows 任务有一项旧版阅读位置恢复测试超过 Node 进程五秒时限；主线 4f8506e 的同一项也以相同的异常失败，本机完整桌面套件复查为 105/105。[整合版三平台检查](https://github.com/xyu20071224-design/reader/actions/runs/46949592217) · [同期主线 Windows 日志](https://github.com/xyu20071224-design/reader/actions/runs/46949652172/job/143707406081)
+
+## 2026-12-08 · Android 指定章节离线听书
+
+**用户操作。** 阅读器目录中的「选择章节缓存」可勾选不相邻的章；听书栏可直接「缓存本章音频」，存储页的「离线章节音频」按书管理。「可离线播放」表示整章音频已通过校验。新建缓存需要用户已启用的云端或自建语音服务。
+
+**Android 35 设备验收。** 使用 lr35 的独立临时 AVD，所有安装、网络切换、重启和测试命令均指向 `adb -s emulator-5586`。并存验证包使用 `-PverifyBuild` 构建。测试类为 `com.linguareader.app.TtsSelectedChaptersDeviceTest`，参数 `ttsSelectedPhase` 依次使用 `cache`、`full` 和 `offline`。第一阶段需要全新的验证包数据，后两个阶段保留缓存，关闭 Wi-Fi 和移动数据并重启后执行。设备测试使用受控 HTTP 服务生成每段 2 秒的 WAV 音频。
+
+- 停在第 2 章时只勾选第 5、8、9 章。第 8 章第二段首次请求返回 HTTP 503，另两章仍完成。手动重试后，三章均为 3/3 段、每章 192,132 字节。服务共收到 10 次合成请求，其中 9 次成功，重试复用了第 8 章已完成的第一段。没有请求未选章节。[设备选章截图](docs/validation/tts-selected-chapters-android35.png)
+- Windows 上的 `:app:testDebugUnitTest --tests 'com.linguareader.app.tts.*'` 共 267 项，全部通过。共享模块的 `TtsPlaybackEngineTest` 共 31 项，全部通过。覆盖续传、已缓存音色、相同大小的文件损坏、配额不足保留旧版、普通缓存清理、并发合成去重、账户切换和同书重新导入。
+- `:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 构建成功。已核对 Lint 报告，0 错误、126 警告。
+- 重启后系统无活动网络。从目录播放第 5 章，Android 音频流活跃，暂停、继续和跳句均有效。进入未缓存的第 6 章时播放器暂停，界面显示缺少离线音频。第 9 章三段音频自然连续播放，实测 6.938 秒，首句、第二句、末句和播毕状态均有记录。两项离线播放测试到合成端点的请求数均为 0。删除第 5 章后，第 8、9 章仍保留。
+- Windows 全量 `:shared:test` 共 1,093 项，1,070 通过、7 失败、16 跳过。4 项与符号链接权限及仓库内临时目录有关，另 3 项在启动 `python3` 时出错。相同环境下复查基线文件树，复现了前 4 项和 Python 启动错误；触发 Python 错误的用例随运行变化。功能提交的 [Linux 全量 JVM 检查](https://github.com/xyu20071224-design/reader/pull/15/checks) 通过。设备使用受控音频服务，本次未调用付费语音供应商。
