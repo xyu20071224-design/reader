@@ -31,6 +31,8 @@ import com.linguareader.app.data.StoreUsage
 import com.linguareader.app.data.ContextualDictionaryEntry
 import com.linguareader.app.data.DictionaryLookupResult
 import com.linguareader.app.data.DictionaryRepository
+import com.linguareader.app.data.ReaderDictionarySource
+import com.linguareader.app.data.ReaderDictionaryResult
 import com.linguareader.app.data.Greeting
 import com.linguareader.app.data.LaunchPromptPolicy
 import com.linguareader.app.data.asPreferencesStore
@@ -1471,8 +1473,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    suspend fun lookup(lookup: WordLookup): DictionaryLookupResult {
-        val result = dictionary.lookup(lookup)
+    /** Snapshot all installed choices; a one-off reader comparison never changes activeDictionary. */
+    internal suspend fun readerDictionaries(): List<ReaderDictionarySource> = withContext(Dispatchers.IO) {
+        buildList {
+            add(ReaderDictionarySource(null, string(R.string.packs_dictionary_builtin_name),
+                provenance = "ECDICT", license = "MIT License"))
+            packs.registry().ofType(com.linguareader.shared.packs.PackType.DICTIONARY).forEach { pack ->
+                pack.dictionaryFile(packs.packsRoot)?.let { file ->
+                    val payload = pack.manifest.payload as com.linguareader.shared.packs.PackPayload.Dictionary
+                    val name = if (java.util.Locale.getDefault().language.startsWith("zh"))
+                        pack.nameZh.ifBlank { pack.nameEn } else pack.nameEn.ifBlank { pack.nameZh }
+                    add(ReaderDictionarySource(pack.packId, name, file, payload.source, payload.license))
+                }
+            }
+        }
+    }
+
+    internal suspend fun lookupInReaderDictionary(
+        lookup: WordLookup,
+        source: ReaderDictionarySource
+    ): ReaderDictionaryResult = withContext(Dispatchers.IO) {
+        // Re-resolve on each request: a pack may have been replaced/uninstalled while its button was visible.
+        val current = readerDictionaries().firstOrNull { it.packId == source.packId }
+            ?: throw java.io.IOException("Selected dictionary is no longer installed")
+        val trial = DictionaryRepository(getApplication(), current)
+        try { ReaderDictionaryResult(trial.lookup(lookup), current) }
+        finally { trial.invalidate() }
+    }
+
+    internal suspend fun lookupForReader(lookup: WordLookup): ReaderDictionaryResult {
+        val choices = readerDictionaries()
+        val opened = dictionary.lookupWithFile(lookup)
+        val source = (choices + readerDictionaries()).firstOrNull { it.file == opened.packFile }
+            ?: ReaderDictionarySource(opened.packFile?.absolutePath, opened.packFile?.nameWithoutExtension
+                ?: string(R.string.packs_dictionary_builtin_name), opened.packFile, "", "")
+        rememberLookupSurfaces(opened.result)
+        return ReaderDictionaryResult(opened.result, source)
+    }
+
+    suspend fun lookup(lookup: WordLookup): DictionaryLookupResult = lookupForReader(lookup).result
+
+    private suspend fun rememberLookupSurfaces(result: DictionaryLookupResult) {
         try {
             val observed = vocabularyTransactions.withLock({
                 vocabulary.rememberSurfaceForms(listOfNotNull(result.wordEntry, result.entry, result.relatedPhrase))
@@ -1482,7 +1523,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         catch (_: Exception) {
             // Learning a new surface is optional; a failed write must not hide a valid dictionary result.
         }
-        return result
     }
 
     /**

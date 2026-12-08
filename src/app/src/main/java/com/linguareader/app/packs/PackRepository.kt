@@ -403,11 +403,9 @@ class PackRepository(
             val oldPack = registry().byId(manifest.packId)
             val previousDir = oldPack?.takeIf { it.dir != relative }?.root(packsRoot)
             val installed = InstalledPack(relative, System.currentTimeMillis(), manifest)
-            val next = registry().upsert(installed).let { current ->
-                if (manifest.type == PackType.DICTIONARY && current.activeDictionary == null) {
-                    current.withActiveDictionary(manifest.packId)
-                } else current
-            }
+            // Installing adds an available dictionary. Only an explicit "set as default"
+            // changes activeDictionary; null deliberately means the bundled ECDICT.
+            val next = registry().upsert(installed)
             // Prepare registry bytes before replacing any live payload. No direct-write fallback.
             val prepared = prepareRegistry(next)
             var movedNew = false

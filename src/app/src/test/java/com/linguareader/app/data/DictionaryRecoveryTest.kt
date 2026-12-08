@@ -10,6 +10,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -75,6 +76,11 @@ class DictionaryRecoveryTest {
         val original = pack.readBytes()
         repository = DictionaryRepository(context) { pack }
         assertHorse()
+        runBlocking {
+            assertNull("A bundled fallback must carry the bundled source identity", repository.lookupWithFile(
+                WordLookup("horse", "horse", "horse", 0, 0f, 0f)
+            ).packFile)
+        }
         assertTrue(original.contentEquals(pack.readBytes()))
     }
 

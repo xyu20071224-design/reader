@@ -507,7 +507,7 @@
     <string name="packs_bundle_members">Bundles %1$d member packs</string>
     <string name="packs_section_voice">Voice packs</string>
     <string name="packs_active">In use</string>
-    <string name="packs_set_active">Use this</string>
+    <string name="packs_set_active">Set as default</string>
     <string name="packs_restore_builtin">Use built-in</string>
     <string name="packs_uninstall">Uninstall</string>
     <string name="packs_verify">Verify</string>
@@ -524,7 +524,7 @@
     <string name="packs_switch_failed_title">Switch failed</string>
     <string name="packs_dictionary_activated">Switched to dictionary pack \"%1$s\"</string>
     <string name="packs_dictionary_restored">Restored the built-in dictionary</string>
-    <string name="packs_dictionary_builtin_name">built-in dictionary</string>
+    <string name="packs_dictionary_builtin_name">Bundled ECDICT</string>
     <string name="packs_dictionary_words">%1$d entries</string>
     <string name="packs_dictionary_words_unknown">entry count unknown</string>
     <string name="packs_audio_book_missing">Book is no longer in the library</string>
@@ -651,7 +651,7 @@
     <string name="reader_no_senses">No Chinese meaning for this entry yet.</string>
     <string name="reader_word_not_found">Not in the offline dictionary.</string>
     <string name="reader_current_context">Current context</string>
-    <string name="reader_dict_source">Meanings from ECDICT (MIT License). Phrase matching, lemmatization, and sense ordering all happen on this device.</string>
+    <string name="reader_dict_source">Meanings from %1$s. Phrase matching, lemmatization, and sense ordering all happen on this device.</string>
     <string name="reader_scroll_end_hint">End of chapter · swipe or tap for the next one</string>
     <string name="reader_scroll_start_hint">Start of chapter · swipe or tap for the previous one</string>
     <plurals name="reader_review_badge">
@@ -1015,4 +1015,10 @@
     <string name="pdf_original_unmapped">This book has no source-page positions yet. Browse the pages here or import it again to update its positions.</string>
     <string name="pdf_previous_original">Previous original PDF page</string>
     <string name="pdf_next_original">Next original PDF page</string>
+    <string name="reader_other_dictionary_expand">View another dictionary</string>
+    <string name="reader_dictionary_attribution">Source and license</string>
+    <string name="reader_other_dictionary_collapse">Hide another dictionary</string>
+    <string name="reader_other_dictionary_choose">Choose a comparison dictionary (does not change your default)</string>
+    <string name="reader_other_dictionary_install">No comparison dictionary is installed. Download or import one in the resource pack center, then return to compare meanings in this sentence.</string>
+    <string name="reader_other_dictionary_failed">This dictionary could not be queried. Check it in the resource pack center or choose another.</string>
 </resources>
