@@ -71,6 +71,9 @@ class TtsPlaybackService : Service() {
     private val extractor = TtsTextExtractor()
     // Cloud playback may refine its cached speaker tags. Offline coverage uses the local parser.
     private val offlineExtractor = TtsTextExtractor()
+    private data class OfflineChapter(val generation: Int, val bookId: String, val index: Int, val recording: SavedTtsChapterAudio?)
+    private val offlineMutex = Mutex()
+    private var offlineChapter: OfflineChapter? = null
     private val repository by lazy { LibraryRepository(applicationContext) }
     private val profiles by lazy { SyncProfiles.forFiles(filesDir) }
     private val voicePacks by lazy { com.linguareader.app.packs.PackRepository(applicationContext) }
@@ -133,7 +136,8 @@ class TtsPlaybackService : Service() {
             },
             chapterLoader = ::loadChapterForPlayback,
             hasOfflineAudio = { id -> voicePacks.registry().hasCurrentAudio(id) },
-            offlineSynthesizerFactory = { listener -> OfflinePackSynthesizer(voicePacks, listener) },
+            offlineSynthesizerFactory = ::offlinePlayer,
+            hasSavedChapter = { id, index -> OfflineChapterAudio.get(this).hasPublished(id, index) },
             isSystemEngine = { it is SystemTtsSynthesizer },
             // BUG-001: the engine's last resort — a real system engine, never
             // the settings factory (which would recreate the broken cloud one).
@@ -297,7 +301,9 @@ class TtsPlaybackService : Service() {
     private suspend fun loadChapterForPlayback(book: Book, index: Int): TtsChapter =
         withContext(Dispatchers.IO) {
             chapterVoiceMutex.withLock {
-                if (engine.usesOfflineVoices) return@withLock offlineExtractor.chapter(book, index)
+                if (engine.usesOfflineVoices) {
+                    return@withLock savedRecording(book, index)?.chapter ?: offlineExtractor.chapter(book, index)
+                }
                 val loaded = extractor.chapter(book, index)
                 val key = Triple(book.id, index, voiceSettingsVersion)
                 if (key in resolvedTagChapters) return@withLock loaded
@@ -378,25 +384,8 @@ class TtsPlaybackService : Service() {
      */
     private fun resolveVoice(bookId: String, speaker: String, text: String): String? {
         val settings = voiceSettings()
-        val language = TtsLanguage.of(text)
         val map = activeVoiceMap?.takeIf { it.bookId == bookId }
-        val voiceDefaults = if (settings.mode == TtsEngineMode.MIMO && multiVoiceRequested(settings)) {
-            val narrator = map?.narratorFor(language) ?: MultiVoiceSupport.mimoNarrators(settings).getValue(language)
-            settings.copy(
-                narratorVoice = narrator,
-                dialogueVoice = settings.dialogueVoice.ifBlank {
-                    MultiVoiceSupport.mimoDialogueVoice(language, narrator).orEmpty()
-                }
-            )
-        } else {
-            settings
-        }
-        val result = PackVoiceSelectionPolicy.resolve(
-            speaker = speaker,
-            text = text,
-            mappingVoice = map?.voiceFor(speaker, language),
-            settings = voiceDefaults
-        ) { voicePacks.packVoiceSample(it) != null }
+        val result = chapterVoiceSelection(settings, map, speaker, text) { voicePacks.packVoiceSample(it) != null }
         PackVoiceFallbackMonitor.report(result)
         return result.voiceId
     }
@@ -416,6 +405,27 @@ class TtsPlaybackService : Service() {
         tagScope.launch {
             updateVoiceMap(book, settings)
         }
+    }
+
+    private fun offlinePlayer(listener: TtsSynthesizerListener): TtsSynthesizer {
+        return OfflinePackSynthesizer(voicePacks, listener) { ref ->
+            val book = engine.currentBook
+            if (book?.id != ref.bookId || ref.chapterIndex !in book.chapters.indices || !belongsToActiveLibrary(book)) null
+            else savedRecording(book, ref.chapterIndex)?.fileFor(ref.sentenceIndex, ref.segmentIndex)
+        }
+    }
+
+    /** Resolve and verify once per chapter/play request. Its frozen voices also define the queue's segment indices. */
+    private suspend fun savedRecording(book: Book, index: Int): SavedTtsChapterAudio? = offlineMutex.withLock {
+        val generation = playGeneration
+        val previous = offlineChapter
+        if (previous != null && previous.generation == generation && previous.bookId == book.id && previous.index == index) {
+            return@withLock previous.recording
+        }
+        val stored = SavedTtsChapterStore(applicationContext)
+        val recording = if (stored.hasPublished(book.id, index)) stored.open(book.id, offlineExtractor.chapter(book, index)) else null
+        offlineChapter = OfflineChapter(generation, book.id, index, recording)
+        recording
     }
 
     private suspend fun updateVoiceMap(

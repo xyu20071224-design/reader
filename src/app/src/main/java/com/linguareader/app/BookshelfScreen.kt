@@ -446,6 +446,7 @@ internal fun BookshelfScreen(
                     )
                 }
                 ShelfSettingsPage.Storage -> StorageSheet(
+                    books = state.books,
                     report = state.storage,
                     scanning = state.storageScanning,
                     packCount = state.packs.items.size,

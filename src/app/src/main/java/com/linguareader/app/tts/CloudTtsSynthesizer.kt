@@ -26,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -392,10 +393,25 @@ class CloudTtsSynthesizer internal constructor(
         val key = file.absolutePath
         if (inflightFiles.putIfAbsent(key, true) != null) return awaitInflight(file, key)
         try {
-            if (backend.synthesize(text, voice, file).isSuccess) return true
-            // 第一次失败：退避后重试一次（同键仍在 inflight 中，不会被别的协程插进来重复合成）。
-            delay(retryDelayMs)
-            return backend.synthesize(text, voice, file).isSuccess
+            return ChapterAudioEvidence.lock(file).withLock {
+                if (file.isFile && file.length() > 0) return@withLock true
+                val identity = try {
+                    ChapterAudioEvidence.identity(file.parentFile!!.name, voice, backend.spokenText(text),
+                        backend.synthesisConfiguration(voice))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { return@withLock false }
+                val pinned = cache.pinnedPeer(file, identity)
+                if (pinned != null && ChapterAudioEvidence.verified(pinned, identity)) {
+                    writeAudioAtomically(file) { destination -> pinned.copyTo(destination, overwrite = true) }
+                } else if (backend.synthesize(text, voice, file).isFailure) {
+                    delay(retryDelayMs)
+                    if (backend.synthesize(text, voice, file).isFailure) return@withLock false
+                }
+                // An ordinary file without a provenance receipt remains playable. Only proven files
+                // may be promoted into an explicitly saved copy for this text and voice.
+                runCatching { ChapterAudioEvidence.record(file, identity) }
+                true
+            }
         } finally {
             inflightFiles.remove(key)
         }
@@ -565,18 +581,10 @@ class CloudTtsSynthesizer internal constructor(
         return sourceText(active.chapter, unit ?: parent)
     }
 
-    private fun sourceText(chapter: TtsChapter, part: TtsUtterance): String {
-        val block = chapter.blocks.getOrNull(part.blockIndex) ?: return part.text
-        if (part.offset < 0 || !block.startsWith(part.text, part.offset)) return part.text
-        return backend.sourceText(part.text, block, part.offset)
-    }
+    private fun sourceText(chapter: TtsChapter, part: TtsUtterance): String = backend.sourceFor(chapter, part)
 
-    private fun File.forSpokenText(original: String, synthesisText: String): File {
-        val spoken = backend.spokenText(synthesisText)
-        if (spoken == original) return this
-        // Keep the existing chapter/voice quota unit and leave installed audio packs untouched.
-        return resolveSibling("${nameWithoutExtension}-${CloudSynthesisIdentity.hash(spoken)}.${extension}")
-    }
+    private fun File.forSpokenText(original: String, synthesisText: String): File =
+        backend.fileForSpokenText(this, original, synthesisText)
 }
 
 /**

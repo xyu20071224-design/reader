@@ -13,6 +13,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -21,6 +25,7 @@ import com.linguareader.app.components.LinguaSheet
 import com.linguareader.app.components.LinguaTextButton
 import com.linguareader.app.components.SectionHeader
 import com.linguareader.app.data.StorageReport
+import com.linguareader.app.data.Book
 import com.linguareader.app.data.formatStorageBytes
 import com.linguareader.app.skin.LocalDesignTokens
 
@@ -50,8 +55,18 @@ internal fun StorageSheet(
     onRescan: () -> Unit,
     onCleanOrphans: () -> Unit,
     onManagePacks: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    books: List<Book> = emptyList()
 ) {
+    var managingChapters by rememberSaveable { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    if (managingChapters) {
+        OfflineAudioLibrarySheet(books, onDismiss = {
+            managingChapters = false
+            onRescan()
+        })
+        return
+    }
     LinguaSheet(
         onDismiss = onDismiss,
         // 标题由容器统一渲染（一致性 + 可访问性：title 槽之后会挂 heading 语义）。
@@ -60,7 +75,7 @@ internal fun StorageSheet(
         // 否则会 16（默认 spacing.m）+ 自带 Spacer 双倍叠加。
         contentArrangement = Arrangement.Top
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+        Column(Modifier.verticalScroll(scrollState)) {
             StorageContent(
                 report = report,
                 scanning = scanning,
@@ -70,6 +85,7 @@ internal fun StorageSheet(
                 onCleanOrphans = onCleanOrphans,
                 onManagePacks = onManagePacks
             )
+            LinguaTextButton(stringResource(R.string.offline_chapter_library), onClick = { managingChapters = true })
         }
     }
 }

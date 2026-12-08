@@ -24,7 +24,31 @@ class TtsAudioCache private constructor(private val directory: () -> File) : Boo
 
     constructor(context: Context) : this(SyncProfiles.forFiles(context.applicationContext.filesDir)::dataDir)
 
-    private val root: File get() = File(directory(), DIR_NAME)
+    internal val root: File get() = File(directory(), DIR_NAME)
+
+    internal fun savedDirectory(bookId: String, chapter: Int): File {
+        require(bookId.isNotBlank() && bookId !in setOf(".", "..") && bookId.none { it in "/\\:" } && chapter >= 0)
+        return File(File(File(root, bookId), SAVED_DIRECTORY), chapter.toString())
+    }
+
+    /** A live synthesis request may share a finished segment from a simultaneous chapter save. */
+    internal fun pinnedPeer(ordinaryFile: File, identity: String): File? {
+        val chapter = ordinaryFile.parentFile?.parentFile ?: return null
+        val book = chapter.parentFile ?: return null
+        if (book.parentFile != root || chapter.name.toIntOrNull() == null) return null
+        return File(savedDirectory(book.name, chapter.name.toInt()), "audio/$identity.mp3")
+    }
+
+    internal fun savedBytes(): Long = root.listFiles().orEmpty().sumOf { book ->
+        File(book, SAVED_DIRECTORY).walkTopDown().filter { it.isFile && it.extension == "mp3" }.sumOf(File::length)
+    }
+
+    // Explicit saves use these only under savedFilesLock. A chapter with 2,000 segments needs
+    // one inventory at start, then constant-time quota checks for its individual publications.
+    internal fun refreshSavedBytes() { savedTotals[root] = savedBytes() }
+    internal fun accountedSavedBytes(): Long = savedTotals[root] ?: savedBytes().also { savedTotals[root] = it }
+    internal fun noteSavedBytes(delta: Long) { savedTotals[root]?.let { savedTotals[root] = it + delta } }
+    internal fun invalidateSavedBytes() { savedTotals.remove(root) }
 
     /** An in-flight synthesis job keeps writing and trimming the profile where it started. */
     internal fun forCurrentProfile(): TtsAudioCache {
@@ -37,7 +61,11 @@ class TtsAudioCache private constructor(private val directory: () -> File) : Boo
     override fun storageRoots(): List<File> = listOf(root)
 
     override suspend fun deleteBookData(book: Book) {
-        File(root, book.id).deleteRecursively()
+        synchronized(savedFilesLock) {
+            savedDirectory(book.id, 0) // Validate the book path before recursive deletion.
+            File(root, book.id).deleteRecursively()
+            invalidateSavedBytes()
+        }
     }
 
     /**
@@ -138,9 +166,17 @@ class TtsAudioCache private constructor(private val directory: () -> File) : Boo
      */
     fun clearAll(): Long {
         var freed = 0L
-        root.listFiles().orEmpty().forEach { entry ->
-            val bytes = entry.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
-            if (entry.deleteRecursively()) freed += bytes
+        root.listFiles().orEmpty().forEach { book ->
+            if (book.isFile) {
+                val size = book.length()
+                if (book.delete()) freed += size
+                return@forEach
+            }
+            book.listFiles().orEmpty().filter { it.name != SAVED_DIRECTORY }.forEach { entry ->
+                val bytes = entry.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+                if (entry.deleteRecursively()) freed += bytes
+            }
+            if (book.listFiles()?.isEmpty() == true) book.delete()
         }
         return freed
     }
@@ -165,7 +201,7 @@ class TtsAudioCache private constructor(private val directory: () -> File) : Boo
     ): Long {
         if (limitBytes <= 0) return 0L
         val all = entries()
-        var total = all.sumOf { it.bytes }
+        var total = all.sumOf { it.bytes } + savedBytes()
         if (total <= limitBytes) return 0L
         // M6：整书缓存路径只保该书的「最近写入的那一章」，而不是整本。
         val effectiveProtectChapter = when {
@@ -242,6 +278,9 @@ class TtsAudioCache private constructor(private val directory: () -> File) : Boo
 
     companion object {
         const val DIR_NAME = "tts_cache"
+        internal const val SAVED_DIRECTORY = "saved_chapters"
+        internal val savedFilesLock = Any()
+        private val savedTotals = mutableMapOf<File, Long>()
 
         /** 记录「最近访问」的 0 字节标记文件名（第四轮审查 6-13）。 */
         const val ACCESS_MARKER = ".accessed"

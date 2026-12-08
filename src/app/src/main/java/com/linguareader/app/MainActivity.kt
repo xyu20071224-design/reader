@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.linguareader.app.tts.OfflineChapterAudio.get(this).refresh()
         // 系统动画缩放（开发者选项 / 无障碍「移除动画」）可能在后台被改过，回前台重算一次。
         applyUiAnimSpeed(this, storedUiAnimSpeed(this))
     }

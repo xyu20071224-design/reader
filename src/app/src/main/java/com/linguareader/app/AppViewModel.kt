@@ -31,6 +31,8 @@ import com.linguareader.app.data.StoreUsage
 import com.linguareader.app.data.ContextualDictionaryEntry
 import com.linguareader.app.data.DictionaryLookupResult
 import com.linguareader.app.data.DictionaryRepository
+import com.linguareader.app.data.ReaderDictionarySource
+import com.linguareader.app.data.ReaderDictionaryResult
 import com.linguareader.app.data.Greeting
 import com.linguareader.app.data.LaunchPromptPolicy
 import com.linguareader.app.data.asPreferencesStore
@@ -447,6 +449,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun onLibraryProfileChanged() {
+        com.linguareader.app.tts.OfflineChapterAudio.get(getApplication()).refresh()
         libraryGeneration++
         storageReportDir = null
         mutablePackReaderTarget.value = null
@@ -1072,6 +1075,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // 本类只剩这一个取消入口——**不要**因为这里看着像多余的清理就删掉它。
             // 新增任何「按书挂后台任务」的机制时，也要在这里补上对应的取消。
             translationCoordinator.cancelForBookDeletion(book)
+            com.linguareader.app.tts.OfflineChapterAudio.get(getApplication()).beforeBookDeletion(book)
             // 单处清理失败（文件被占用、目录权限异常）不该中断其余清理 ——
             // 半清理的残留比一次报错更难查。失败的项留给孤儿对账兜底（方案 D1.7）。
             val result = try {
@@ -1085,6 +1089,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 return@launch
             }
+            com.linguareader.app.tts.OfflineChapterAudio.get(getApplication()).refresh()
             if (!result.isComplete) {
                 android.util.Log.w("AppViewModel", "删书残留：${result.failedStoreIds.joinToString()}（书 ${book.id}）")
             }
@@ -1491,8 +1496,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    suspend fun lookup(lookup: WordLookup): DictionaryLookupResult {
-        val result = dictionary.lookup(lookup)
+    /** Snapshot all installed choices; a one-off reader comparison never changes activeDictionary. */
+    internal suspend fun readerDictionaries(): List<ReaderDictionarySource> = withContext(Dispatchers.IO) {
+        buildList {
+            add(ReaderDictionarySource(null, string(R.string.packs_dictionary_builtin_name),
+                provenance = "ECDICT", license = "MIT License"))
+            packs.registry().ofType(com.linguareader.shared.packs.PackType.DICTIONARY).forEach { pack ->
+                pack.dictionaryFile(packs.packsRoot)?.let { file ->
+                    val payload = pack.manifest.payload as com.linguareader.shared.packs.PackPayload.Dictionary
+                    val name = if (java.util.Locale.getDefault().language.startsWith("zh"))
+                        pack.nameZh.ifBlank { pack.nameEn } else pack.nameEn.ifBlank { pack.nameZh }
+                    add(ReaderDictionarySource(pack.packId, name, file, payload.source, payload.license))
+                }
+            }
+        }
+    }
+
+    internal suspend fun lookupInReaderDictionary(
+        lookup: WordLookup,
+        source: ReaderDictionarySource
+    ): ReaderDictionaryResult = withContext(Dispatchers.IO) {
+        // Re-resolve on each request: a pack may have been replaced/uninstalled while its button was visible.
+        val current = readerDictionaries().firstOrNull { it.packId == source.packId }
+            ?: throw java.io.IOException("Selected dictionary is no longer installed")
+        val trial = DictionaryRepository(getApplication(), current)
+        try { ReaderDictionaryResult(trial.lookup(lookup), current) }
+        finally { trial.invalidate() }
+    }
+
+    internal suspend fun lookupForReader(lookup: WordLookup): ReaderDictionaryResult {
+        val choices = readerDictionaries()
+        val opened = dictionary.lookupWithFile(lookup)
+        val source = (choices + readerDictionaries()).firstOrNull { it.file == opened.packFile }
+            ?: ReaderDictionarySource(opened.packFile?.absolutePath, opened.packFile?.nameWithoutExtension
+                ?: string(R.string.packs_dictionary_builtin_name), opened.packFile, "", "")
+        rememberLookupSurfaces(opened.result)
+        return ReaderDictionaryResult(opened.result, source)
+    }
+
+    suspend fun lookup(lookup: WordLookup): DictionaryLookupResult = lookupForReader(lookup).result
+
+    private suspend fun rememberLookupSurfaces(result: DictionaryLookupResult) {
         try {
             val observed = vocabularyTransactions.withLock({
                 vocabulary.rememberSurfaceForms(listOfNotNull(result.wordEntry, result.entry, result.relatedPhrase))
@@ -1502,7 +1546,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         catch (_: Exception) {
             // Learning a new surface is optional; a failed write must not hide a valid dictionary result.
         }
-        return result
     }
 
     /**

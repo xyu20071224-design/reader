@@ -9,6 +9,24 @@ import com.linguareader.shared.data.RawDictionaryEntry
 import com.linguareader.shared.data.replaceFileAtomically
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** A lookup keeps its actual opened file, including a bundled fallback, with its result. */
+internal data class DictionaryFileLookup(val result: DictionaryLookupResult, val packFile: File?)
+
+internal data class ReaderDictionarySource(
+    val packId: String?,
+    val name: String,
+    val file: File? = null,
+    val provenance: String = "",
+    val license: String = ""
+)
+
+internal data class ReaderDictionaryResult(val result: DictionaryLookupResult, val source: ReaderDictionarySource)
 
 /**
  * 词典仓库的 Android 壳（桌面迁移 M2 刀2 + 资源包 M1）。
@@ -25,36 +43,78 @@ import java.io.IOException
  * **活动包存在时不创建第 2 步的副本** —— 否则白占 58 MB。包文件丢失时 [packSource]
  * 返回 null，自动回退内置，查词不会因包损坏而哑掉（离线优先）。
  *
- * **线程模型**：`database` 单例缓存与 `:shared` 的 256 项词条 LRU 都非线程安全，
- * 依赖上层串行调用（既有假设，未改变）。换源必须调用 [invalidate]。
+ * **线程模型**：每个实例用 Mutex 串行执行完整语境查询，数据库和 shared LRU 不跨源共用。
+ * [invalidate] 不会关闭进行中的查询句柄；下一次查询先清理旧源，切包/替换后也会检查文件快照。
  */
-class DictionaryRepository(
+class DictionaryRepository private constructor(
     context: Context,
+    private val fallbackToBuiltIn: Boolean,
     /** 当前活动词典包的文件；null = 用内置。由 `PackRepository.dictionarySource()` 提供。 */
-    private val packSource: () -> File? = { null }
+    private val packSource: () -> File?
 ) {
+    constructor(context: Context, packSource: () -> File? = { null }) : this(context, true, packSource)
+
+    /** A comparison dictionary is strict: unavailable packages must not masquerade as ECDICT. */
+    internal constructor(context: Context, source: ReaderDictionarySource) : this(context, false, { source.file })
+
     private val appContext = context.applicationContext
     private val shared = com.linguareader.shared.data.DictionaryRepository(AndroidDictionaryDatabase())
     private var database: SQLiteDatabase? = null
+    private val lookupMutex = Mutex()
+    private val generation = AtomicLong()
+    private var openedGeneration = -1L
+    private var requestedSource: File? = null
+    private var actualPackFile: File? = null
 
     /**
      * 换源后必须调用：关掉旧句柄、丢掉旧库的词条缓存。
      *
-     * 不调用就会「切了等于没切」：旧 `SQLiteDatabase` 仍然指着旧文件，而 LRU 里
-     * 缓存的是旧词典的释义。调用方（`AppViewModel`）在切包/卸载/恢复内置后立刻调。
+     * 文件路径变化也会自动清缓存；同路径修复/替换仍需显式失效，避免继续使用旧句柄和词条。
+     * 调用方（`AppViewModel`）在安装/卸载/切换后调用，正在执行的查询保持自己的源快照。
      */
     fun invalidate() {
-        runCatching { database?.close() }
-        database = null
-        shared.clearCache()
+        generation.incrementAndGet()
+        // Never close a handle halfway through another coroutine's contextual lookup.
+        // A busy reader observes the generation and clears its cache before the next query.
+        if (lookupMutex.tryLock()) {
+            try { closeDatabase() } finally { lookupMutex.unlock() }
+        }
     }
 
     suspend fun lookup(lookup: WordLookup): DictionaryLookupResult =
-        shared.lookup(lookup)
+        lookupWithFile(lookup).result
+
+    internal suspend fun lookupWithFile(lookup: WordLookup): DictionaryFileLookup = withContext(Dispatchers.IO) {
+        lookupMutex.withLock {
+            val source = packSource()
+            val currentGeneration = generation.get()
+            if (openedGeneration != currentGeneration || requestedSource != source) {
+                closeDatabase()
+                requestedSource = source
+                openedGeneration = currentGeneration
+            }
+            DictionaryFileLookup(shared.lookup(lookup), actualPackFile)
+        }
+    }
+
+    private fun closeDatabase() {
+        runCatching { database?.close() }
+        database = null
+        actualPackFile = null
+        openedGeneration = -1L
+        shared.clearCache()
+    }
 
     private fun openDatabase(): SQLiteDatabase {
         // 包文件还在不代表词库可用：空表/缺表/损坏均回退，且不改写用户安装的包。
-        packSource()?.let { source -> openUsableDatabase(source, builtIn = false)?.let { return it } }
+        requestedSource?.let { source ->
+            openUsableDatabase(source, builtIn = false)?.let {
+                actualPackFile = source
+                return it
+            }
+            if (!fallbackToBuiltIn) throw IOException("Selected dictionary is unavailable")
+        }
+        actualPackFile = null
         val target = ensureBuiltInCopy()
         openUsableDatabase(target, builtIn = true)?.let { return it }
         // 旧落盘副本只是缓存。不能因它非零就永久复用一个查不到任何词的库。

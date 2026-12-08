@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -142,6 +143,8 @@ import com.linguareader.app.skin.LocalLanternAppearance
 import com.linguareader.app.translation.TranslationLookupResult
 import com.linguareader.app.translation.TranslationMatchLevel
 import com.linguareader.app.tts.TtsPlaybackController
+import com.linguareader.app.tts.OfflineChapterAudio
+import com.linguareader.app.tts.OfflineChapterStatus
 import com.linguareader.app.tts.TtsPlaybackState
 import com.linguareader.shared.reader.SavedWordMarks
 import kotlinx.coroutines.Job
@@ -305,6 +308,12 @@ internal fun ReaderScreen(
     val ttsState by TtsPlaybackController.state.collectAsStateWithLifecycle()
     val packVoiceFallback by TtsPlaybackController.packVoiceFallback.collectAsStateWithLifecycle()
     val ttsForThisBook = ttsState.bookId == book.id
+    val offlineAudio = OfflineChapterAudio.get(context)
+    val offlineItems by offlineAudio.items.collectAsStateWithLifecycle()
+    val offlineChapters = remember(book.id, offlineItems) {
+        offlineItems.filter { it.bookId == book.id }.associateBy { it.chapterIndex }
+    }
+    var chooseOfflineChapters by rememberSaveable(book.id) { mutableStateOf(false) }
     // 工具栏是临时浮层；正文只保留稳定的系统安全边距。
     // 显隐不改变分页高度，从而避免当前句跳页和正文闪动。
     val textTopPx = WindowInsets.statusBarsIgnoringVisibility.getTop(LocalDensity.current) / density
@@ -457,6 +466,14 @@ internal fun ReaderScreen(
         }
     }
 
+    fun playOffline(index: Int) {
+        chooseOfflineChapters = false
+        overlays = overlays.copy(contents = false, choosingStart = false)
+        controller.setChoosingStart(false)
+        if (index != position.chapter) selectChapter(index, fromTts = true)
+        offlineAudio.play(book, index)
+    }
+
     fun backFromLinkOrClose() {
         val previous = linkHistory.removeLastOrNull()
         if (previous == null) {
@@ -600,9 +617,13 @@ internal fun ReaderScreen(
             sentence = request.sentence
         ).markDictionaryLoading()
         val requestSession = lookupSession
-        val dictionary = viewModel.lookup(request)
+        val sourcedDictionary = viewModel.lookupForReader(request)
+        val dictionary = sourcedDictionary.result
+        val dictionaryChoices = viewModel.readerDictionaries()
         if (lookup != request || !lookupSession.isCurrentLookup(requestSession)) return@LaunchedEffect
-        lookupSession = lookupSession.finishDictionaryLookup(requestSession, dictionary)
+        lookupSession = lookupSession.finishDictionaryLookup(
+            requestSession, dictionary, sourcedDictionary.source, dictionaryChoices
+        )
         // 译本对照是纯本地查询，先于联网 AI 出结果。
         if (book.hasTranslation) {
             val translation = viewModel.translationLookup(book, requestChapter, request)
@@ -959,6 +980,7 @@ internal fun ReaderScreen(
             visible = ttsForThisBook && (overlays.toolbarVisible || overlays.choosingStart),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
+            val currentAudio = offlineChapters[position.chapter]
             ListeningBar(
                 state = ttsState,
                 packVoiceHint = packVoiceFallbackText(packVoiceFallback),
@@ -975,6 +997,15 @@ internal fun ReaderScreen(
                 onPrevious = { TtsPlaybackController.previous(context) },
                 onNext = { TtsPlaybackController.next(context) },
                 onStop = { TtsPlaybackController.stop(context) },
+                chapterCacheHint = currentAudio?.takeIf {
+                    it.status == OfflineChapterStatus.QUEUED || it.status == OfflineChapterStatus.RUNNING
+                }?.let { offlineChapterStatusText(it) },
+                onSaveChapter = if (remember(offlineAudio, overlays.settings) { offlineAudio.canGenerate() } && currentAudio?.canPlay != true &&
+                    currentAudio?.status !in setOf(OfflineChapterStatus.QUEUED, OfflineChapterStatus.RUNNING)) {
+                    { offlineAudio.enqueue(book, listOf(position.chapter)) }
+                } else null,
+                onPlayOffline = if (currentAudio?.canPlay == true) { { playOffline(position.chapter) } } else null,
+                onChooseOfflineChapters = { chooseOfflineChapters = true },
                 onRateChange = { TtsPlaybackController.setRate(context, it) },
                 choosingStart = overlays.choosingStart,
                 onChooseStart = {
@@ -1020,11 +1051,22 @@ internal fun ReaderScreen(
         }
     }
 
-    if (overlays.contents) {
+    LaunchedEffect(offlineAudio, book.id, overlays.contents) {
+        if (overlays.contents) offlineAudio.refresh()
+    }
+    val contentsList = key(book.id) { rememberLazyListState() }
+    if (chooseOfflineChapters) {
+        OfflineChapterAudioSheet(book, onDismiss = { chooseOfflineChapters = false }, onPlay = ::playOffline,
+            currentChapter = position.chapter)
+    } else if (overlays.contents) {
         ReaderContentsSheet(
             book = book,
             currentChapter = position.chapter,
             onOpenAudio = { overlays = overlays.copy(contents = false); onOpenResources(PackFocus.BOOK) },
+            onChooseOfflineChapters = { chooseOfflineChapters = true },
+            offlineChapters = offlineChapters,
+            onPlayOffline = ::playOffline,
+            listState = contentsList,
             onSelect = {
                 linkHistory.clear()
                 navigateTo(it, "")
@@ -1121,6 +1163,17 @@ internal fun ReaderScreen(
         val vocabularyEntry = lookupSession.vocabularyEntry(currentLookup)
         val savedId = (vocabularyEntry.matchedPhrase ?: vocabularyEntry.headword)
             .lowercase(Locale.ROOT)
+        val selectAlternateDictionary: (com.linguareader.app.data.ReaderDictionarySource) -> Unit = { source ->
+            lookupSession = lookupSession.startAlternateDictionary(source)
+            val requestSession = lookupSession
+            scope.launch {
+                val result = try {
+                    viewModel.lookupInReaderDictionary(currentLookup, source)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+                lookupSession = lookupSession.finishAlternateDictionary(requestSession, result)
+            }
+        }
         ReaderLookupSheet(
             lookup = currentLookup,
             onManageDictionary = {
@@ -1134,6 +1187,22 @@ internal fun ReaderScreen(
                 lookup = null
             },
             entry = displayedEntry,
+            dictionarySource = lookupSession.dictionarySource,
+            alternateSources = lookupSession.alternateSources,
+            alternateExpanded = lookupSession.alternateExpanded,
+            alternateSource = lookupSession.alternateSource,
+            alternateResult = lookupSession.alternateResult,
+            alternateLoading = lookupSession.alternateLoading,
+            alternateFailed = lookupSession.alternateFailed,
+            onToggleAlternate = {
+                lookupSession = if (lookupSession.alternateExpanded) lookupSession.collapseAlternateDictionary()
+                else lookupSession.expandAlternateDictionary()
+                if (lookupSession.alternateExpanded) {
+                    (lookupSession.alternateSource ?: lookupSession.alternateSources.firstOrNull())
+                        ?.let(selectAlternateDictionary)
+                }
+            },
+            onSelectAlternate = selectAlternateDictionary,
             relatedPhrase = lookupSession.relatedPhrase,
             loading = lookupSession.dictionaryLoading,
             saveStatus = lookupSession.status,

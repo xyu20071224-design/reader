@@ -1,3 +1,38 @@
+## 2026-12-08 Android 可下载英汉词典与原句释义对照
+
+- 从固定上游版本构建两次，生成了逐字节相同的 `koreader-en-zh-1.0.0.lrpack`。包为 10,352,076 字节，SHA-256 为 `4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea`，含 94,701 个词条和 230,516 条词形映射。100 个既有评估位置中，源词典给过中文释义的 85 处均保留了原释义。[构建和下载说明](deploy/packs/koreader-en-zh.md)
+- Windows 上执行 `node --test scripts/build_koreader_dictionary.test.mjs` 和 `node --test scripts/publish_packs.test.mjs`，分别通过 6 项和 15 项测试。归档测试的目录同步依赖 POSIX 语义，已在 Ubuntu 资源发布检查中验证。
+- 项目 JDK 17、Android SDK 35、`-PverifyBuild` 构建了独立应用和设备测试 APK。Windows 上执行 `:app:testDebugUnitTest`，分别指定 DictionaryComparisonTest、DictionaryRecoveryTest、PackRepositoryTest、PackViewModelTest 和 ReaderAlternateDictionaryTest，50/50 通过。本地 `:app:lintDebug` 为 0 个错误、121 条警告。
+- 初版在 Windows 全量执行时遇到工作目录写入、符号链接和测试进程等待等问题。修正三个 Android 单元测试后，提交 `5ff5dba` 的 Ubuntu 全量报告为 Android 991 项、跳过 26 项，共享模块 1,091 项、跳过 8 项，两个模块均为 0 失败。该提交的 JVM、Android Lint、资源发布工具和三平台桌面构建均通过。[push CI](https://github.com/xyu20071224-design/reader/actions/runs/47979931336) · [PR CI](https://github.com/xyu20071224-design/reader/actions/runs/47979938328)
+- Android 35 设备测试从项目 `lr35` 复制独立 AVD，所有安装和测试命令均使用 `adb -s emulator-5580`。原文点击同时验证 pointerdown、pointerup、段落及句内偏移和面板标题。进入对照后，用触摸及滑动检查屏幕上的词义。六例均保持默认 ECDICT。另验证切换默认后可对照内置词典，备用源损坏时能看到失败提示、进入管理并恢复。[设备用例](src/app/src/androidTest/java/com/linguareader/app/ReaderAlternateDictionaryAcceptanceTest.kt) · [冻结原句](src/app/src/androidTest/assets/dictionary-alternatives-six.json)
+
+| 原文点击 | 备用词典里实际可读的释义 |
+| --- | --- |
+| made | 做出 |
+| evening | 傍晚、晚上。上游索引会转到 even，第一条仍有歧义。[屏幕实拍](docs/validation/dictionary-comparison-android35.png) |
+| remember | 记得 |
+| restless | 不安于现状 |
+| placed | 安置 |
+| field | 田野 |
+
+关闭 Wi‑Fi 和移动数据、重启同一台模拟器后，确认 `BOOT_COMPLETED=1`、`Active default network: none`。关闭系统蓝牙错误弹窗并恢复阅读器焦点后，在该离线状态执行 `dictionaryPhase=restart`，六个原句在 49.788 秒内全部通过。随后向现有 v2.3.5 Release 添加词典；匿名获取最新 Release 的目录和附件均正常，公开下载为 10,352,076 字节且 SHA-256 与本地构建完全一致。[公开词典附件](https://github.com/xyu20071224-design/reader/releases/download/v2.3.5/koreader-en-zh-1.0.0.lrpack)
+
+资源中心的“设为当前”和“恢复内置”两个按钮都经触屏验证，注册表随选择切换。离线时对 GitHub 的 HTTPS 请求返回 `UnknownHostException`。恢复网络后，在已卸载测试词典的同一设备点开 GitHub 目录，点击下载和预览，核对包清单 ID 和版本，再对设备实际收到的文件独立校验大小与完整摘要。点击确认安装后，已安装包通过完整性校验，默认仍为 ECDICT。
+
+公开下载验收使用独立 `-PverifyBuild` 应用。准备已安装应用和测试 APK、尚未安装这本词典的测试 AVD 后，可运行：
+
+```powershell
+$adb = 'C:\Users\nagisa\work\reader\toolchain\android-sdk\platform-tools\adb.exe'
+$suite = 'com.linguareader.app.ReaderAlternateDictionaryAcceptanceTest#realArchiveReaderComparisonAndOfflineRestart'
+$runner = 'com.linguareader.app.verify.test/androidx.test.runner.AndroidJUnitRunner'
+& $adb -s emulator-5580 shell am instrument -w -e class $suite -e dictionaryPhase live -e dictionaryExpectedBytes 10352076 -e dictionaryExpectedSha256 4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea $runner
+```
+
+## 2026-12-08 Android 界面改版设计稿
+
+- [离线对照页](docs/ui-review/2026-12-08/index.html)包含 12 组界面，可在「点词释义」中另外打开「更多」菜单展开图。原界面来自 Android 35 上的 `f49bbdc`，对应的改版为静态设计预览。
+- 用 PowerShell `Get-FileHash -Algorithm SHA256` 比对 25 张 PNG 与交付原件，全部一致。用 Edge 无界面模式逐页解码图片，25 张均为 1080 × 2400。已检查上一张、下一张、原图链接及 390 像素宽视口的纵向布局。
+
 ## 2026-12-03 Android 与桌面二级菜单
 
 - 从项目自带 Android SDK 的 `lr35` 配置建立独立 AVD，API 35，1080 × 2400，420 dpi。应用和测试包均以 `adb -s emulator-5586 install -r` 安装。通过同一序列号执行 `shell am instrument -w -e class … com.linguareader.app.test/androidx.test.runner.AndroidJUnitRunner`，关闭临时设备的系统过渡动画后 12/12 通过。
@@ -4741,3 +4776,15 @@ Android 书架的齿轮进入 AI 中心，外观、云同步和存储各用独�
 单本书的术语、角色配音、译本归入该书菜单，并显示书名。正在听的这一次需要的播放、暂停、起读位置和调速留在播放器。桌面听书页优先显示选书与播放，服务地址、Token 和默认音色收进“语音设置”。AI 中心与阅读页已复用同一套朗读设置，可沿用同一实现并传入当前书上下文。[AI 中心](src/app/src/main/java/com/linguareader/app/AiDrawerSheet.kt) · [听书设置](src/app/src/main/java/com/linguareader/app/ListeningSettingsSheet.kt) · [桌面听书页](src/desktopApp/src/main/kotlin/com/linguareader/desktop/ListeningPane.kt)
 
 验收时从用户表述出发做三件事：从设置首页找到并更改所有书的默认音色；从当前书只改该书某个角色的声音；从书页调整阅读主题后回到设置首页看到同一选项。再独立核对一次“仅手动”在更换复习频率后仍然有效。
+
+## 2026-12-08 · Android 指定章节离线听书
+
+**用户操作。** 阅读器目录中的「选择章节缓存」可勾选不相邻的章；听书栏可直接「缓存本章音频」，存储页的「离线章节音频」按书管理。「可离线播放」表示整章音频已通过校验。新建缓存需要用户已启用的云端或自建语音服务。
+
+**Android 35 设备验收。** 使用 lr35 的独立临时 AVD，所有安装、网络切换、重启和测试命令均指向 `adb -s emulator-5586`。并存验证包使用 `-PverifyBuild` 构建。测试类为 `com.linguareader.app.TtsSelectedChaptersDeviceTest`，参数 `ttsSelectedPhase` 依次使用 `cache`、`full` 和 `offline`。第一阶段需要全新的验证包数据，后两个阶段保留缓存，关闭 Wi-Fi 和移动数据并重启后执行。设备测试使用受控 HTTP 服务生成每段 2 秒的 WAV 音频。
+
+- 停在第 2 章时只勾选第 5、8、9 章。第 8 章第二段首次请求返回 HTTP 503，另两章仍完成。手动重试后，三章均为 3/3 段、每章 192,132 字节。服务共收到 10 次合成请求，其中 9 次成功，重试复用了第 8 章已完成的第一段。没有请求未选章节。[设备选章截图](docs/validation/tts-selected-chapters-android35.png)
+- Windows 上的 `:app:testDebugUnitTest --tests 'com.linguareader.app.tts.*'` 共 267 项，全部通过。共享模块的 `TtsPlaybackEngineTest` 共 31 项，全部通过。覆盖续传、已缓存音色、相同大小的文件损坏、配额不足保留旧版、普通缓存清理、并发合成去重、账户切换和同书重新导入。
+- `:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 构建成功。已核对 Lint 报告，0 错误、126 警告。
+- 重启后系统无活动网络。从目录播放第 5 章，Android 音频流活跃，暂停、继续和跳句均有效。进入未缓存的第 6 章时播放器暂停，界面显示缺少离线音频。第 9 章三段音频自然连续播放，实测 6.938 秒，首句、第二句、末句和播毕状态均有记录。两项离线播放测试到合成端点的请求数均为 0。删除第 5 章后，第 8、9 章仍保留。
+- Windows 全量 `:shared:test` 共 1,093 项，1,070 通过、7 失败、16 跳过。4 项与符号链接权限及仓库内临时目录有关，另 3 项在启动 `python3` 时出错。相同环境下复查基线文件树，复现了前 4 项和 Python 启动错误；触发 Python 错误的用例随运行变化。功能提交的 [Linux 全量 JVM 检查](https://github.com/xyu20071224-design/reader/pull/15/checks) 通过。设备使用受控音频服务，本次未调用付费语音供应商。

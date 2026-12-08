@@ -213,6 +213,86 @@ class TtsPlaybackEngineTest {
     }
 
     @Test
+    fun ordinaryPlaybackUsesSavedAudioOnlyForTheMatchingBookAndChapter() = runTest {
+        val offline = mutableListOf<FakeTtsSynthesizer>()
+        val configured = mutableListOf<FakeCloudTtsSynthesizer>()
+        val engine = TtsPlaybackEngine(
+            synthesizerFactory = { FakeCloudTtsSynthesizer(it).also(configured::add) },
+            chapterLoader = { book, index -> chapter("${book.id} chapter $index.", chapterIndex = index) },
+            isSystemEngine = { false },
+            onChapterRequest = {}, onBookSwitched = {}, onProgressSave = { _, _, _ -> }, onState = {},
+            dispatcher = StandardTestDispatcher(testScheduler),
+            hasSavedChapter = { id, index -> id == "b1" && index == 1 },
+            offlineSynthesizerFactory = { FakeTtsSynthesizer(it).also(offline::add) }
+        )
+        try {
+            val selected = book(chapterCount = 3)
+            engine.startStandby(selected, 1)
+            engine.startPlayback(selected, 1, 0)
+            testScheduler.advanceUntilIdle()
+            assertEquals("b1 chapter 1.", offline.single().spoken.single().text)
+            assertTrue(configured.isEmpty())
+
+            // Ordinary listening crosses into an unsaved chapter using the configured voice.
+            offline.single().emitDone(offline.single().spoken.single().utteranceId)
+            testScheduler.advanceUntilIdle()
+            assertEquals("b1 chapter 2.", configured.single().spoken.single().text)
+            assertEquals(1, configured.single().prepareCalls)
+
+            engine.startPlayback(book(id = "b2", chapterCount = 3), 1, 0)
+            testScheduler.advanceUntilIdle()
+            assertEquals("b2 chapter 1.", configured.last().spoken.last().text)
+            assertEquals(1, offline.single().spoken.size)
+        } finally {
+            engine.shutdown()
+        }
+    }
+
+    @Test
+    fun explicitOfflinePlaybackPausesWhenTheNextChapterIsMissingWithoutStartingAnotherVoice() = runTest {
+        val played = mutableListOf<String>()
+        val progress = mutableListOf<Pair<Int, Int>>()
+        var state = TtsPlaybackState()
+        var configuredStarts = 0
+        var fallbackStarts = 0
+        val engine = TtsPlaybackEngine(
+            synthesizerFactory = { configuredStarts++; FakeCloudTtsSynthesizer(it) },
+            fallbackSynthesizerFactory = { fallbackStarts++; FakeTtsSynthesizer(it) },
+            chapterLoader = { _, index ->
+                if (index == 0) chapter("First.", "Last saved.")
+                else chapter("Missing.", chapterIndex = index)
+            },
+            hasSavedChapter = { _, index -> index == 0 },
+            offlineSynthesizerFactory = { listener ->
+                object : TtsSynthesizer by FakeTtsSynthesizer(listener) {
+                    override fun speakUtterance(utterance: TtsUtterance, rate: Float, utteranceId: String, voice: String?) {
+                        if (utterance.text == "Missing.") listener.onError(utteranceId)
+                        else {
+                            played += utterance.text
+                            listener.onDone(utteranceId)
+                        }
+                    }
+                }
+            },
+            isSystemEngine = { false },
+            onChapterRequest = {}, onBookSwitched = {}, onProgressSave = { _, c, s -> progress += c to s },
+            onState = { state = it }, dispatcher = StandardTestDispatcher(testScheduler)
+        )
+        try {
+            engine.startPlayback(book(chapterCount = 2), 0, 1, offlineOnly = true)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("Last saved."), played)
+            assertEquals(1 to 0, progress.last())
+            assertTrue(state.offlineAudioMissing)
+            assertFalse(state.isPlaying)
+            assertEquals(0, configuredStarts)
+            assertEquals(0, fallbackStarts)
+        } finally {
+            engine.shutdown()
+        }
+    }
+
+    @Test
     fun playsFirstSentenceAndHighlights() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val h = plainHarness(dispatcher, { _, _ -> chapter("Hello.", "World.") })

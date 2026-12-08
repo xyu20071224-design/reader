@@ -404,6 +404,14 @@ internal class SentenceTranslationCache(private val capacity: Int = 64) {
  */
 internal data class ReaderLookupSession(
     val dictionaryResult: com.linguareader.app.data.DictionaryLookupResult? = null,
+    val dictionarySource: com.linguareader.app.data.ReaderDictionarySource? = null,
+    val alternateSources: List<com.linguareader.app.data.ReaderDictionarySource> = emptyList(),
+    val alternateExpanded: Boolean = false,
+    val alternateSource: com.linguareader.app.data.ReaderDictionarySource? = null,
+    val alternateResult: com.linguareader.app.data.DictionaryLookupResult? = null,
+    val alternateLoading: Boolean = false,
+    val alternateFailed: Boolean = false,
+    private val alternateRequestToken: Any? = null,
     val dictionaryLoading: Boolean = false,
     val showingRelatedPhrase: Boolean = false,
     val showingWordEntry: Boolean = false,
@@ -427,6 +435,25 @@ internal data class ReaderLookupSession(
     class LookupRequestToken
 
     fun isCurrentLookup(request: ReaderLookupSession): Boolean = lookupRequestToken === request.lookupRequestToken
+
+    fun startAlternateDictionary(source: com.linguareader.app.data.ReaderDictionarySource): ReaderLookupSession = copy(
+        alternateExpanded = true, alternateSource = source, alternateResult = null,
+        alternateLoading = true, alternateFailed = false, alternateRequestToken = Any()
+    )
+
+    fun collapseAlternateDictionary(): ReaderLookupSession = copy(
+        alternateExpanded = false, alternateLoading = false, alternateRequestToken = null
+    )
+
+    fun expandAlternateDictionary(): ReaderLookupSession = copy(alternateExpanded = true)
+
+    fun finishAlternateDictionary(
+        request: ReaderLookupSession,
+        result: com.linguareader.app.data.ReaderDictionaryResult?
+    ): ReaderLookupSession = if (isCurrentLookup(request) &&
+        alternateRequestToken != null && alternateRequestToken === request.alternateRequestToken)
+        copy(alternateResult = result?.result, alternateSource = result?.source ?: alternateSource,
+            alternateLoading = false, alternateFailed = result == null) else this
 
     val changingVocabulary: Boolean get() = vocabularyFeedbackToken != null
 
@@ -478,6 +505,14 @@ internal data class ReaderLookupSession(
         sentence: String
     ): ReaderLookupSession = copy(
         dictionaryResult = dictionaryResult,
+        dictionarySource = null,
+        alternateSources = emptyList(),
+        alternateExpanded = false,
+        alternateSource = null,
+        alternateResult = null,
+        alternateLoading = false,
+        alternateFailed = false,
+        alternateRequestToken = null,
         dictionaryLoading = false,
         showingRelatedPhrase = false,
         showingWordEntry = false,
@@ -503,9 +538,12 @@ internal data class ReaderLookupSession(
 
     fun finishDictionaryLookup(
         request: ReaderLookupSession,
-        result: com.linguareader.app.data.DictionaryLookupResult
+        result: com.linguareader.app.data.DictionaryLookupResult,
+        source: com.linguareader.app.data.ReaderDictionarySource? = null,
+        sources: List<com.linguareader.app.data.ReaderDictionarySource> = emptyList()
     ): ReaderLookupSession = if (isCurrentLookup(request))
-        copy(dictionaryResult = result, dictionaryLoading = false) else this
+        copy(dictionaryResult = result, dictionaryLoading = false, dictionarySource = source,
+            alternateSources = sources.filter { it.packId != source?.packId }) else this
 
     fun withTranslation(
         translation: com.linguareader.app.translation.TranslationLookupResult?,

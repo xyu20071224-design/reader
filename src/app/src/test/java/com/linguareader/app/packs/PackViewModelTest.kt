@@ -124,6 +124,7 @@ class PackViewModelTest {
     @Test fun partialBundleRefreshesLookupAndList() = runBlocking {
         val repo = PackRepository(app)
         repo.install(Uri.fromFile(dictionary("dict", "1", "n. 旧释义")))
+        repo.setActiveDictionary("dict")
         repo.install(Uri.fromFile(dictionary("addon", "2", "n. 扩展")))
         val members = listOf(
             BundleMember(PackType.DICTIONARY, "dict", "a.lrpack", "2"),
@@ -160,6 +161,43 @@ class PackViewModelTest {
             }
             assertEquals(installedDictionary, repo.registry().byId("dict"))
             assertEquals("n. 新释义", vm.lookup(lookup).entry?.senses?.first()?.text)
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test fun readerComparisonPreservesDefaultAndVocabularyAndCanUseBuiltinFromPackDefault() = runBlocking {
+        val repo = PackRepository(app)
+        repo.install(Uri.fromFile(dictionary("reader-first", "1", "n. 第一词典释义")))
+        repo.install(Uri.fromFile(dictionary("reader-second", "1", "n. 第二词典释义")))
+        assertNull("Installing comparison dictionaries keeps ECDICT as default", repo.registry().activeDictionary)
+        val vm = AppViewModel(app)
+        val request = WordLookup("harbor", "The harbor is quiet.", "The harbor is quiet.", 4, 0f, 0f)
+        try {
+            val choices = vm.readerDictionaries()
+            assertTrue(choices.any { it.packId == null })
+            assertTrue(choices.any { it.packId == "reader-first" })
+            assertTrue(choices.any { it.packId == "reader-second" })
+            val vocabularyBefore = vm.state.value.savedWords
+            val first = vm.lookupInReaderDictionary(request, choices.single { it.packId == "reader-first" })
+            val second = vm.lookupInReaderDictionary(request, choices.single { it.packId == "reader-second" })
+            assertEquals("n. 第一词典释义", first.result.entry?.senses?.single()?.text)
+            assertEquals("n. 第二词典释义", second.result.entry?.senses?.single()?.text)
+            assertEquals("reader-first", first.source.packId)
+            assertEquals("reader-second", second.source.packId)
+            assertNull(repo.registry().activeDictionary)
+            assertEquals(vocabularyBefore, vm.state.value.savedWords)
+
+            repo.setActiveDictionary("reader-first")
+            val primary = vm.lookupForReader(request)
+            assertEquals("reader-first", primary.source.packId)
+            assertEquals(first.result, primary.result)
+            val builtin = vm.lookupInReaderDictionary(request, choices.single { it.packId == null })
+            assertNull(builtin.source.packId)
+            assertTrue(builtin.source.license.contains("MIT"))
+            assertTrue(builtin.result.entry?.senses?.isNotEmpty() == true)
+            assertEquals("reader-first", repo.registry().activeDictionary)
+            assertEquals(first.result, vm.lookupForReader(request).result)
         } finally {
             vm.viewModelScope.cancel()
         }

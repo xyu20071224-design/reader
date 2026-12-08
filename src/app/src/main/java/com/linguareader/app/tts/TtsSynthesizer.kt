@@ -179,6 +179,15 @@ class SystemTtsSynthesizer(
  * self-hosted or MiMo) when enabled (F-151), otherwise the Android
  * system TTS engine.
  */
+internal fun configuredCloudBackend(context: Context, settings: CloudTtsSettings): CloudTtsBackend? {
+    if (!settings.networkAiEnabled || !settings.isConfigured) return null
+    return when (settings.mode) {
+        TtsEngineMode.OPENAI_COMPAT -> OpenAiCompatTtsBackend(settings)
+        TtsEngineMode.MIMO -> MiMoTtsBackend(settings, context)
+        TtsEngineMode.SYSTEM -> null
+    }
+}
+
 object TtsSynthesizerFactory {
     fun create(
         context: Context,
@@ -196,23 +205,13 @@ object TtsSynthesizerFactory {
             PackVoiceFallbackMonitor.report(result)
             result.voiceId
         }
-        return when {
-            // Networked engines honour the master power switch; when it is off
-            // they fall back to the local engine below (offline-first).
-            settings.networkAiEnabled && settings.mode == TtsEngineMode.OPENAI_COMPAT && settings.isConfigured ->
-                CloudTtsSynthesizer(context, OpenAiCompatTtsBackend(settings), listener, voiceForSpeaker)
-
-            // MiMo-V2.5-TTS（小米云）：预置音色 / 设计音色 / 克隆音色三种 id 由
-            // MiMoTtsBackend 按前缀分派模型，多角色管线的其余部分无感知。
-            settings.networkAiEnabled && settings.mode == TtsEngineMode.MIMO && settings.isConfigured ->
-                CloudTtsSynthesizer(context, MiMoTtsBackend(settings, context), listener, voiceForSpeaker)
-
-            else -> SystemTtsSynthesizer(
+        val backend = configuredCloudBackend(context, settings)
+        return if (backend != null) CloudTtsSynthesizer(context, backend, listener, voiceForSpeaker)
+        else SystemTtsSynthesizer(
                 context,
                 listener,
                 zhVoice = settings.systemZhVoice.takeUnless { it.startsWith("pack:") }.orEmpty(),
                 enVoice = settings.systemEnVoice.takeUnless { it.startsWith("pack:") }.orEmpty()
             )
-        }
     }
 }

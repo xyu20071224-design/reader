@@ -2,15 +2,19 @@ package com.linguareader.app.reader
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -18,6 +22,10 @@ import com.linguareader.app.Accent
 import com.linguareader.app.Ink
 import com.linguareader.app.R
 import com.linguareader.app.UiTags
+import com.linguareader.app.OfflineChapterPlayButton
+import com.linguareader.app.offlineChapterStatusText
+import com.linguareader.app.tts.OfflineChapterItem
+import com.linguareader.app.components.LinguaTextButton
 import com.linguareader.app.components.LinguaSheet
 import com.linguareader.app.components.SheetDivider
 import com.linguareader.app.data.Book
@@ -28,8 +36,8 @@ import com.linguareader.app.skin.LocalDesignTokens
  *
  * ## 职责
  *
- * 列出全书章节，当前章高亮；点一行跳到那一章。它是一个**只读列表 + 单选回调**，
- * 不持有状态：选中哪一章由调用方通过 [onSelect] 决定，弹层自己不记录「我正在选什么」。
+ * 列出全书章节，点章节或节标题后跳转。已保存的章显示离线状态和独立播放按钮；
+ * 选择待缓存章节由另一个面板处理，单击缓存选项不会触发 [onSelect]。
  *
  * ## 依赖的外部状态
  *
@@ -63,7 +71,11 @@ internal fun ReaderContentsSheet(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
     onSelectSection: (Int, String) -> Unit = { i, _ -> onSelect(i) },
-    onOpenAudio: (() -> Unit)? = null
+    onOpenAudio: (() -> Unit)? = null,
+    onChooseOfflineChapters: (() -> Unit)? = null,
+    offlineChapters: Map<Int, OfflineChapterItem> = emptyMap(),
+    onPlayOffline: ((Int) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState()
 ) {
     LinguaSheet(
         onDismiss = onDismiss,
@@ -72,12 +84,19 @@ internal fun ReaderContentsSheet(
         // 否则标题与列表之间会多出一份 spacing.m。
         contentArrangement = Arrangement.Top
     ) {
-        onOpenAudio?.let { com.linguareader.app.components.LinguaTextButton(stringResource(R.string.pack_book_audio), onClick = it) }
+        onChooseOfflineChapters?.let {
+            LinguaTextButton(stringResource(R.string.offline_chapter_select), onClick = it,
+                modifier = Modifier.testTag("tts-cache-open"))
+        }
+        onOpenAudio?.let { LinguaTextButton(stringResource(R.string.pack_book_audio), onClick = it) }
         ContentsBody(
             book = book,
             currentChapter = currentChapter,
             onSelect = onSelect,
-            onSelectSection = onSelectSection
+            onSelectSection = onSelectSection,
+            offlineChapters = offlineChapters,
+            onPlayOffline = onPlayOffline,
+            listState = listState
         )
     }
 }
@@ -99,7 +118,10 @@ internal fun ContentsBody(
     currentChapter: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    onSelectSection: (Int, String) -> Unit = { i, _ -> onSelect(i) }
+    onSelectSection: (Int, String) -> Unit = { i, _ -> onSelect(i) },
+    offlineChapters: Map<Int, OfflineChapterItem> = emptyMap(),
+    onPlayOffline: ((Int) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val t = LocalDesignTokens.current
     // ⚠️ 高度上限必须保留：迁移前是 `LazyColumn(Modifier.fillMaxHeight(.72f))`。
@@ -111,27 +133,35 @@ internal fun ContentsBody(
         modifier
             .fillMaxWidth()
             .fillMaxHeight(ContentsMaxHeightFraction)
-            .testTag(UiTags.READER_CONTENTS_SHEET)
+            .testTag(UiTags.READER_CONTENTS_SHEET),
+        state = listState
     ) {
         book.chapters.forEachIndexed { chapterIndex, chapter ->
             val sections = chapter.sections
             items(maxOf(1, sections.size)) { sectionIndex ->
                 val section = sections.getOrNull(sectionIndex)
                 val number = if (sections.size > 1) "${chapterIndex + 1}.${sectionIndex + 1}" else "${chapterIndex + 1}"
-                Row(
-                    Modifier.fillMaxWidth()
+                val offline = if (sectionIndex == 0) offlineChapters[chapterIndex] else null
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)
+                        .then(if (sectionIndex == 0) Modifier.testTag("tts-toc-$chapterIndex") else Modifier)
                         .clickable {
                             if (section == null) onSelect(chapterIndex) else onSelectSection(chapterIndex, section.fragment)
                         }
                         .defaultMinSize(minHeight = t.controlHeight)
-                        .padding(vertical = t.spacing.s)
-                ) {
-                    Text(
-                        "$number. ${section?.title ?: chapter.title}",
-                        color = if (chapterIndex == currentChapter) Accent else Ink,
-                        style = t.typography.body,
-                        fontWeight = if (chapterIndex == currentChapter) FontWeight.Bold else FontWeight.Normal
-                    )
+                        .padding(vertical = t.spacing.s)) {
+                        Text(
+                            "$number. ${section?.title ?: chapter.title}",
+                            color = if (chapterIndex == currentChapter) Accent else Ink,
+                            style = t.typography.body,
+                            fontWeight = if (chapterIndex == currentChapter) FontWeight.Bold else FontWeight.Normal
+                        )
+                        if (offline != null) Text(offlineChapterStatusText(offline), style = t.typography.caption,
+                            color = t.colors.inkSoft)
+                    }
+                    if (offline?.canPlay == true && onPlayOffline != null) {
+                        OfflineChapterPlayButton(chapterIndex, chapter.title) { onPlayOffline(chapterIndex) }
+                    }
                 }
                 SheetDivider()
             }

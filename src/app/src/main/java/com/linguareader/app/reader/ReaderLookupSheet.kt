@@ -109,6 +109,8 @@ import com.linguareader.app.data.ReviewReminders
 import com.linguareader.app.data.ReaderTheme
 import com.linguareader.app.data.SavedWord
 import com.linguareader.app.data.WordLookup
+import com.linguareader.app.data.DictionaryLookupResult
+import com.linguareader.app.data.ReaderDictionarySource
 import com.linguareader.app.reader.EpubPage
 import com.linguareader.app.reader.LocusOrigin
 import com.linguareader.app.reader.ReaderBackAction
@@ -235,7 +237,16 @@ internal fun ReaderLookupSheet(
     changingVocabulary: Boolean = false,
     canShowWord: Boolean = false,
     onManageDictionary: (() -> Unit)? = null,
-    onExplainSentence: (() -> Unit)? = null
+    onExplainSentence: (() -> Unit)? = null,
+    dictionarySource: ReaderDictionarySource? = null,
+    alternateSources: List<ReaderDictionarySource> = emptyList(),
+    alternateExpanded: Boolean = false,
+    alternateSource: ReaderDictionarySource? = null,
+    alternateResult: DictionaryLookupResult? = null,
+    alternateLoading: Boolean = false,
+    alternateFailed: Boolean = false,
+    onToggleAlternate: () -> Unit = {},
+    onSelectAlternate: (ReaderDictionarySource) -> Unit = {}
 ) {
     // 设计 token：本面板的颜色全部是「外壳」语义。
     // 它不像顶栏/底栏/听书条那样贴正文——查词面板是浮在正文之上的一层纸，
@@ -352,70 +363,33 @@ internal fun ReaderLookupSheet(
             }
             // 点词先给出本地词典释义；AI 长解释和整句译文不能把基本释义挤出首屏。
             Spacer(Modifier.height(t.spacing.m))
-            // 当前词条前八义项之外的来源单独呈现，并标明真实词条身份。
-            val senseRows = TranslationSensePresentation.rows(entry, translation?.wordAlignment)
-            when {
-                loading -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = t.colors.accent)
-                entry != null || senseRows.isNotEmpty() -> {
-                    senseRows.forEachIndexed { index, row ->
-                        val sense = row.sense
-                        val preferred = !row.supplemental && sense.contextPreferred && index == 0
-                        val aligned = row.aligned
-                        if (row.supplemental) {
-                            Text(
-                                stringResource(R.string.reader_alignment_sense_source, row.headword),
-                                style = t.typography.label,
-                                color = t.colors.accent
-                            )
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = t.spacing.xs),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Text(
-                                when {
-                                    preferred -> stringResource(R.string.reader_sense_preferred)
-                                    else -> "•"
-                                },
-                                style = t.typography.label,
-                                color = if (aligned || preferred) t.colors.accent
-                                // 5-6：项目符号也是文字，原 .38 在浅/深最弱表面仅 2.27/3.01:1
-                                else t.colors.inkFaint,
-                                modifier = Modifier.width(
-                                    if (preferred) t.spacing.xl * 2
-                                    else t.spacing.gutter
-                                )
-                            )
-                            Text(
-                                sense.text,
-                                style = t.typography.body,
-                                // 与中文句里被着色的词同一套样式（t.colors.accent + Bold）。
-                                color = if (aligned) t.colors.accent else Color.Unspecified,
-                                fontWeight = if (aligned) FontWeight.Bold else null,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                    if (senseRows.isEmpty()) {
-                        Text(
-                            stringResource(R.string.reader_no_senses),
-                            color = t.colors.inkSoft
-                        )
-                    }
-                    if (entry != null && entry.definitions.isNotEmpty()) {
-                        Spacer(Modifier.height(t.spacing.s))
-                        Text(
-                            entry.definitions.take(2).joinToString("\n"),
-                            color = t.colors.inkSoft,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+            if (!loading) {
+                ReaderDictionarySourceLabel(dictionarySource ?: ReaderDictionarySource(
+                    null, stringResource(R.string.packs_dictionary_builtin_name),
+                    provenance = "ECDICT", license = "MIT License"
+                ))
+                Spacer(Modifier.height(t.spacing.xs))
+            }
+            ReaderDictionaryMeanings(entry, loading, translation)
+            if (!loading) {
+                TextButton(
+                    onClick = onToggleAlternate,
+                    modifier = Modifier.testTag("reader.lookup.alternate.toggle")
+                ) {
+                    Text(stringResource(if (alternateExpanded) R.string.reader_other_dictionary_collapse
+                        else R.string.reader_other_dictionary_expand))
                 }
-                else -> Text(
-                    stringResource(R.string.reader_word_not_found),
-                    color = t.colors.inkSoft
-                )
+                if (alternateExpanded) {
+                    ReaderAlternateDictionary(
+                        sources = alternateSources,
+                        selected = alternateSource,
+                        result = alternateResult,
+                        loading = alternateLoading,
+                        failed = alternateFailed,
+                        onSelect = onSelectAlternate,
+                        onManage = onManageDictionary
+                    )
+                }
             }
             if (aiLoading) {
                 Spacer(Modifier.height(t.spacing.m))
@@ -704,6 +678,173 @@ internal fun ReaderLookupSheet(
             )
 
         }
+    }
+}
+
+/** Main and comparison dictionaries share the same contextual sense/POS presentation. */
+@Composable
+private fun ReaderDictionaryMeanings(
+    entry: ContextualDictionaryEntry?,
+    loading: Boolean,
+    translation: TranslationLookupResult? = null
+) {
+    val t = LocalDesignTokens.current
+    // 当前词条前八义项之外的来源单独呈现，并标明真实词条身份。
+    val senseRows = TranslationSensePresentation.rows(entry, translation?.wordAlignment)
+    when {
+        loading -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = t.colors.accent)
+        entry != null || senseRows.isNotEmpty() -> {
+            senseRows.forEachIndexed { index, row ->
+                val sense = row.sense
+                val preferred = !row.supplemental && sense.contextPreferred && index == 0
+                val aligned = row.aligned
+                if (row.supplemental) {
+                    Text(
+                        stringResource(R.string.reader_alignment_sense_source, row.headword),
+                        style = t.typography.label,
+                        color = t.colors.accent
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = t.spacing.xs),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        when {
+                            preferred -> stringResource(R.string.reader_sense_preferred)
+                            else -> "•"
+                        },
+                        style = t.typography.label,
+                        color = if (aligned || preferred) t.colors.accent
+                        // 5-6：项目符号也是文字，原 .38 在浅/深最弱表面仅 2.27/3.01:1
+                        else t.colors.inkFaint,
+                        modifier = Modifier.width(
+                            if (preferred) t.spacing.xl * 2
+                            else t.spacing.gutter
+                        )
+                    )
+                    Text(
+                        sense.text,
+                        style = t.typography.body,
+                        // 与中文句里被着色的词同一套样式（t.colors.accent + Bold）。
+                        color = if (aligned) t.colors.accent else Color.Unspecified,
+                        fontWeight = if (aligned) FontWeight.Bold else null,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            if (senseRows.isEmpty()) {
+                Text(
+                    stringResource(R.string.reader_no_senses),
+                    color = t.colors.inkSoft
+                )
+            }
+            if (entry != null && entry.definitions.isNotEmpty()) {
+                Spacer(Modifier.height(t.spacing.s))
+                Text(
+                    entry.definitions.take(2).joinToString("\n"),
+                    color = t.colors.inkSoft,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        else -> Text(
+            stringResource(R.string.reader_word_not_found),
+            color = t.colors.inkSoft
+        )
+    }
+
+}
+
+@Composable
+private fun ReaderAlternateDictionary(
+    sources: List<ReaderDictionarySource>,
+    selected: ReaderDictionarySource?,
+    result: DictionaryLookupResult?,
+    loading: Boolean,
+    failed: Boolean,
+    onSelect: (ReaderDictionarySource) -> Unit,
+    onManage: (() -> Unit)?
+) {
+    val t = LocalDesignTokens.current
+    Column(Modifier.fillMaxWidth().testTag("reader.lookup.alternate.result")) {
+        if (sources.isEmpty()) {
+            Text(stringResource(R.string.reader_other_dictionary_install),
+                style = t.typography.body, color = t.colors.inkSoft)
+        } else {
+            Text(stringResource(R.string.reader_other_dictionary_choose),
+                style = t.typography.label, color = t.colors.inkSoft)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                sources.forEach { source ->
+                    TextButton(
+                        onClick = { onSelect(source) },
+                        modifier = Modifier.testTag("reader.lookup.alternate.option.${source.packId ?: "builtin"}")
+                    ) {
+                        if (selected?.packId == source.packId) {
+                            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(t.iconSize))
+                            Spacer(Modifier.width(t.spacing.xs))
+                        }
+                        Text(source.name)
+                    }
+                }
+            }
+            selected?.let { source ->
+                ReaderDictionarySourceLabel(source)
+            }
+            when {
+                loading -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = t.colors.accent)
+                failed -> Text(stringResource(R.string.reader_other_dictionary_failed),
+                    style = t.typography.body, color = t.colors.danger)
+                result != null -> {
+                    val entries = listOfNotNull(result.entry, result.wordEntry, result.relatedPhrase).distinct()
+                    if (entries.isEmpty()) ReaderDictionaryMeanings(null, false)
+                    entries.forEach { entry ->
+                        Text(entry.matchedPhrase ?: entry.headword,
+                            style = t.typography.label, color = t.colors.accent)
+                        if (entry.phonetic.isNotBlank()) {
+                            Text("/${entry.phonetic}/", style = t.typography.label, color = t.colors.inkSoft)
+                        }
+                        if (entry.inferredPartOfSpeech != PartOfSpeech.UNKNOWN) {
+                            Text(stringResource(entry.inferredPartOfSpeech.labelRes.resolve()),
+                                style = t.typography.label, color = t.colors.inkSoft)
+                        }
+                        ReaderDictionaryMeanings(entry, false)
+                    }
+                }
+            }
+        }
+        onManage?.let { manage ->
+            TextButton(onClick = manage, modifier = Modifier.testTag("reader.lookup.alternate.manage")) {
+                Text(stringResource(R.string.pack_manage_dictionary))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderDictionarySourceLabel(source: ReaderDictionarySource) {
+    val t = LocalDesignTokens.current
+    var showAttribution by remember(source) { mutableStateOf(false) }
+    Text(stringResource(R.string.reader_dict_source, source.name),
+        style = t.typography.label, color = t.colors.inkSoft)
+    TextButton(onClick = { showAttribution = true }) {
+        Text(stringResource(R.string.reader_dictionary_attribution))
+    }
+    if (showAttribution) {
+        AlertDialog(
+            onDismissRequest = { showAttribution = false },
+            title = { Text(source.name) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (source.provenance.isNotBlank()) Text(source.provenance)
+                    if (source.license.isNotBlank()) Text(source.license)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAttribution = false }) { Text(stringResource(R.string.pack_close)) }
+            }
+        )
     }
 }
 
