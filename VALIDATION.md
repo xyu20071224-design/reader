@@ -4788,3 +4788,15 @@ Android 书架的齿轮进入 AI 中心，外观、云同步和存储各用独�
 - `:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 构建成功。已核对 Lint 报告，0 错误、126 警告。
 - 重启后系统无活动网络。从目录播放第 5 章，Android 音频流活跃，暂停、继续和跳句均有效。进入未缓存的第 6 章时播放器暂停，界面显示缺少离线音频。第 9 章三段音频自然连续播放，实测 6.938 秒，首句、第二句、末句和播毕状态均有记录。两项离线播放测试到合成端点的请求数均为 0。删除第 5 章后，第 8、9 章仍保留。
 - Windows 全量 `:shared:test` 共 1,093 项，1,070 通过、7 失败、16 跳过。4 项与符号链接权限及仓库内临时目录有关，另 3 项在启动 `python3` 时出错。相同环境下复查基线文件树，复现了前 4 项和 Python 启动错误；触发 Python 错误的用例随运行变化。功能提交的 [Linux 全量 JVM 检查](https://github.com/xyu20071224-design/reader/pull/15/checks) 通过。设备使用受控音频服务，本次未调用付费语音供应商。
+
+## 2026-12-08 · 发布版与主线整合候选
+
+源码提交 `1a1363d` 的两个父提交为 `3fed339`（v2.3.6）及 `eec1752`（main）。候选包含 PR #13 的 12 组静态设计资料、PR #14 的词典对照和 PR #15 的指定章节离线朗读，保留发布版 AI 解释入口。以下设备结果来自合并后的同一构建。
+
+- 用 JDK 17 执行 `:app:assembleDebug :app:assembleDebugAndroidTest -PverifyBuild` 成功。API 35 模拟器安装的包为 `com.linguareader.app.verify`，版本 `2.3.6-verify`。主 APK SHA-256 为 `c9d2b49ef96f37ca9a49d96514286de2ca2b6a1c7c02edecf0be875d3e5bca8e`。
+- 通过 AndroidJUnitRunner 逐项执行 `TtsSelectedChaptersDeviceTest` 的 `cache`、`full`、`offline` 三阶段。指定第 5、8、9 章后，每章完整保存 3 段；一次受控 HTTP 503 后重试复用已有片段。关闭 Wi-Fi 和蜂窝网络并重启，确认没有默认网络后，第 9 章连续播放 7.115 秒；第 5 章可暂停、继续、跳句，转到未保存章节有提示，删除一章保留其余两章。两次离线测试均为零合成请求。语音样本来自本机受控 WAV 服务。
+- 通过 AndroidJUnitRunner 运行 `ReaderAlternateDictionaryAcceptanceTest` 的 `live`、`restart`、`settings` 阶段。设备从 GitHub 下载 10,352,076 字节的 KOReader 英汉词典包，摘要与发布附件一致。真实点击六处原文均显示预期释义；可反向对照内置词典、保留当前默认，断网重启仍可查词和切换默认。首次在线测试在损坏源场景中未能点到屏外按钮；保留首次日志，在全新验证包数据上重新执行完整在线流程后通过，包括损坏源的错误提示和恢复。两次运行使用同一套断言。
+- Windows 本机资源包工具测试 24 项中通过 23 项；Linux 部署脚本对目录执行 `fsync` 的用例在 Windows 返回 `PermissionError`。候选的部署及词典工具脚本与 `eec1752` 相同；[该提交的 Ubuntu 资源发布工具检查](https://github.com/xyu20071224-design/reader/actions/runs/47993586343/job/147231426513) 通过。
+- Android Lint 单独执行成功，0 个错误、139 个警告、1 条信息。阅读解释、词典与 TTS 定向 JVM 共 404 项（Android 294 项，共享模块 110 项），全部通过。
+- Windows 干净候选目录的 Android JVM 验证分两批运行：全套中的资源包 ViewModel 三项在独立批次通过，合计 1,019 项，981 通过、12 失败、26 跳过。7 项译文档案处理和 1 项视觉基准文件替换在父提交 v2.3.6 的同环境定向运行中均复现。另 4 项更新检查在带 `-verify` 后缀的版本号下失败，去掉验证构建参数、使用正式版号 `2.3.6` 后同 4 项全部通过。共享 JVM 共 1,151 项，1,146 通过、3 失败、2 跳过，3 项均因 Windows 不允许测试进程创建符号链接。
+- 另一次从嵌套工作树启动的测试读取了外层工作区的可选本机语料：英文 EPUB 的清单引用 `OEBPS/titlepage.xhtml`，文件在 ZIP 根目录；译文基线回放也报告了差异。该次运行中止。这些观察与上述干净候选目录统计分开记录。
