@@ -1,3 +1,33 @@
+## 2026-12-08 Android 可下载英汉词典与原句释义对照
+
+- 从固定上游版本构建两次，生成了逐字节相同的 `koreader-en-zh-1.0.0.lrpack`。包为 10,352,076 字节，SHA-256 为 `4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea`，含 94,701 个词条和 230,516 条词形映射。100 个既有评估位置中，源词典给过中文释义的 85 处均保留了原释义。[构建和下载说明](deploy/packs/koreader-en-zh.md)
+- Windows 上执行 `node --test scripts/build_koreader_dictionary.test.mjs` 和 `node --test scripts/publish_packs.test.mjs`，分别通过 6 项和 15 项测试。归档测试的目录同步依赖 POSIX 语义，已在 Ubuntu 资源发布检查中验证。
+- 项目 JDK 17、Android SDK 35、`-PverifyBuild` 构建了独立应用和设备测试 APK。Windows 上执行 `:app:testDebugUnitTest`，分别指定 DictionaryComparisonTest、DictionaryRecoveryTest、PackRepositoryTest、PackViewModelTest 和 ReaderAlternateDictionaryTest，50/50 通过。本地 `:app:lintDebug` 为 0 个错误、121 条警告。
+- 初版在 Windows 全量执行时遇到工作目录写入、符号链接和测试进程等待等问题。修正三个 Android 单元测试后，提交 `5ff5dba` 的 Ubuntu 全量报告为 Android 991 项、跳过 26 项，共享模块 1,091 项、跳过 8 项，两个模块均为 0 失败。该提交的 JVM、Android Lint、资源发布工具和三平台桌面构建均通过。[push CI](https://github.com/xyu20071224-design/reader/actions/runs/47979931336) · [PR CI](https://github.com/xyu20071224-design/reader/actions/runs/47979938328)
+- Android 35 设备测试从项目 `lr35` 复制独立 AVD，所有安装和测试命令均使用 `adb -s emulator-5580`。原文点击同时验证 pointerdown、pointerup、段落及句内偏移和面板标题。进入对照后，用触摸及滑动检查屏幕上的词义。六例均保持默认 ECDICT。另验证切换默认后可对照内置词典，备用源损坏时能看到失败提示、进入管理并恢复。[设备用例](src/app/src/androidTest/java/com/linguareader/app/ReaderAlternateDictionaryAcceptanceTest.kt) · [冻结原句](src/app/src/androidTest/assets/dictionary-alternatives-six.json)
+
+| 原文点击 | 备用词典里实际可读的释义 |
+| --- | --- |
+| made | 做出 |
+| evening | 傍晚、晚上。上游索引会转到 even，第一条仍有歧义。[屏幕实拍](docs/validation/dictionary-comparison-android35.png) |
+| remember | 记得 |
+| restless | 不安于现状 |
+| placed | 安置 |
+| field | 田野 |
+
+关闭 Wi‑Fi 和移动数据、重启同一台模拟器后，确认 `BOOT_COMPLETED=1`、`Active default network: none`。关闭系统蓝牙错误弹窗并恢复阅读器焦点后，在该离线状态执行 `dictionaryPhase=restart`，六个原句在 49.788 秒内全部通过。随后向现有 v2.3.5 Release 添加词典；匿名获取最新 Release 的目录和附件均正常，公开下载为 10,352,076 字节且 SHA-256 与本地构建完全一致。[公开词典附件](https://github.com/xyu20071224-design/reader/releases/download/v2.3.5/koreader-en-zh-1.0.0.lrpack)
+
+资源中心的“设为当前”和“恢复内置”两个按钮都经触屏验证，注册表随选择切换。离线时对 GitHub 的 HTTPS 请求返回 `UnknownHostException`。恢复网络后，在已卸载测试词典的同一设备点开 GitHub 目录，点击下载和预览，核对包清单 ID 和版本，再对设备实际收到的文件独立校验大小与完整摘要。点击确认安装后，已安装包通过完整性校验，默认仍为 ECDICT。
+
+公开下载验收使用独立 `-PverifyBuild` 应用。准备已安装应用和测试 APK、尚未安装这本词典的测试 AVD 后，可运行：
+
+```powershell
+$adb = 'C:\Users\nagisa\work\reader\toolchain\android-sdk\platform-tools\adb.exe'
+$suite = 'com.linguareader.app.ReaderAlternateDictionaryAcceptanceTest#realArchiveReaderComparisonAndOfflineRestart'
+$runner = 'com.linguareader.app.verify.test/androidx.test.runner.AndroidJUnitRunner'
+& $adb -s emulator-5580 shell am instrument -w -e class $suite -e dictionaryPhase live -e dictionaryExpectedBytes 10352076 -e dictionaryExpectedSha256 4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea $runner
+```
+
 ## 2026-12-03 Android 与桌面二级菜单
 
 - 从项目自带 Android SDK 的 `lr35` 配置建立独立 AVD，API 35，1080 × 2400，420 dpi。应用和测试包均以 `adb -s emulator-5586 install -r` 安装。通过同一序列号执行 `shell am instrument -w -e class … com.linguareader.app.test/androidx.test.runner.AndroidJUnitRunner`，关闭临时设备的系统过渡动画后 12/12 通过。

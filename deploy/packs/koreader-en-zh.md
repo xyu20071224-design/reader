@@ -25,7 +25,17 @@ node --test scripts/build_koreader_dictionary.test.mjs
 
 ## 发布
 
-当前配置的目录端点是 `https://62.234.28.97:25447/packs/index.json`，Ubuntu 公共根目录 `/srv/linguareader-packs/public`。本包使用现有 HTTPS、目录字节数与 SHA-256 校验机制，没有另立资源包数字签名；APK 签名是独立流程。发布前应查实际服务器状态，既有部署说明中的旧证书日期不能证明当前 TLS 正常。
+### GitHub 下载源
+
+本次分发使用项目已有的 [v2.3.5 Release](https://github.com/xyu20071224-design/reader/releases/tag/v2.3.5)。附件名为 `koreader-en-zh-1.0.0.lrpack`，大小为 10,352,076 字节，SHA-256 为 `4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea`。上传后，应独立从公开地址下载并核对摘要，再用 Android 应用的 GitHub 下载源验证发现、预览和安装。GitHub 按附件名列出下载，应用通过包内清单识别词典。
+
+用户可以在资源包页面获取词典，也可以把下载好的资源包从本地导入。在带有释义对照功能的应用版本中，安装后可以查看另一部词典的释义，或在资源包页手动选择默认词典。
+
+应用的 GitHub 目录读取最新稳定 Release。后续发布稳定版时，把同一份已校验的词典附到新 Release，并在应用中刷新目录确认可发现。原版本的附件地址仍可用于直接下载和本地导入。
+
+### Ubuntu 目录部署
+
+现有 Ubuntu 目录端点为 `https://62.234.28.97:25447/packs/index.json`，公共根目录为 `/srv/linguareader-packs/public`。以下命令供需要同时维护该目录时使用。
 
 ```powershell
 $env:JAVA_HOME='C:\actual\jdk17'
