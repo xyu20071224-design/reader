@@ -28,7 +28,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.LibraryRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
@@ -67,8 +69,9 @@ fun LibraryPane(
                         scope.launch {
                             runCatching {
                                 val file = chooser.selectedFile
-                                val imported = com.linguareader.shared.importer.BookImporter(library.booksDir)
-                                    .import(file, file.name)
+                                val imported = withContext(Dispatchers.IO) {
+                                    com.linguareader.shared.importer.BookImporter(library.booksDir).import(file, file.name)
+                                }
                                 library.registerImportedBook(imported)
                             }.onSuccess {
                                 status = "导入成功"

@@ -59,8 +59,8 @@ android {
         minSdk = 23
         targetSdk = 35
         // 同一基础 APK 的 DEX 补丁使用独立 revision。
-        versionCode = 30
-        versionName = "2.3.5"
+        versionCode = 31
+        versionName = "2.3.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["tinkerId"] = "reader-$versionCode"

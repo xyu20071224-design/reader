@@ -1,0 +1,588 @@
+<div id="reader-glossary-layouts" class="viz-carousel viz-dotted-background" aria-label="术语表设计方案" data-previous-label="上一套" data-next-label="下一套">
+  <section class="lr-stage" data-variant="全屏列表" aria-label="全屏列表原型">
+    <article class="lr-phone lr-list" data-design="list" aria-label="全屏术语列表"></article>
+  </section>
+  <section class="lr-stage" data-variant="字母索引" aria-label="字母索引原型" hidden>
+    <article class="lr-phone lr-index" data-design="index" aria-label="字母索引术语表"></article>
+  </section>
+  <section class="lr-stage" data-variant="底部抽屉" aria-label="底部抽屉原型" hidden>
+    <article class="lr-phone lr-drawer" data-design="drawer" aria-label="书架底部术语抽屉"></article>
+  </section>
+  <section class="lr-stage" data-variant="来源入口" aria-label="来源入口原型" hidden>
+    <article class="lr-phone lr-source" data-design="source" aria-label="按来源浏览术语"></article>
+  </section>
+</div>
+
+<style>
+  #reader-glossary-layouts .lr-stage {
+    min-block-size: 715px;
+    padding: 22px 8px 16px;
+    place-items: start center;
+    box-sizing: border-box;
+  }
+  #reader-glossary-layouts .lr-stage:not([hidden]) { display: grid; }
+  #reader-glossary-layouts .lr-phone {
+    --paper: light-dark(#fbf8ef, #211b17);
+    --raised: light-dark(#fffcf5, #29211a);
+    --soft: light-dark(#f1e9db, #34291f);
+    --chip: light-dark(#efdfc9, #493321);
+    --ink: light-dark(#30251e, #f5e9d8);
+    --muted: light-dark(#68594c, #cbb8a4);
+    --line: light-dark(#dfd3c1, #554336);
+    --primary: light-dark(#754523, #ebb985);
+    --on-primary: light-dark(#fffaf3, #302013);
+    --radius: 25px;
+    --row-space: 11px;
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    inline-size: min(100%, 378px);
+    min-block-size: 640px;
+    overflow: clip;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--paper);
+    color: var(--ink);
+    box-shadow: 0 8px 26px #24170e20;
+    font: 400 14px/1.4 "Instrument Sans", "Segoe UI", "Microsoft YaHei", sans-serif;
+    text-align: start;
+  }
+  #reader-glossary-layouts .lr-phone *, #reader-glossary-layouts .lr-phone *::before, #reader-glossary-layouts .lr-phone *::after { box-sizing: border-box; }
+  #reader-glossary-layouts .lr-phone [hidden] { display: none !important; }
+  #reader-glossary-layouts .lr-phone h2, #reader-glossary-layouts .lr-phone h3, #reader-glossary-layouts .lr-phone p { margin: 0; }
+  #reader-glossary-layouts .lr-phone button, #reader-glossary-layouts .lr-phone input, #reader-glossary-layouts .lr-phone select { color: inherit; font: inherit; }
+  #reader-glossary-layouts .lr-phone button {
+    display: inline-flex;
+    min-block-size: 38px;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    margin: 0;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+  }
+  #reader-glossary-layouts .lr-phone button:hover { background: var(--soft); }
+  #reader-glossary-layouts .lr-phone :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  #reader-glossary-layouts .lr-phone svg { flex: none; inline-size: 17px; block-size: 17px; }
+  #reader-glossary-layouts .lr-phone i[data-lucide] {
+    display: inline-grid;
+    flex: none;
+    inline-size: 17px;
+    block-size: 17px;
+    place-items: center;
+    font: 500 17px/1 "Segoe UI Symbol", sans-serif;
+  }
+  #reader-glossary-layouts .lr-phone i[data-lucide]::before { content: attr(data-fallback); }
+  #reader-glossary-layouts .lr-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 13px 20px 7px;
+    font-weight: 600;
+    font-size: 12px;
+    line-height: 1;
+  }
+  #reader-glossary-layouts .lr-status span { display: flex; align-items: center; gap: 6px; }
+  #reader-glossary-layouts .lr-status svg { inline-size: 14px; block-size: 14px; }
+  #reader-glossary-layouts .lr-main { flex: 1; display: flex; flex-direction: column; min-inline-size: 0; }
+  #reader-glossary-layouts .lr-toolbar { display: flex; align-items: center; gap: 7px; padding: 9px 15px 7px; }
+  #reader-glossary-layouts .lr-toolbar h2 { flex: 1; color: var(--ink); font-size: 23px; line-height: 1.18; font-weight: 650; }
+  #reader-glossary-layouts .lr-phone .lr-icon { inline-size: 38px; flex: none; padding: 0; }
+  #reader-glossary-layouts .lr-phone .lr-primary { border-color: var(--primary); background: var(--primary); color: var(--on-primary); font-weight: 600; white-space: nowrap; }
+  #reader-glossary-layouts .lr-phone .lr-primary:hover { background: color-mix(in srgb, var(--primary) 87%, var(--ink)); }
+  #reader-glossary-layouts .lr-phone button:disabled { opacity: .53; }
+  #reader-glossary-layouts .lr-bookline {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 0 19px 14px;
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  #reader-glossary-layouts .lr-bookline svg { inline-size: 15px; block-size: 15px; margin-block-start: 1px; }
+  #reader-glossary-layouts .lr-search { position: relative; display: flex; align-items: center; min-inline-size: 0; flex: 1; }
+  #reader-glossary-layouts .lr-search :is(svg, i) { position: absolute; inset-inline-start: 12px; color: var(--muted); pointer-events: none; }
+  #reader-glossary-layouts .lr-search input,
+  #reader-glossary-layouts .lr-field input,
+  #reader-glossary-layouts .lr-source-picker select {
+    inline-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 42px;
+    padding: 8px 11px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: var(--raised);
+  }
+  #reader-glossary-layouts .lr-search input { padding-inline-start: 38px; }
+  #reader-glossary-layouts .lr-search input::placeholder { color: var(--muted); opacity: 1; }
+  #reader-glossary-layouts .lr-tools { display: grid; gap: 8px; padding: 0 18px; }
+  #reader-glossary-layouts .lr-filters { display: grid; grid-template-columns: .8fr .85fr 1.1fr 1.25fr; gap: 4px; }
+  #reader-glossary-layouts .lr-phone .lr-filter {
+    min-inline-size: 0;
+    min-block-size: 34px;
+    padding-inline: 2px;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  #reader-glossary-layouts .lr-phone .lr-filter[aria-pressed="true"] { background: var(--chip); color: var(--primary); font-weight: 650; }
+  #reader-glossary-layouts .lr-summary { display: flex; justify-content: space-between; gap: 8px; padding: 13px 19px 7px; color: var(--muted); font-size: 11px; }
+  #reader-glossary-layouts .lr-results { padding: 0 18px; }
+  #reader-glossary-layouts .lr-items { margin: 0; padding: 0; list-style: none; }
+  #reader-glossary-layouts .lr-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 7px 9px;
+    padding: var(--row-space) 0;
+    border-top: 1px solid var(--line);
+  }
+  #reader-glossary-layouts .lr-phone .lr-term {
+    min-inline-size: 0;
+    display: flex;
+    min-block-size: 38px;
+    flex-wrap: wrap;
+    flex-direction: column;
+    align-content: flex-start;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 0 3px 0 0;
+    text-align: start;
+  }
+  #reader-glossary-layouts .lr-original { font-size: 15px; font-weight: 650; line-height: 1.18; overflow-wrap: anywhere; }
+  #reader-glossary-layouts .lr-translation { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  #reader-glossary-layouts .lr-notes { grid-column: 1 / -1; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  #reader-glossary-layouts .lr-row-end { display: flex; align-items: center; gap: 8px; }
+  #reader-glossary-layouts .lr-tag { color: var(--primary); font-size: 11px; white-space: nowrap; }
+  #reader-glossary-layouts .lr-switch { position: relative; display: inline-grid; min-inline-size: 42px; min-block-size: 38px; flex: none; place-items: center; }
+  #reader-glossary-layouts .lr-switch input { position: absolute; inset: 0; opacity: 0; inline-size: 100%; block-size: 100%; margin: 0; }
+  #reader-glossary-layouts .lr-switch span { position: relative; inline-size: 35px; block-size: 20px; border: 1px solid var(--muted); border-radius: 20px; background: var(--soft); pointer-events: none; }
+  #reader-glossary-layouts .lr-switch span::before { position: absolute; content: ""; inset-block-start: 3px; inset-inline-start: 3px; inline-size: 12px; block-size: 12px; border-radius: 50%; background: var(--muted); }
+  #reader-glossary-layouts .lr-switch input:checked + span { border-color: var(--primary); background: var(--primary); }
+  #reader-glossary-layouts .lr-switch input:checked + span::before { inset-inline-start: 18px; background: var(--on-primary); }
+  #reader-glossary-layouts .lr-switch input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 3px; }
+  #reader-glossary-layouts .lr-empty { padding: 20px 0; color: var(--muted); }
+  #reader-glossary-layouts .lr-gesture { flex: none; inline-size: 96px; block-size: 4px; margin: auto auto 9px; border-radius: 4px; background: var(--muted); opacity: .65; }
+
+  #reader-glossary-layouts .lr-index { background: var(--raised); }
+  #reader-glossary-layouts .lr-index .lr-toolbar { padding-block-end: 1px; }
+  #reader-glossary-layouts .lr-index .lr-toolbar h2 { font-size: 19px; }
+  #reader-glossary-layouts .lr-index-title { padding: 9px 20px 4px; color: var(--ink); font: 500 28px/1.07 "Instrument Serif", Georgia, "Songti SC", serif; }
+  #reader-glossary-layouts .lr-index .lr-bookline { padding-block-end: 12px; }
+  #reader-glossary-layouts .lr-index .lr-tools { grid-template-columns: minmax(0, 1fr) 88px; }
+  #reader-glossary-layouts .lr-index .lr-search input, #reader-glossary-layouts .lr-index select { background: var(--soft); }
+  #reader-glossary-layouts .lr-index select { padding-inline: 7px 2px; font-size: 12px; }
+  #reader-glossary-layouts .lr-index .lr-results { position: relative; padding-inline-end: 51px; }
+  #reader-glossary-layouts .lr-index .lr-row { padding-block: 4px; }
+  #reader-glossary-layouts .lr-index .lr-original { font-family: "Instrument Serif", Georgia, serif; font-size: 18px; font-weight: 500; }
+  #reader-glossary-layouts .lr-initial {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 2px 0 0;
+    color: var(--primary);
+    font: 600 16px/1.2 Georgia, serif;
+  }
+  #reader-glossary-layouts .lr-initial::after { content: ""; height: 1px; flex: 1; background: var(--line); }
+  #reader-glossary-layouts .lr-index .lr-row:first-child { border-top-color: transparent; }
+  #reader-glossary-layouts .lr-letter-rail { position: absolute; inset-inline-end: 9px; inset-block-start: 0; display: grid; justify-items: center; gap: 1px; width: 35px; }
+  #reader-glossary-layouts .lr-phone .lr-letter { min-inline-size: 30px; min-block-size: 31px; padding: 0; color: var(--primary); font-size: 12px; }
+  #reader-glossary-layouts .lr-phone .lr-letter[aria-pressed="true"] { background: var(--chip); font-weight: 650; }
+
+  #reader-glossary-layouts .lr-shelf { display: flex; flex-direction: column; gap: 10px; padding: 5px 17px 14px; }
+  #reader-glossary-layouts .lr-shelf-head { display: flex; align-items: center; justify-content: space-between; min-block-size: 38px; font-size: 19px; font-weight: 650; }
+  #reader-glossary-layouts .lr-shelf-card { display: grid; grid-template-columns: 39px minmax(0, 1fr); align-items: center; gap: 10px; min-block-size: 57px; padding: 8px; border: 1px solid var(--line); border-radius: 11px; background: var(--raised); }
+  #reader-glossary-layouts .lr-cover { display: grid; block-size: 40px; place-items: center; border-radius: 5px; background: var(--chip); color: var(--primary); }
+  #reader-glossary-layouts .lr-phone .lr-shelf-open { justify-self: start; }
+  #reader-glossary-layouts .lr-drawer .lr-shelf { padding-block-start: 0; }
+  #reader-glossary-layouts .lr-drawer .lr-sheet {
+    position: relative;
+    z-index: 1;
+    min-block-size: 490px;
+    padding: 7px 0 12px;
+    border: 1px solid var(--line);
+    border-block-end: 0;
+    border-radius: 24px 24px 0 0;
+    background: var(--paper);
+  }
+  #reader-glossary-layouts .lr-drawer .lr-shelf-veil { position: absolute; inset: 0; z-index: 0; background: #24170e35; pointer-events: none; }
+  #reader-glossary-layouts .lr-grip { width: 35px; height: 4px; margin: 0 auto; border-radius: 4px; background: var(--line); }
+  #reader-glossary-layouts .lr-drawer .lr-toolbar { padding-block: 5px 1px; }
+  #reader-glossary-layouts .lr-drawer .lr-toolbar h2 { font-size: 20px; }
+  #reader-glossary-layouts .lr-drawer .lr-bookline { padding-block-end: 9px; }
+  #reader-glossary-layouts .lr-drawer .lr-tools { grid-template-columns: minmax(0, 1fr) 88px; }
+  #reader-glossary-layouts .lr-drawer select { padding-inline: 7px 2px; font-size: 12px; }
+  #reader-glossary-layouts .lr-drawer .lr-row { padding-block: 6px; }
+  #reader-glossary-layouts .lr-drawer .lr-summary { padding-block-start: 9px; }
+  #reader-glossary-layouts .lr-drawer .lr-gesture { z-index: 1; }
+
+  #reader-glossary-layouts .lr-source .lr-toolbar { justify-content: space-between; padding-block-end: 0; }
+  #reader-glossary-layouts .lr-source .lr-source-heading { padding: 9px 18px 7px; color: var(--ink); font-size: 30px; font-weight: 650; line-height: 1.16; }
+  #reader-glossary-layouts .lr-source .lr-bookline { padding-block-end: 17px; }
+  #reader-glossary-layouts .lr-source-label { padding: 19px 19px 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
+  #reader-glossary-layouts .lr-source-cards { display: grid; gap: 8px; padding: 0 18px; }
+  #reader-glossary-layouts .lr-phone .lr-source-card {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    justify-items: start;
+    gap: 9px;
+    min-block-size: 59px;
+    padding: 8px 9px;
+    border-color: var(--line);
+    border-radius: 12px;
+    background: var(--raised);
+    text-align: start;
+  }
+  #reader-glossary-layouts .lr-phone .lr-source-card:hover { background: var(--soft); }
+  #reader-glossary-layouts .lr-source-icon { display: grid; inline-size: 32px; block-size: 32px; place-items: center; border-radius: 9px; background: var(--chip); color: var(--primary); }
+  #reader-glossary-layouts .lr-source-card strong { display: block; font-size: 14px; font-weight: 650; }
+  #reader-glossary-layouts .lr-source-card small { color: var(--muted); font-size: 11px; }
+  #reader-glossary-layouts .lr-phone .lr-all-action { align-self: start; margin: 7px 18px 0; padding-inline: 4px; color: var(--primary); }
+  #reader-glossary-layouts .lr-source-list-header { display: flex; align-items: center; gap: 5px; padding: 11px 14px 0; }
+  #reader-glossary-layouts .lr-source-list-header h3 { color: var(--ink); font-size: 20px; }
+  #reader-glossary-layouts .lr-source .lr-row { padding-block: 8px; }
+
+  #reader-glossary-layouts .lr-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    display: grid;
+    align-items: end;
+    background: #24170e60;
+  }
+  #reader-glossary-layouts .lr-dialog { padding: 18px; border: 1px solid var(--line); border-radius: 22px 22px 0 0; background: var(--paper); }
+  #reader-glossary-layouts .lr-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin-block-end: 7px; }
+  #reader-glossary-layouts .lr-dialog h3 { color: var(--ink); font-size: 20px; line-height: 1.15; overflow-wrap: anywhere; }
+  #reader-glossary-layouts .lr-dialog p { margin-block: 6px 10px; color: var(--muted); overflow-wrap: anywhere; }
+  #reader-glossary-layouts .lr-dialog form { display: grid; gap: 10px; }
+  #reader-glossary-layouts .lr-field { display: grid; gap: 4px; }
+  #reader-glossary-layouts .lr-field small { color: var(--muted); }
+  #reader-glossary-layouts .lr-dialog-actions { display: flex; justify-content: flex-end; gap: 6px; }
+  #reader-glossary-layouts .lr-setting { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block-start: 7px; border-top: 1px solid var(--line); }
+
+  @media (max-width: 350px) {
+    #reader-glossary-layouts .lr-stage { min-block-size: 715px; }
+    #reader-glossary-layouts .lr-phone { min-block-size: 660px; }
+    #reader-glossary-layouts .lr-drawer .lr-sheet { min-block-size: 510px; }
+  }
+  @media (pointer: coarse) {
+    #reader-glossary-layouts .lr-phone button, #reader-glossary-layouts .lr-phone label.lr-switch { min-block-size: 44px; }
+    #reader-glossary-layouts .lr-phone .lr-icon, #reader-glossary-layouts .lr-phone label.lr-switch { min-inline-size: 44px; }
+    #reader-glossary-layouts .lr-phone input[type="search"], #reader-glossary-layouts .lr-field input, #reader-glossary-layouts .lr-phone select { font-size: 16px; }
+    #reader-glossary-layouts .lr-stage { min-block-size: 770px; }
+    #reader-glossary-layouts .lr-phone { min-block-size: 675px; }
+  }
+</style>
+
+<script>
+(() => {
+  const root = document.getElementById("reader-glossary-layouts");
+  const book = "The Fellowship of the Ring";
+  const sources = { all: "全部", manual: "手动", ai: "AI 自动", local: "本地词频" };
+  const entries = [
+    { id: "ace", term: "Ace Books", translation: "埃斯图书", source: "ai", azure: true, note: "美国平装出版社，曾出版未授权、不付版税的版本。" },
+    { id: "allen", term: "Allen & Unwin", translation: "艾伦与昂温", source: "ai", azure: true, note: "英国出版社，出版1966年三卷精装第二版等。" },
+    { id: "baggins", term: "Baggins", translation: "巴金斯", source: "manual", azure: true },
+    { id: "bilbo", term: "Bilbo", translation: "比尔博", source: "local", azure: false },
+    { id: "gandalf", term: "Gandalf", translation: "甘道夫", source: "manual", azure: true },
+    { id: "shire", term: "Shire", translation: "夏尔", source: "local", azure: false }
+  ];
+  const glyphs = {
+    "arrow-left": "←", "battery-full": "▰", "book-open": "▤", "chart-no-axes-column-increasing": "▥",
+    "chevron-right": "›", library: "▥", list: "≡", "pencil-line": "✎", plus: "+", search: "⌕", sparkles: "✦", wifi: "≋", x: "×"
+  };
+  const icon = (name) => '<i data-lucide="' + name + '" data-fallback="' + glyphs[name] + '" aria-hidden="true"></i>';
+  const escape = (value) => String(value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+  const icons = () => globalThis.lucide?.createIcons({ attrs: { width: 17, height: 17 } });
+  const status = '<div class="lr-status" aria-hidden="true">15:44<span>' + icon("wifi") + icon("battery-full") + '</span></div>';
+  const bookline = '<p class="lr-bookline">' + icon("book-open") + '<span>' + book + '</span></p>';
+  const add = '<button class="lr-primary cursor-interaction" type="button" data-action="add">' + icon("plus") + '新增术语</button>';
+  const back = '<button class="lr-icon cursor-interaction" type="button" data-action="close-book" aria-label="返回书架">' + icon("arrow-left") + '</button>';
+  const close = '<button class="lr-icon cursor-interaction" type="button" data-action="close-panel" aria-label="关闭">' + icon("x") + '</button>';
+  const search = '<label class="lr-search">' + icon("search") + '<input type="search" aria-label="搜索术语或译法" placeholder="搜索术语或译法" autocomplete="off"></label>';
+  const filters = '<div class="lr-filters" role="group" aria-label="术语来源">' + Object.entries(sources).map(([key, label]) =>
+    '<button type="button" class="lr-filter cursor-interaction" data-filter="' + key + '" aria-pressed="' + (key === "all") + '">' + label + '</button>'
+  ).join("") + '</div>';
+  const picker = '<label class="lr-source-picker"><select aria-label="术语来源">' + Object.entries(sources).map(([key, label]) =>
+    '<option value="' + key + '">' + label + '</option>'
+  ).join("") + '</select></label>';
+  const summary = '<div class="lr-summary"><span data-count aria-live="polite"></span><span data-caption></span></div>';
+  const results = '<div class="lr-results" data-results></div>';
+  const shelf = '<div class="lr-shelf" data-shelf hidden><div class="lr-shelf-head">书架<span aria-hidden="true">' + icon("library") + '</span></div>' +
+    '<div class="lr-shelf-card"><span class="lr-cover">' + icon("book-open") + '</span><span>' + book + '</span></div>' +
+    '<button class="lr-shelf-open cursor-interaction" type="button" data-action="open-book">' + icon("list") + '打开术语表</button></div>';
+  const sourceCards = [
+    ["manual", "pencil-line", "查看自己添加的译法"],
+    ["ai", "sparkles", "315 条"],
+    ["local", "chart-no-axes-column-increasing", "浏览从书中提取的词条"]
+  ].map(([key, name, subtitle]) =>
+    '<button class="lr-source-card cursor-interaction" type="button" data-source="' + key + '"><span class="lr-source-icon">' + icon(name) +
+    '</span><span><strong>' + sources[key] + '</strong><small>' + subtitle + '</small></span>' + icon("chevron-right") + '</button>'
+  ).join("");
+
+  function mainScreen(design) {
+    const heading = '<h2>术语表</h2>';
+    if (design === "list") {
+      return '<header class="lr-toolbar">' + back + heading + add + '</header>' + bookline +
+        '<div class="lr-tools">' + search + filters + '</div>' + summary + results;
+    }
+    if (design === "index") {
+      return '<header class="lr-toolbar">' + back + heading + add + '</header>' +
+        '<p class="lr-index-title">' + book + '</p><p class="lr-bookline">The Lord of the Rings · Book 1</p>' +
+        '<div class="lr-tools">' + search + picker + '</div>' + summary + results;
+    }
+    if (design === "drawer") {
+      return '<div class="lr-shelf" aria-hidden="true"><div class="lr-shelf-head">3 本书<span>' + icon("library") + '</span></div>' +
+        '<div class="lr-shelf-card"><span class="lr-cover">' + icon("book-open") + '</span><span>' + book + '</span></div></div>' +
+        '<div class="lr-shelf-veil"></div><div class="lr-sheet"><div class="lr-grip" aria-hidden="true"></div>' +
+        '<header class="lr-toolbar">' + heading + add +
+        '<button type="button" class="lr-icon cursor-interaction" aria-label="收起术语表" data-action="close-book">' + icon("x") + '</button></header>' +
+        bookline + '<div class="lr-tools">' + search + picker + '</div>' + summary + results + '</div>';
+    }
+    return '<header class="lr-toolbar">' + back + add + '</header><h2 class="lr-source-heading">术语表</h2>' +
+      bookline + '<div class="lr-tools">' + search + '</div>' +
+      '<div data-source-home><p class="lr-source-label">按来源浏览</p><div class="lr-source-cards">' + sourceCards +
+      '</div><button class="lr-all-action cursor-interaction" type="button" data-source="all">查看全部术语' + icon("chevron-right") + '</button></div>' +
+      '<div data-source-list hidden><header class="lr-source-list-header">' +
+      '<button class="lr-icon cursor-interaction" type="button" data-action="source-home" aria-label="返回来源">' + icon("arrow-left") +
+      '</button><h3 data-source-title></h3></header>' + summary + results + '</div>';
+  }
+
+  function azureSwitch(entry) {
+    return '<label class="lr-switch cursor-interaction"><input type="checkbox" role="switch" data-azure="' + entry.id +
+      '" aria-label="' + escape(entry.term) + '：参与 Azure 整句翻译"' + (entry.azure ? " checked" : "") + '><span></span></label>';
+  }
+
+  function rowMarkup(entry, design, showSource) {
+    const translation = entry.translation || "保留原文";
+    const tag = showSource ? '<span class="lr-tag">' + sources[entry.source] + '</span>' : "";
+    const control = design === "index" ? icon("chevron-right") : azureSwitch(entry);
+    const note = design === "list" && entry.note ? '<p class="lr-notes">' + escape(entry.note) + '</p>' : "";
+    return '<li class="lr-row"><button type="button" class="lr-term cursor-interaction" data-term="' + entry.id + '">' +
+      '<span class="lr-original">' + escape(entry.term) + '</span><span class="lr-translation">' + escape(translation) +
+      '</span></button><div class="lr-row-end">' + tag + control + '</div>' + note + '</li>';
+  }
+
+  function createPrototype(phone) {
+    const design = phone.dataset.design;
+    const state = { entries: entries.map((entry) => ({ ...entry })), filter: "all", letter: "", nextId: 1, source: null };
+    phone.innerHTML = '<div data-screen class="lr-main">' + status + shelf +
+      '<div class="lr-main" data-main>' + mainScreen(design) + '</div><div class="lr-gesture" aria-hidden="true"></div></div>' +
+      '<div class="lr-overlay" data-overlay hidden><section class="lr-dialog" role="dialog" aria-modal="true" aria-label="术语详情" data-panel></section></div>';
+    const screen = phone.querySelector("[data-screen]");
+    const main = phone.querySelector("[data-main]");
+    const shelfScreen = phone.querySelector("[data-shelf]");
+    const searchInput = main.querySelector('input[type="search"]');
+    const sourcePicker = main.querySelector("select");
+    const list = main.querySelector("[data-results]");
+    const count = main.querySelector("[data-count]");
+    const caption = main.querySelector("[data-caption]");
+    const overlay = phone.querySelector("[data-overlay]");
+    const panel = phone.querySelector("[data-panel]");
+    let previousFocus;
+
+    function renderList() {
+      const query = searchInput.value.trim().toLocaleLowerCase();
+      const selected = design === "source" ? state.source || "all" : state.filter;
+      if (design === "source") {
+        const isHome = !state.source && !query;
+        main.querySelector("[data-source-home]").hidden = !isHome;
+        main.querySelector("[data-source-list]").hidden = isHome;
+        main.querySelector("[data-source-title]").textContent = state.source === "all" ? "全部术语" : sources[state.source] || "搜索结果";
+      }
+      const matching = state.entries.filter((entry) =>
+        (selected === "all" || entry.source === selected) &&
+        [entry.term, entry.translation, entry.note].some((part) => part?.toLocaleLowerCase().includes(query))
+      ).sort((left, right) => left.term.localeCompare(right.term, "en"));
+      const initial = (entry) => entry.term.charAt(0).toUpperCase();
+      const letters = [...new Set(matching.map(initial))];
+      const visible = state.letter ? matching.filter((entry) => initial(entry) === state.letter) : matching;
+      count.textContent = visible.length + " 条示例";
+      caption.textContent = design === "index" ? "按英文首字母" : "整句翻译";
+      const allRows = (items) => '<ul class="lr-items">' + items.map((entry) => rowMarkup(entry, design, selected === "all")).join("") + '</ul>';
+      if (!visible.length) {
+        list.innerHTML = '<p class="lr-empty">没有匹配的术语</p>';
+      } else if (design === "index") {
+        list.innerHTML = '<nav class="lr-letter-rail" aria-label="首字母索引">' +
+          [["", "全部"], ...letters.map((letter) => [letter, letter])].map(([key, label]) =>
+            '<button class="lr-letter cursor-interaction" type="button" data-letter="' + escape(key) + '" aria-pressed="' +
+            (key === state.letter) + '">' + escape(label) + '</button>'
+          ).join("") + '</nav>' + letters.filter((letter) => !state.letter || letter === state.letter).map((letter) =>
+            '<section aria-label="' + escape(letter) + '"><p class="lr-initial">' + escape(letter) + '</p>' +
+            allRows(visible.filter((entry) => initial(entry) === letter)) + '</section>'
+          ).join("");
+      } else {
+        list.innerHTML = allRows(visible);
+      }
+      icons();
+    }
+
+    function openPanel(markup, label, trigger) {
+      previousFocus = trigger;
+      panel.innerHTML = markup;
+      panel.setAttribute("aria-label", label);
+      overlay.hidden = false;
+      screen.inert = true;
+      icons();
+      (panel.querySelector('input[name="term"]') || panel.querySelector("button")).focus();
+    }
+
+    function closePanel() {
+      overlay.hidden = true;
+      screen.inert = false;
+      previousFocus?.focus();
+    }
+
+    function showAdd(trigger) {
+      openPanel('<div class="lr-dialog-head"><h3>新增术语</h3>' + close + '</div><form>' +
+        '<label class="lr-field">英文术语<input name="term" required maxlength="60" autocomplete="off"></label>' +
+        '<label class="lr-field">译法<input name="translation" maxlength="60" autocomplete="off"><small>留空时保留原文。手动译法优先于 AI 自动译法。</small></label>' +
+        '<div class="lr-dialog-actions"><button class="cursor-interaction" type="button" data-action="close-panel">取消</button>' +
+        '<button class="lr-primary cursor-interaction" type="submit">保存术语</button></div></form>', "新增术语", trigger);
+    }
+
+    function showDetail(entry, trigger) {
+      openPanel('<div class="lr-dialog-head"><h3>' + escape(entry.term) + '</h3>' + close +
+        '</div><p>' + escape(entry.translation || "保留原文") + ' · ' + sources[entry.source] +
+        '</p>' + (entry.note ? '<p>' + escape(entry.note) + '</p>' : '') +
+        '<div class="lr-setting"><div>参与 Azure 整句翻译<p>关闭后仅用于点词提示</p></div>' +
+        azureSwitch(entry) + '</div>', "术语详情", trigger);
+    }
+
+    function pickSource(value) {
+      state.source = value;
+      searchInput.value = "";
+      renderList();
+    }
+
+    function showShelf(show) {
+      main.hidden = show;
+      shelfScreen.hidden = !show;
+      if (show) {
+        shelfScreen.querySelector("button").focus();
+      } else {
+        main.querySelector("button").focus();
+      }
+    }
+
+    phone.addEventListener("click", (event) => {
+      if (event.target === overlay) closePanel();
+      const button = event.target.closest("button");
+      if (!button) return;
+      const { action, filter, letter, term, source } = button.dataset;
+      if (action === "close-book") showShelf(true);
+      if (action === "open-book") showShelf(false);
+      if (action === "add") showAdd(button);
+      if (action === "close-panel") closePanel();
+      if (action === "source-home") {
+        pickSource(null);
+        main.querySelector("[data-source-home] button").focus();
+      }
+      if (source) {
+        pickSource(source);
+        main.querySelector("[data-source-list] button").focus();
+      }
+      if (term) showDetail(state.entries.find((entry) => entry.id === term), button);
+      if (filter) {
+        state.filter = filter;
+        main.querySelectorAll("[data-filter]").forEach((item) => item.setAttribute("aria-pressed", item === button));
+        renderList();
+      }
+      if (letter !== undefined) {
+        state.letter = letter;
+        renderList();
+        [...list.querySelectorAll("[data-letter]")].find((item) => item.dataset.letter === letter)?.focus();
+      }
+    });
+
+    phone.addEventListener("input", (event) => {
+      if (event.target === searchInput) {
+        state.letter = "";
+        renderList();
+      }
+      if (event.target.name === "term") event.target.setCustomValidity("");
+    });
+
+    phone.addEventListener("change", (event) => {
+      if (event.target === sourcePicker) {
+        state.filter = sourcePicker.value;
+        state.letter = "";
+        renderList();
+      }
+      const id = event.target.dataset.azure;
+      if (id) {
+        const entry = state.entries.find((item) => item.id === id);
+        entry.azure = event.target.checked;
+        phone.querySelectorAll('[data-azure="' + id + '"]').forEach((toggle) => { toggle.checked = entry.azure; });
+      }
+    });
+
+    phone.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const input = event.target.elements.term;
+      const term = input.value.trim();
+      if (!term) {
+        input.setCustomValidity("请输入英文术语");
+        input.reportValidity();
+        return;
+      }
+      const translation = event.target.elements.translation.value.trim();
+      const existing = state.entries.find((entry) => entry.source === "manual" && entry.term.toLocaleLowerCase() === term.toLocaleLowerCase());
+      if (existing) {
+        existing.translation = translation;
+      } else {
+        state.entries.push({ id: "manual-" + state.nextId++, term, translation, source: "manual", azure: true });
+      }
+      state.filter = "manual";
+      state.letter = "";
+      if (sourcePicker) sourcePicker.value = "manual";
+      main.querySelectorAll("[data-filter]").forEach((item) => item.setAttribute("aria-pressed", item.dataset.filter === "manual"));
+      if (design === "source") state.source = "manual";
+      searchInput.value = "";
+      closePanel();
+      renderList();
+    });
+
+    phone.addEventListener("keydown", (event) => {
+      if (!overlay.hidden && event.key === "Escape") {
+        event.preventDefault();
+        closePanel();
+      }
+      if (!overlay.hidden && event.key === "Tab") {
+        const controls = [...panel.querySelectorAll("button, input")];
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        }
+        if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    });
+
+    renderList();
+    if (globalThis.Tweak) {
+      const settings = { spacing: 11, corner: 25 };
+      const tweak = new globalThis.Tweak({
+        container: phone,
+        onChange: () => {
+          phone.style.setProperty("--row-space", settings.spacing + "px");
+          phone.style.setProperty("--radius", settings.corner + "px");
+        }
+      });
+      if (design === "list") tweak.addSlider(settings, "spacing", { label: "条目间距", min: 6, max: 15, unit: "px" });
+      tweak.addSlider(settings, "corner", { label: "屏幕圆角", min: 12, max: 32, unit: "px" });
+    }
+  }
+  root.querySelectorAll(".lr-phone").forEach(createPrototype);
+})();
+</script>

@@ -721,15 +721,38 @@
           }
           window.lrLookupAt = textAtPoint;
 
+          // Native ranges and their handles belong to the browser. Never turn
+          // their drag into pagination, scrolling, or a fresh word lookup.
+          function hasReaderSelection() {
+            const selection = window.getSelection ? window.getSelection() : null;
+            if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
+            const content = document.getElementById('lingua-reader-content');
+            return !!(content && content.contains(selection.getRangeAt(0).commonAncestorContainer));
+          }
+
           let down = null;
           document.addEventListener('pointerdown', function(event) {
-            down = { x: event.clientX, y: event.clientY, time: Date.now() };
+            if (event.isPrimary === false || (event.button != null && event.button !== 0)) {
+              down = null;
+              return;
+            }
+            down = {
+              x: event.clientX, y: event.clientY, time: Date.now(),
+              selecting: hasReaderSelection(),
+              mouseText: event.pointerType === 'mouse' && !!textAtPoint(event.clientX, event.clientY, true)
+            };
             dragScrollActive = false;
             lastScrollY = event.clientY;
           }, true);
 
           document.addEventListener('pointermove', function(event) {
             if (!down) return;
+            if (down.selecting || hasReaderSelection() ||
+                (down.mouseText && (Math.abs(event.clientX - down.x) > 12 || Math.abs(event.clientY - down.y) > 12))) {
+              down = null;
+              dragScrollActive = false;
+              return;
+            }
             if (dragScrollActive) {
               const scroller = document.getElementById('lr-scroller');
               if (scroller) {
@@ -769,6 +792,11 @@
 
           document.addEventListener('pointerup', function(event) {
             if (!down) return;
+            if (down.selecting || hasReaderSelection()) {
+              down = null;
+              dragScrollActive = false;
+              return;
+            }
             const rawDx = event.clientX - down.x;
             const rawDy = event.clientY - down.y;
             const dx = Math.abs(rawDx);

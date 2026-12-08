@@ -1,0 +1,80 @@
+Linux生产部署工具（交付模板；只有管理员执行apply/reset-token才改服务器）
+
+文件（相对仓库根）：
+  tools/dsh-reading-gateway/deploy.mjs
+  tools/dsh-reading-gateway/reading-gateway.service.in
+  tools/dsh-reading-gateway/reading-gateway.nginx.conf
+  tools/dsh-reading-gateway/gateway.mjs
+  src/shared/src/main/resources/com/linguareader/shared/ai/reading-explanation-system.txt
+部署时保留上述目录结构；或用 --system-file 显式指定同版本可信提示文本。
+公网阅读网关在启动时读取发行目录中的可信提示，实际传给 DSH 的是服务端版本。
+客户端更新提示后，先比较新包内提示与服务端 current 发行目录提示的 SHA-256；
+两者相同后再用正式客户端评测生成质量。只捕获客户端发出的 system 不能核实上游版本。
+需要Linux root、现有Node与完整DSH npm安装、systemd LoadCredential/DynamicUser、Nginx。
+不运行npm、不联网安装，不改旧dsh-task-api服务，不创建第二个TLS站点。
+
+1. 在已有DSH命令可见的管理员shell中，确认真实runtime路径（只获取路径）：
+   runtime=$(dirname "$(dirname "$(readlink -f "$(command -v dsh)")")")
+   如果root PATH找不到dsh，管理员传入已验证安装的绝对目录；不要猜测/opt路径。
+   runtime须含package.json、lib/bin.js和完整node_modules；允许内部符号链接，拒绝越出
+   该发行目录的链接，避免误复制其他文件。不会复制.env或.env.*。源安装不会被改动。
+
+2. 生产启用确认后执行（TLS_NAME是既有证书SAN和server_name中的真实DNS名称或IPv4）：
+   sudo /usr/bin/node tools/dsh-reading-gateway/deploy.mjs apply \
+     --runtime-source "$runtime" --tls-name "$TLS_NAME"
+   默认读取 /etc/dsh-task-api.env（root私有，仅向模型提供所需环境），修改现有
+   /etc/nginx/sites-available/linguareader-packs 中 listen 25447 ssl 且server_name匹配
+   TLS_NAME的唯一server块；不更改证书、监听端口或其他location。可用选项：
+     --env-file /绝对路径/model.env
+     --site-file /etc/nginx/sites-available/linguareader-packs
+     --tls-port 25447
+     --tls-ca-file /绝对路径/私有CA.pem   （仅既有私有CA时；绝不跳过证书校验）
+     --system-file /绝对路径/reading-explanation-system.txt
+   路径只接受无空格的绝对Linux路径。先确认25201未被临时验证进程占用；脚本不会杀它。
+
+3. 脚本创建的独立资源：
+   /opt/linguareader-reading/releases/<内容哈希>/：root拥有且不允许组/其他人写的运行时、
+     网关与提示；current为原子切换链接。源DSH所有依赖复制到root拥有的独立发行目录。
+   /etc/systemd/system/linguareader-reading.service：DynamicUser、独立StateDirectory、
+     HOME/DSH_HOME；只读系统和原HOME屏蔽；TASK_API_TOKEN和SSH代理环境双重unset，
+     服务进程不能读取EnvironmentFile本身。不是管理员任务服务身份。
+   /etc/linguareader-reading/token：独立32字节随机Bearer，root:root 0600，目录0700。
+     systemd LoadCredential后，由DynamicUser执行ExecStartPre install -m0400复制到
+     /run/linguareader-reading/token；RuntimeDirectory目录0700，显式TOKEN_FILE固定此路径。
+     兼容该机systemd credential挂载0440的情况，插件仍严格检查普通token文件权限。
+     不输出内容、不进命令行或文档。
+   /var/lib/linguareader-reading/：仅此服务的可写状态。
+   /etc/nginx/snippets/linguareader-reading.conf：只有两个精确路由
+     = /reading-ai/v1/models（GET）和 = /reading-ai/v1/chat/completions（POST），
+     分别转发127.0.0.1:25201/v1/models和/v1/chat/completions，
+     只转发Authorization及必要Content-Type；255秒代理读写超时，禁用访问/正文日志。
+     原任务路由保持原状；网关不上公网监听，不添加通配路由或开放管理接口。
+
+4. 验证与失败回滚：nginx -t后只启动/重启独立阅读服务，验证回环鉴权、模型列表、
+   非模型调用的POST边界，再平滑nginx reload并连接127.0.0.1、保留真实Host核验HTTPS。
+   reload 后最多等待 30 秒，让新 worker 接管连接。短暂的旧路由 404、临时代理错误和
+   连接复位可以重试。证书或鉴权错误会直接触发失败处理。
+   DNS目标发送真实SNI并核对DNS SAN；IPv4目标不发送SNI，严格核对IP SAN（无DEP0123），
+   兼容现有Let's Encrypt公网IP证书；不关闭证书校验。
+   这些检查不请求模型。失败恢复原token、current链接、unit、站点、snippet及原阅读
+   服务active/enabled状态；若reload已发生则恢复后再reload。绝不重启原dsh-task-api。
+   输出rollback=restored或NEEDS_OPERATOR；备份在/var/lib/linguareader-reading-deploy/backup-*，
+   目录0700、文件0600，可能含旧阅读token，仅root管理。新建未激活发行目录不自动删除。
+   相同输入重复apply不轮换token；文件相同、服务健康时不restart/reload。
+
+5. 单独检查及令牌重置（均不输出token；重置会短暂重启阅读服务、使应用旧key失效）：
+   sudo /usr/bin/node tools/dsh-reading-gateway/deploy.mjs check --tls-name "$TLS_NAME"
+   sudo /usr/bin/node tools/dsh-reading-gateway/deploy.mjs reset-token --tls-name "$TLS_NAME"
+   reset-token只改独立阅读token并重启阅读服务；失败恢复旧token，不动Nginx或模型凭据。
+   管理员通过受控秘密传递流程把阅读token填入应用，不要cat到共享终端/聊天/日志。
+
+应用：base URL=https://既有域名或IP:25447/reading-ai/v1，协议openai-completions；模型来自鉴权列表。
+服务默认16384、最大32768 tokens，215秒总时限；客户端读超时240秒，代理255秒。
+生成返回 429 时，upstream_quota 表示模型供应商报告额度问题，upstream_rate_limit
+表示上游限流。上游明确提供有效重试时间时，响应带有 Retry-After（秒）。
+gateway_busy 表示阅读网关已有请求在执行，可在该请求结束后重试。
+安装回滚只验证传输/权限，不代表模型阅读质量已通过；生产确认后另做实际图书验收。
+
+本机离线测试（不会执行systemctl/nginx、读取生产凭据或修改系统目录）：
+   node --check tools/dsh-reading-gateway/deploy.mjs
+   node --test tools/dsh-reading-gateway/deploy.test.mjs tools/dsh-reading-gateway/gateway.test.mjs

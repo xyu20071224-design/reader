@@ -15,13 +15,21 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /** Explicit local acceptance only. The normal application never imports or probes automatically. */
-internal class DesktopReaderAcceptance(val home: File, private val fixture: File, private val automaticClose: Boolean = false) {
+internal class DesktopReaderAcceptance(
+    val home: File,
+    private val fixture: File,
+    private val automaticClose: Boolean = false,
+    private val selectionRequested: Boolean = automaticClose && java.lang.Boolean.getBoolean("lr.readerAcceptance.selection")
+) {
+    private var selectionProbe: DesktopExplanationSelectionAcceptance? = null
     private val nonce = UUID.randomUUID().toString()
     private val challenge = UUID.randomUUID().toString()
     private val report = File(home, "reader-acceptance.json")
     private val events = File(home, "reader-acceptance.jsonl")
     private val stages = linkedMapOf("隔离目录与固定夹具" to false, "EPUB导入" to false,
-        "JCEF初始化" to false, "章节正文渲染" to false, "JS桥接往返" to false)
+        "JCEF初始化" to false, "章节正文渲染" to false, "JS桥接往返" to false).apply {
+            if (selectionRequested) put("真实选区与证据锚点", false)
+        }
     private var firstBlocker: String? = null
     private var renderProved = false
     private var bridgeTrips = 0
@@ -81,6 +89,24 @@ internal class DesktopReaderAcceptance(val home: File, private val fixture: File
 
     /** The second message can only contain the native response after the JS success callback ran. */
     @Synchronized fun query(method: String, args: JSONObject): String? {
+        val selection = selectionProbe
+        if (selection != null && method == "readerAcceptanceSelectionFailed" && args.optString("nonce") == selection.nonce) {
+            fail("真实选区：${args.optString("reason")}")
+            return "已记录选区失败"
+        }
+        if (selection != null && method == "onExplain" && selection.accepts(args)) {
+            if (firstBlocker != null || stages["JS桥接往返"] != true) return "选区验收尚未就绪"
+            return try {
+                stage("真实选区与证据锚点", selection.verify(args))
+                completeRuntime()
+                "已核对真实选区"
+            } catch (failure: Exception) {
+                completed = false
+                passed = false
+                fail("真实选区：${failure.message}")
+                "选区核对失败"
+            }
+        }
         if (method !in setOf("readerAcceptanceProbe", "readerAcceptanceAck")) return null
         if (firstBlocker != null || args.optString("nonce") != nonce) return "无效验收会话"
         if (method == "readerAcceptanceProbe") {
@@ -97,9 +123,7 @@ internal class DesktopReaderAcceptance(val home: File, private val fixture: File
             try {
                 bridgeTrips = 1
                 stage("JS桥接往返", JSONObject().put("往返次数", bridgeTrips))
-                completed = stages.values.all { it }
-                passed = completed && !reusedImport
-                emit("阅读器运行门禁", if (passed) "通过" else if (completed) "续读运行就绪（本轮未重复导入）" else "未完成", JSONObject())
+                completeRuntime()
             } catch (failure: Exception) {
                 passed = false
                 if (firstBlocker == null) firstBlocker = "验收证据写入失败：${failure.message}"
@@ -109,6 +133,13 @@ internal class DesktopReaderAcceptance(val home: File, private val fixture: File
             if (completed) runtimeResult.complete(passed)
         }
         return "已记录"
+    }
+
+    private fun completeRuntime() {
+        completed = stages.values.all { it }
+        passed = completed && !reusedImport
+        emit("阅读器运行门禁", if (passed) "通过" else if (completed) "续读运行就绪（本轮未重复导入）" else "未完成", JSONObject())
+        if (completed) runtimeResult.complete(passed)
     }
 
     fun probeScript(): String = """
@@ -126,7 +157,9 @@ internal class DesktopReaderAcceptance(val home: File, private val fixture: File
             window.cefQuery({request:'readerAcceptanceProbe|'+JSON.stringify({nonce:${JSONObject.quote(nonce)},
               installed:!!window.__linguaReaderInstalled,textLength:text.length,width:rect.width,height:rect.height,
               visible:document.visibilityState==='visible',url:location.href}),onSuccess:function(response){
-              window.cefQuery({request:'readerAcceptanceAck|'+JSON.stringify({nonce:${JSONObject.quote(nonce)},response:response})});
+              window.cefQuery({request:'readerAcceptanceAck|'+JSON.stringify({nonce:${JSONObject.quote(nonce)},response:response}),onSuccess:function(){
+                ${selectionProbe?.probeScript().orEmpty()}
+              }});
             }});
           }
           requestAnimationFrame(probe);
@@ -141,6 +174,7 @@ internal class DesktopReaderAcceptance(val home: File, private val fixture: File
             .put("固定夹具", fixture.canonicalPath).put("夹具SHA256", FIXTURE_SHA256)
             .put("模式", mode).put("固定延时退出", false).put("JS桥接往返次数", bridgeTrips)
             .put("事件驱动自动关闭", automaticClose)
+            .put("启用真实选区验收", selectionRequested)
             .put("自动关闭通过", automaticClosePassed ?: JSONObject.NULL)
             .put("自动验收通过", automaticClose && automaticClosePassed == true && passed && firstBlocker == null)
             .put("验收类型", if (reusedImport) "冷启动续读复核" else "首次完整运行验收")
@@ -192,6 +226,7 @@ internal class DesktopReaderAcceptance(val home: File, private val fixture: File
                 throw failure
             }
             session.recordImport(book.id, book.chapters.size, reused)
+            if (session.selectionRequested) session.selectionProbe = DesktopExplanationSelectionAcceptance(book)
             Thread {
                 Thread.sleep(120_000)
                 if (!session.completed) session.fail("120秒内未完成${session.stages.entries.firstOrNull { !it.value }?.key ?: "运行门禁"}；超时仅记录失败，不会固定延时误报成功")

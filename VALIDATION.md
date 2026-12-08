@@ -100,6 +100,135 @@ adb shell am instrument -w -r -e class $cases com.linguareader.app.verify.native
 - [随机点播设备测试](src/app/src/androidTest/java/com/linguareader/app/tts/RandomClickPlaybackInstrumentedTest.kt) 使用固定延迟的模拟合成，覆盖命中句内片段、旁白与角色分轨及旧档案别名锁定。MiMo 实网另验证预置与描述生成音色均可返回 WAV。
 - 合并版在隔离工作树用 Windows JDK 17、SDK 35 和 `-PverifyBuild` 离线运行 Android 与共享层定向测试、`:app:lintDebug`、`:app:assembleDebug`、`:app:assembleDebugAndroidTest` 和 `:desktopApp:compileKotlin`。应用和测试 APK 构建成功，桌面 Kotlin 编译通过，Lint 为 0 个错误、108 条警告。共享层 139 项通过、2 项因本机 Python 不可用跳过。Android 272 项通过，`PackVoiceConsumptionTest` 仍有 1 项在 Windows 主机上因 `File.renameTo` 无法替换现有资源包注册表而失败。该生产路径沿用主线。
 - 在 PKB110 安装合并版独立验证 APK 和测试 APK，用 `adb shell am instrument -w -r -e class com.linguareader.app.tts.RandomClickPlaybackInstrumentedTest com.linguareader.app.verify.test/androidx.test.runner.AndroidJUnitRunner` 验证，3 项通过。固定 140 ms 模拟合成下，16 个冷缓存随机点播到播放器启动的均值为 272.2 ms。
+## 2026-12-08 Android / 桌面选段解释（F-153）
+
+### 新版解释规则已上线并完成公网复测（2026-12-08）
+
+独立阅读服务切换到发行版本 `cfd49e59570cf35c0c0f5a19`，远端规则与交付客户端的 SHA-256 一致。服务 active、enabled，本地及 TLS 鉴权路由检查通过，原阅读令牌仍可使用。[部署记录](artifacts/reading-explanation-20261208/first-answer-validation/updated-public/deployment.json)
+
+两道《史记》首问均由交付的桌面 JAR 调用公网 DSH。读者口语短问耗时 37 秒，首条详档已结合入学、考课、补缺与籍奏解释“路”，简短档仍是环节清单。原验收题首次返回 HTTP 502，重试耗时 67 秒，首条简短档仍保留原词，具体制度在下一条说明。两题共 12 处引文连续逐字匹配。此次上线成功，简短档首条独立答清问题的质量标准仍未通过。[口语短问原答](artifacts/reading-explanation-20261208/first-answer-validation/updated-public/natural/shiji-validated.json) · [首次错误](artifacts/reading-explanation-20261208/first-answer-validation/updated-public/original/failure.json) · [原题重试回答](artifacts/reading-explanation-20261208/first-answer-validation/updated-public/original-retry/shiji-validated.json) · [引文校验](artifacts/reading-explanation-20261208/first-answer-validation/updated-public/verification.json)
+
+### 文言文首答改进与公网规则版本核对（2026-12-08）
+
+新客户端要求文言文首条的三个档位各自先用现代汉语回答，引用选区和实际采用的同篇证据，解释材料写明的条件、过程与结果。没有注本时保留字义歧义。已构建[签名 Android APK](artifacts/reading-explanation-20261208/first-answer-validation/android/app-debug.apk)和[桌面启动器](artifacts/reading-explanation-20261208/first-answer-validation/desktop-binaries/uber-jar/launch.cmd)对应的[独立 JAR](artifacts/reading-explanation-20261208/first-answer-validation/desktop-binaries/uber-jar/LinguaReader-reading-explanation.jar)。三份包内规则均与源文件逐字节一致，Android 签名与原版相同。[包内校验](artifacts/reading-explanation-20261208/first-answer-validation/artifact-check.json)
+
+用新桌面 JAR 分别提交读者口语短问和原验收题，选区与所给四份证据保持一致，均为首次提问。两题分别耗时 55 秒和 110 秒，合计 11 处引文均能在对应材料中逐字定位。两题首条都未把进学、考课和有条件的进用连成白话。公网网关使用启动时锁定的服务端提示，当前部署记录仍为旧版本。这两题验证了客户端传输与旧规则表现；新版规则的公网效果有待服务端切换后实测。[版本与引文核对](artifacts/reading-explanation-20261208/first-answer-validation/public-comparison.json) · [网关离线测试](artifacts/reading-explanation-20261208/first-answer-validation/gateway-tests.log)
+
+本次三模块 JVM 回归共 1,765 项，1,761 项通过，4 项跳过，0 项失败。阅读解释专项 47 项全过，已计入 JVM 数字；网关和部署另有 32 项全过。Android Lint 为 0 错误、106 个警告。首次全量调用卡在 Windows 商店版 Python 启动器，使用已验证签名的临时 Python 3.12.10 后重跑成功。评读和程序校验分别记录。[自动测试统计](artifacts/reading-explanation-20261208/first-answer-validation/verification.json) · [首次短问与原验收题评读](artifacts/reading-explanation-20261208/first-answer-validation/review.md)
+
+### 《史记》公网首答与追问（2026-12-08 北京时间 17:24 起）
+
+使用已交付的桌面 JAR，通过公网 HTTPS 端点调用 `deepseek-flash`。对“广厉学官之路”提交首问和一次追问，两轮使用相同选段和四份原文材料。两次均收到模型回答。首问耗时 106 秒，5 条解释通过客户端校验；追问耗时 103 秒，4 条通过。独立评读将两轮共 9 处引文与实际发给模型的相应材料逐字核对，全部匹配。[首问运行摘要](artifacts/reading-explanation-20261208/dsh-live/public-recheck-20261208T063730Z/run-summary.json) · [追问运行摘要](artifacts/reading-explanation-20261208/dsh-live/public-recheck-20261208T063730Z/followup/run-summary.json)
+
+当前语义验收结果为部分达成。首答列出了择选博士弟子、考课、补缺与籍奏，仍未直接说明这些步骤与“路”的关系。追问给出“制度上的途径／门路”，但简短档仍以“推广劝勉学官的那条路子”释原句。“补文学掌故缺”与“太常籍奏”也须分别说明，后者写明的是登记奏报。两份评读均将编辑补充与模型原答分列。[首答评读](artifacts/reading-explanation-20261208/dsh-live/public-recheck-20261208T063730Z/review.md) · [追问评读](artifacts/reading-explanation-20261208/dsh-live/public-recheck-20261208T063730Z/followup/review.md)
+
+### 常驻公网部署
+
+2026-12-08 已在指定主机启用 `linguareader-reading.service`，配置开机自启。阅读器使用 `https://62.234.28.97:25447/reading-ai/v1`、OpenAI 兼容 Chat Completions、模型 `deepseek-flash` 和独立阅读令牌。关闭本次所有 SSH 会话后，从工作站按系统证书信任验证 HTTPS：带令牌查询模型返回 200，无令牌返回 401，格式错误的生成请求返回 400。原 HTTPS 健康页、资源索引和原任务服务均返回 200。[公网检查](artifacts/reading-explanation-20261208/dsh-live/production-20261208-mxeb9vn6/public-routes.json)
+
+使用交付的桌面 JAR 从公网实际提交《史记》样文。首次生成遇到上游 429。网关细分额度与短时限流后再测，DSH 报告 `upstream_quota`，未提供可转交的重试时间，本轮未产生新解读。恢复该模型的可用额度后需再做公网生成验收。首次部署曾在 Nginx 重载后的路由交接期间回滚；加入限时就绪检查后部署成功。部署与网关测试共 32 项通过。[部署与生成验收](artifacts/reading-explanation-20261208/dsh-live/production-20261208-mxeb9vn6/deployment.json)
+
+### DSH 服务身份与阅读材料归属
+
+最终三模块 JVM 回归共 1,762 项，1,758 项通过、4 项跳过、0 项失败。共享模块通过 908 项、跳过 2 项，桌面 66 项全部通过，Android 通过 784 项、跳过 2 项。网关与部署程序另有 24 项测试全部通过。Android Lint 为 0 项错误、106 项警告。[回归统计](artifacts/reading-explanation-20261208/platform-validation/test-summary.json) · [Android Lint](artifacts/reading-explanation-20261208/platform-validation/android/lint-results-debug.html)
+
+交付[最终签名 Android 调试包](artifacts/reading-explanation-20261208/platform-validation/android/app-debug-explanation-final.apk)和[独立桌面 JAR](artifacts/reading-explanation-20261208/platform-validation/desktop-binaries/uber-jar/LinguaReader-reading-explanation.jar)。桌面可使用同目录的[Windows 启动器](artifacts/reading-explanation-20261208/platform-validation/desktop-binaries/uber-jar/launch.cmd)。实际从 JAR 启动并通过六项 Chromium 验收。两端包内均含正式的解释规则。Windows 原生安装映像打包遇到输出目录权限错误，交付的桌面程序使用 Java 17 或更高版本。[桌面验收结果](artifacts/reading-explanation-20261208/platform-validation/desktop-jar-native/home/reader-acceptance.json) · [最终交付校验与签名](artifacts/reading-explanation-20261208/platform-validation/final-report.json)
+
+本轮尝试在 Android 35 模拟器复跑材料来源表单。测试 APK 构建成功；模拟器线程挂起，ADB 维持离线，未执行本轮设备断言。先前设备上的实际选区和材料保存结果见下方，二者验证的版本和范围不同。
+
+最终 Android 客户端另跑解释面板的 12 项 JVM / Compose 专项，全部通过。新增用例直接点击实际表单的来源选择控件，验证“补充材料”改标为“原作或作者自释”后，两项设置和其余草稿字段同时保留。弹窗整窗在 Robolectric 上等待空闲超时，专项验证的是控件交互。此组与全量回归存在重叠，不将 12 项重复计入全量数字。[解释面板专项 XML](artifacts/reading-explanation-20261208/platform-validation/android/material-source-picker-tests.xml)
+
+在指定主机上使用 DSH 自己的模型服务身份，以仅提供文本生成的临时实例调用 `deepseek-flash`。早期普通 SSH 账号缺凭据的结果保留在下方。第一次以 8192 token 请求遇到输出上限。调整为解释专用的 16384 token 和 240 秒客户端读取时限后，两案均获得真实模型答复，分别用时 49 秒、67 秒。[首轮调用记录](artifacts/reading-explanation-20261208/dsh-live/http-20261208-130931-078/run-summary.json)
+
+首轮逐项评读发现《史记》缩写了适任与奏报条件，《第二沉思》错译了一处系词结构，作者另文答辩也因被标成解释者陈述而未展示。已保存原答和失败判断。修订后的共享规则要求各档保留条件、忠实处理原句的语法关系并区分另著自释。共享引擎和材料工作流专项测试共 32 项通过，覆盖实际导入、旧格式材料、角色持久化及跨作品自释。[首轮逐条评读](artifacts/reading-explanation-20261208/dsh-live/http-20261208-130931-078/review.md)
+
+### 通用网关和真实文献对照
+
+第二轮通过可接受任意图书的[通用 DSH 网关](tools/dsh-reading-gateway/gateway.mjs)及独立 Bearer 鉴权执行。无令牌查询返回 401，携带专用阅读令牌查询返回 `deepseek-flash`。《史记》用时 83 秒，展示 5 条；《第二沉思》用时 58 秒，展示 4 条。共 13 处引文逐字匹配，四条哲学说明正确分开原章与后来的答辩。史记中“补缺”与“籍奏”的区分仍需读者对照原文，报告保留原回答以及单列的现代汉语校读。[真实模型调用](artifacts/reading-explanation-20261208/dsh-live/http-20261208-132020-089/run-summary.json) · [逐条评读](artifacts/reading-explanation-20261208/dsh-live/http-20261208-132020-089/review.md)
+
+另选霍布斯《第三组反驳》第二条和笛卡尔相应答复，测试双方是否赞成从思考者存在进一步断定其物质性。DSH 上游三次返回 429，包括间隔五分钟以上的退避重试，未产生第三案的 DSH 答复。另一次独立模型作答经过同一个产品校验器回放，显示 6 条陈述及 7 处引文。霍布斯承认存在判断的陈述和有关物质性的意见分别归给霍布斯，答复归给笛卡尔，材料缺少的指代和后续论证保留为缺口。[材料与版本](artifacts/reading-explanation-20261208/dsh-live/objections/sources.md) · [独立模型原答](artifacts/reading-explanation-20261208/dsh-live/objections/independent-answer.json) · [产品回放](artifacts/reading-explanation-20261208/dsh-live/validate-20261208-133019-932/objections-validated.json)
+
+部署预检确认既有 HTTPS 站点的 IPv4 证书通过系统信任校验；启用前阅读路由返回 404。服务器的既有 DSH 包可供部署程序复制，现有 Nginx 配置校验通过。独立部署模板仅在管理员明确执行时安装服务及重载 Nginx。[部署步骤](tools/dsh-reading-gateway/DEPLOY.txt)
+
+第三案由评读代理逐条对照原文复核。六条均保留双方姓名和论断范围，另标出末条法文摘录因省略前文而留下的指代缺口。[霍布斯与笛卡尔对读评语](artifacts/reading-explanation-20261208/dsh-live/validate-20261208-133019-932/review.md)
+
+最终客户端再次回放通用网关返回的原始答复。《史记》保留 5 条解释、5 处引文和两个缺口；《第二沉思》保留 4 条解释、8 处引文和零个缺口，作者标签已去重。临时网关已停止，两端临时令牌和远程验收目录已清理，原 DSH 任务服务健康检查返回 200。[史记最终回放](artifacts/reading-explanation-20261208/dsh-live/validate-20261208-133559-512/shiji-validated.json) · [沉思最终回放](artifacts/reading-explanation-20261208/dsh-live/validate-20261208-133600-467/meditation-validated.json)
+
+### 客户端与早期验证
+
+- [功能与评读标准](FEATURE_SPEC.md#313-文言文与哲学选段解释f-153)覆盖文言训释、哲学文本归属、单次推论授权、三档解释与离线复看。跨端共用的[工作流测试](src/shared/src/test/java/com/linguareader/shared/ai/ReadingPassageWorkflowTest.kt)通过本地 HTTP 返回固定答案，检验两部样书的材料选择、逐字引文、版本保存、请求故障及删除书籍时的并发处理。
+- JDK 17 下运行 `:shared:test :desktopApp:test`。共享模块 899 项，897 项通过、2 项跳过；桌面 66 项全部通过。独立 Windows Python 3.12.10 运行的 10 项现有同步服务测试全部通过。
+- 默认应用包名下运行 `:app:testDebugUnitTest :app:lintDebug`，Android JVM 测试 780 项中 778 项通过、2 项跳过。三模块合计通过 1,741 项、跳过 4 项、失败 0 项。[Android JVM 报告](src/app/build/reports/tests/testDebugUnitTest/index.html) · [Lint 报告](src/app/build/reports/lint-results-debug.html)（0 项错误、105 项警告）。本机为 Android JVM 测试分配 1.5 GiB 堆，每 80 个测试类轮换进程。Android 独立设备包经 `:app:assembleDebug :app:assembleDebugAndroidTest` 构建，未安装或替换日常使用的阅读器。
+- 桌面使用既有 Chromium / JCEF 运行时、固定 EPUB 和独立书库。六项验收通过，程序正常退出。真实 DOM 选区 “Mira” 经桥接返回第 0 章、第 1 段、偏移 0–4，并匹配原段摘录。启动配置与逐条证据见[桌面验收](artifacts/reading-explanation-20261208/jcef-native-selection-v3/home/reader-acceptance.json)和[桥接记录](artifacts/reading-explanation-20261208/jcef-native-selection-v3/home/reader-acceptance.jsonl)。该脚本自动创建浏览器选区，未做桌面鼠标手势或对话框视觉验收。
+- 实样使用 GPT‑6.1‑sol high 根据引擎实际生成的请求独立作答。两案均预先提供核过版本的公版原文与有限的相关材料。原始回答逐字送入生产校验器，然后由另一模型对照来源评读。首轮 11 条解释的 15 条引文全部匹配，评读仍发现《史记》简档把暂释写得太肯定，以及两案的缺口提示过于笼统。[来源与版本](artifacts/reading-explanation-20261208/quality/sources.json) · [首轮评读](artifacts/reading-explanation-20261208/quality/quality-review.md)
+- 第二轮保留相同问题与材料，改用明确要求各档保留歧义、允许空缺口并区分训诂与上下文不足的提示。另一个独立作答者给出 12 条解释和 12 处引用，全部通过逐字校验。《史记》简档改为暂释，《第二沉思》区分了命题之真与主观相信，也将“自明”的说法归于作者答辩。剩余问题包括“籍奏”容易被读成已授官，个别哲学条目需结合相邻条目理解。[史记结果](artifacts/reading-explanation-20261208/quality-v2/shiji-validated.json) · [沉思录结果](artifacts/reading-explanation-20261208/quality-v2/meditation-validated.json) · [第二轮评读](artifacts/reading-explanation-20261208/quality-v2/quality-review.md)
+- Android 使用独立包 `com.linguareader.app.passagecheck` 和模拟器 `emulator-5580`。系统触摸长按、点击原生选区菜单、按真实 Range 提取文本、打开离线解释及选区与翻页互不干扰，连续 3 轮各 3 项通过。[第一轮通过](artifacts/reading-explanation-20261208/android-selection-repeat-2.txt) · [第二轮通过](artifacts/reading-explanation-20261208/android-selection-repeat-3.txt) · [第三轮通过](artifacts/reading-explanation-20261208/android-selection-repeat-4.txt)。另以 [资料编辑设备测试](artifacts/reading-explanation-20261208/android-material-device.txt) 模拟保存失败，验证标题、作者、版本、角色与正文均保留，关闭重开后可重试并成功关闭编辑器。前期的[触摸目标窗口失败](artifacts/reading-explanation-20261208/android-selection-final.txt)与[自动化服务重复注册](artifacts/reading-explanation-20261208/android-selection-repeat-1.txt)保留供复核。
+- 实样与本地 HTTP 链路测试分别验证释义和适配器。样文质量由模型交叉评读，尚待人文学科读者复核。
+- 2026-12-08 对指定主机 62.234.28.97 实测。SSH 登录及主机密钥核对成功，DSH 版本 `0.2.0-rc.2`。现有任务服务在服务器本机的 `127.0.0.1:25200/health` 返回健康，`POST /v1/tasks` 需要任务令牌，未认证请求返回 401。默认 HTTPS 443 在本次测试连接超时。
+- [阅读器验证程序](artifacts/reading-explanation-20261208/dsh-live/run.ps1)经 SSH 隧道连接[临时文本网关](artifacts/reading-explanation-20261208/dsh-live/dsh-text-check.mjs)，网关只接受前述两份公版测试提示，以 DSH 的 `llm.stream` 调用 `deepseek-official / deepseek-flash`，不注册模型工具。第一案到达网关并进入模型调用，但 SSH 用户的默认模型配置缺少凭据，网关返回 502。该账号的 DSH 登录状态为 `signed-out`。第二案未提交模型；本轮无 DSH 释义可供评读。三种协议的本地回环模拟均通过，这些结果另存于[模拟链路记录](artifacts/reading-explanation-20261208/dsh-live/smoke-20261208-124622-469/run-summary.json)。
+
+## 2026-12-01 Android 书架术语表全屏列表
+
+- 从书架打开单本书的术语表时，进入全屏列表。顶部显示书名、搜索和来源筛选，列表保留分类、词条详情及逐条整句翻译开关。右上角「添加术语」打开独立表单，保存后显示手动词条。
+- `.\toolchain\build.ps1 --no-daemon --offline :app:testDebugUnitTest --tests '*BookGlossaryRepositoryTest' --tests '*GlossaryCategoryScreenTest' --tests '*GlossaryPreviewProbeTest' --tests '*ScaffoldInsetsContractTest' :app:lintDebug :app:assembleDebug -PverifyBuild '-Pkotlin.compiler.execution.strategy=in-process'` 通过。定向测试 19 项通过，Android Lint 为 0 个错误、103 条警告。
+- [全屏分类交互测试](src/app/src/test/java/com/linguareader/app/uirender/GlossaryCategoryScreenTest.kt) 验证分类与来源筛选可叠加，搜索别名译法能找到归组后的人物词条。渲染用例覆盖人物、地点与机构、其他术语及待分类四组。
+- 人工查看了 411 × 780 dp 的[全屏渲染截图](src/app/build/ui-render-probe/glossary-full-screen.png)，确认长书名、来源筛选、分类和条目开关的布局。[验证 APK](src/app/build/outputs/apk/debug/app-debug.apk) 的包名为 `com.linguareader.app.verify`。
+- ADB 未检测到连接的设备。本轮未验证真机上的系统返回手势、键盘和系统栏间距。
+
+## 2026-12-01 Android MiMo 角色切换延迟
+
+- PKB110 使用 2.3.1-verify、MiMo 和 1× 语速，导入 [Role-gap-20261201.txt](toolchain/tmp/Role-gap-20261201.txt)。预置本书的角色和说话人测试标注，播放顺序为 Mia → Chloe → Mia → Chloe → Dean → Chloe → Mia。测试采样覆盖句内切换、跨句的旁白到对白、跨句的两名角色直接交接。
+- 同一章首次从空音频缓存播放，随后在七段音频均已缓存的情况下重播 3 轮。用 `adb shell dumpsys audio` 采样验证包的 MediaPlayer，计算前段 `stopped` 到后段 `started`。四轮均确认七段启动、停止并释放，顺序记录的六个间隔（ms）分别为 `[327, 72, 344, 330, 338, 68]`、`[300, 58, 315, 305, 328, 63]`、`[326, 55, 321, 325, 331, 63]`、`[312, 50, 299, 324, 311, 66]`。
+- 句内对白到旁白首次为 68–72 ms，热缓存为 50–66 ms。跨句旁白到对白首次为 327–344 ms，热缓存为 299–326 ms。跨句角色直接交接首次为 330–338 ms，热缓存为 305–331 ms。跨句路径包含固定 250 ms 停顿。
+- 首次从点按播放到首段启动约 1.92 s。音频缓存文件时间显示，首段结束前，后六段均已生成。本次未覆盖预合成跟不上进度的情况。间隔来自 Android 播放状态事件，未测量音频首尾静音或实际出声的间隔。
+
+## 2026-12-01 Android 空角色列表首次添加
+
+- Android 多角色面板在角色列表为空时也会响应「添加角色」，打开「新增角色」对话框。
+- PKB110 安装 2.3.1-verify 后，从书架导入 [First-role-20261201.txt](toolchain/tmp/First-role-20261201.txt)。确认没有角色档案，通过「角色 → 添加角色」提交 Avery。界面显示添加成功，术语表只保存了一条 Avery 角色记录，关闭并重新打开面板后该角色仍在。仅升级独立验证包，本轮未调用 MiMo 合成。
+- `./toolchain/build.ps1 --offline :app:testDebugUnitTest --tests 'com.linguareader.app.SettingsDisclosureTest' --tests 'com.linguareader.app.ai.BookGlossaryRepositoryTest' :app:lintDebug :app:assembleDebug -PverifyBuild '-Pkotlin.compiler.execution.strategy=in-process'` 通过。定向测试 14 项通过，Lint 0 个错误、104 条警告。Robolectric 的额外对话框用例遇到窗口空闲超时及无法读取对话框的问题，已撤回该用例。新增角色的完整路径由上述真机复验覆盖。
+
+## 2026-12-01 Android MiMo 多角色实网验收
+
+- 用 `./toolchain/build.ps1 --offline :app:assembleDebug -PverifyBuild '-Pkotlin.compiler.execution.strategy=in-process'` 构建 2.3.1-verify（26）。在 PKB110 上用 `adb install --no-streaming -t -r` 升级 `com.linguareader.app.verify`，确认新旧签名一致且验证包的 MiMo 配置仍在。正式包未参与安装。
+- 通过书架导入 [MiMo-live-20261201.txt](toolchain/tmp/MiMo-live-20261201.txt)。新书角色列表为空时，「添加角色」按钮未打开对话框。为完成播放验收，仅在验证包中为本测试书写入两条角色资料，将 Nell 登记为 Eleanor 的别名。面板自动分配 Mia 给旁白、Chloe 给 Eleanor、Dean 给 Marcus。
+- 从无音频缓存的阅读页点播 Nell，对应台词 `s3-0` 和 Eleanor 的 `s1-0` 均由 Chloe 合成，返回两段内容不同的有效 WAV。`adb shell dumpsys audio` 记录冷点播的两段音频分别启动、结束并释放，顺序为 Chloe 台词和 Mia 署名。
+- 随后从章首连续播放 MiMo 已合成的音频。按缓存片段顺序核对到 7 个 MediaPlayer 的启动、结束和释放事件，声部分配依次为 Mia、Chloe、Mia、Dean、Mia、Chloe、Mia。三种音色均有缓存访问记录。本轮依据实机播放事件和合成文件核验，未做人工听辨或设备内录音。
+
+## 2026-12-01 AI 语境档案角色别名合并
+
+- 语境档案后续分段沿用前文角色线索。共享层仅合并有明确别名关系、归属唯一且人物资料相容的角色。本名和别名共用角色画像，含糊称呼及同姓角色保留独立归属。Android 打开旧档案时可以在本地整理已有别名，保留旧译名和可迁移的手动音色锁定。
+- Windows JDK 17 与 SDK 35 离线运行 Android 听书和术语表定向测试，204 项通过。共享语境和听书定向测试，172 项通过、2 项跳过（音频包生成器）。应用及测试 APK 构建通过。Android Lint 报告 0 个错误、103 条警告。
+- PKB110 真机运行 [RandomClickPlaybackInstrumentedTest.kt](src/app/src/androidTest/java/com/linguareader/app/tts/RandomClickPlaybackInstrumentedTest.kt)，3 项通过。通过旧档案导入、锁定别名音色及角色合并的回归场景，验证本名「周明」和别名「老周」点播均使用锁定的「白桦」。测试使用本地模拟合成，16 次冷缓存随机点播平均 264.2 ms，模拟请求耗时固定为 140 ms。
+
+## 2026-11-29 Android 语境档案角色音色设计
+
+- 语境档案的现有 AI 请求一并生成角色的音色描述，语音特征来自正文台词、发声描写和持续的说话习惯。档案和术语表保存结果，已有档案可通过重新生成补齐描述。
+- MiMo 多角色朗读和试听使用描述对应的同一个音色 ID。手动锁定优先，缺少描述的角色沿用预置音色分配。更新描述会分开缓存标识，已排队的旧合成仍可解析原描述。
+- Windows JDK 17 与 SDK 35 离线通过 `:app:testDebugUnitTest` 的听书及术语表定向测试 196 项，和 `:shared:test` 的语境及听书定向测试 171 项。`:app:assembleDebug`、`:app:assembleDebugAndroidTest` 通过，`:app:lintDebug` 报告 0 个错误、103 条警告。测试覆盖语境请求携带的原文、描述落盘、锁定优先、版本更新和 MiMo 请求体。
+- 使用虚构描述与台词调用 `mimo-v2.5-tts-voicedesign`，1.285 s 返回 HTTP 200 和有效 WAV。ADB 未发现设备，环境没有已配置的 Android 模拟器，本轮未执行真机测试。
+
+## 2026-11-29 Android MiMo 多角色听书
+
+- 开启多角色朗读后，应用从本章明确署名的中英文对白识别角色，按书保存音色，同一角色跨章节继续使用同一音色。手动锁定、语境档案角色表和别名可继续使用。首次点播优先合成命中的片段，说话人模型可以在后台补充。识别结果从下一句开始使用，留出当前句完整播放。
+- Windows JDK 17 与 SDK 35 下使用 Gradle 离线验证。Android 听书定向单测通过 185 项，共享听书定向单测通过 80 项。应用和测试 APK 构建通过。Android Lint 报告 0 个错误、103 条警告。
+- PKB110（Android 16）运行 [RandomClickPlaybackInstrumentedTest.kt](src/app/src/androidTest/java/com/linguareader/app/tts/RandomClickPlaybackInstrumentedTest.kt)，2 项通过。三声部用例覆盖旁白、两名角色、同一角色再次出现以及点播实际进入目标片段。16 个冷缓存随机起点在固定 140 ms 的模拟合成耗时下，点击到播放器启动平均 244.1 ms。
+- MiMo 实网另用三个短句验证 `mimo_default`、白桦和苏打，均返回 HTTP 200 和有效 WAV，完整响应耗时分别为 3.574 s、1.567 s、4.693 s。实网请求与真机播放器测试分别执行。
+
+## 2026-11-29 Android 听书随机点播
+
+- 云 TTS 从点击的句内片段开始安排合成，接着准备后文，再补齐前文。同章再次点击或手动跳句时，重新安排尚未领取的任务。
+- PKB110（Android 16）前后对照使用同一 54 段模拟章节、随机种子 151、16 个冷缓存点击位置、每次合成固定 140 ms。使用 `adb shell am instrument` 运行 [RandomClickPlaybackInstrumentedTest.kt](src/app/src/androidTest/java/com/linguareader/app/tts/RandomClickPlaybackInstrumentedTest.kt)，从点击定位开始计时，到 Android 播放器开始播放回调为止。每个样本都校验了目标片段和播放完成回调。
+- 均值由 **1632.3 ms** 降至 **237.4 ms**，减少 **85.5%**，16 个位置全部变快。本次测量使用本地模拟后端，MiMo 实网耗时另计。原始输出在 [优化前](toolchain/tmp/tts-random-click/before-result.txt) 和 [优化后](toolchain/tmp/tts-random-click/after-result.txt)。
+- `:app:assembleDebug` 和 `:app:assembleDebugAndroidTest` 通过。Android Lint 为 0 个错误、103 条警告。共享听书引擎 27 项全通过。`:shared:test` 共 838 项，1 项失败、10 项跳过。失败项 `PythonServerE2ETest.resumesAPartialUpload` 由 Windows 启动 Python 同步服务时的 `CreateProcess error=1920` 触发。
+- `:app:testDebugUnitTest --tests 'com.linguareader.app.tts.*'` 运行 179 项，0 失败、0 错误、0 项跳过。Android 全量单测执行到 667 项时中止，已报告 11 项失败和 3 项跳过。停止前两次线程检查相隔 85 秒，均停在 `SheetMigrationRenderTest.everyUpdatePhaseRenders`。
+
+## 2026-11-29 Android 阅读页左右留白唤起操作台
+
+- 在 `src/shared/src/main/java/com/linguareader/shared/reader/ReaderCoreJs.kt` 校验 caret 相邻字符的实际渲染矩形。Android 的留白单击统一切换操作台。桌面阅读仍在 `src/desktopApp/src/main/kotlin/com/linguareader/desktop/DesktopReaderPane.kt` 启用边缘单击翻页。
+- 通过 `toolchain/build.ps1` 运行 `:shared:test --tests 'com.linguareader.shared.reader.*'`，17 项通过。`:desktopApp:compileKotlin` 通过。`:app:lintDebug` 报告 0 个错误、103 条警告，见 `src/app/build/reports/lint-results-debug.html`。
+- 使用本机 Chrome 和真实 DOM 布局对照修改前后的脚本。修复后，分页和滚动模式的左右留白触发操作台，点字查词、朗读选点、链接和横滑翻页均通过。桌面配置下，页边单击仍可翻页。
+- `:app:connectedDebugAndroidTest --offline` 缺少 UTP 31.9.1 的离线依赖。改用 `adb install --no-streaming -t` 安装独立验证包 `com.linguareader.app.verify.readertap` 和测试包，再用 `adb shell am instrument` 执行 `src/app/src/androidTest/java/com/linguareader/app/ReaderAcceptanceTest.kt` 中的 `controlsHideTogetherWithoutChangingTextViewport` 和 `readerWordTapOpensLookupSheet`，两项均通过。WebView 用例覆盖顶部、左右页边、短行两侧、页码与阅读区域。
 
 ## 2026-11-25 桌面自定义复习设置
 
@@ -3949,6 +4078,215 @@ Android 15 / WebView 124 的独立模拟器端到端验收通过。用实际导�
 - Android 15 / arm64 模拟器安装正式 2.3.0，通过系统文件选择器导入《The Lantern Library》，保存章节第 2 页、薄雾书架和护眼绿正文。用最终签名 APK 执行 `adb install --no-incremental -r` 覆盖升级。应用 UID、书籍元数据与两项偏好保留，重新打开仍是第 2 页。夜间画境在书架及 EPUB 正文渲染，阅读设置可见插画开关，关闭画境恢复薄雾与护眼绿。应用崩溃缓冲区无记录。
 - 定向单测 app 89 项、shared 37 项，失败、错误、跳过均为 0。验收范围为上述模拟器与定向测试。书架夜间画境下，英文窄书卡中的 `Character` 文案出现截断。
 - 最终 APK、匹配的 R8 映射、SHA-256 文件、空热修复目录、测试 XML 与设备截图归档于 `artifacts/release-v2.3.1/`。后续 DEX 补丁从这一份签名 APK 与映射生成。
+## 2026-11-21 · Windows 开发基线（`a3ffb49`）
+
+- 工作树位于 `C:/Users/nagisa/work/reader` 的 `main`，HEAD 为 `a3ffb49472313c6c0d293a6af4d2b23ae99e0029`。开工时无已跟踪文件改动，已有两个未跟踪文件 `HumanTranslationV2Probe.kt` 和 `验收报告-真人出版译本句级对齐.md`。未跟踪的测试探针会写入既有评测产物，本轮未执行该探针。
+- 首个阻塞是 `git fetch origin` 无法写入 `.git/FETCH_HEAD`。本地 `origin/main` 仍与 HEAD 相同。经 GitHub 比较确认远端 `main` 为 `b1040226f760070092f26f43f4a88316a380b19e`，比本机 HEAD 领先 8 个提交。本条基线对应本机 HEAD。
+- 工具链为 Windows Temurin `17.0.20.1+1`、Gradle `8.11.1`、AGP `8.9.1`、Kotlin `2.1.10`、Android SDK `35`、Build Tools `35.0.0`，Gradle 根为 `src/`。
+
+| 验证项 | 实测结果 |
+| --- | --- |
+| `:app:assembleDebug -PverifyBuild` | 通过。首次按 `toolchain/build.ps1` 执行时 Gradle 守护进程无法建立回环连接。沿用同一套工作区 JDK、SDK、`guser` 和 keystore，改用当前 JVM 运行 Gradle 和 Kotlin、命令行运行 `javac`。`packageDebug` 生成新 APK，独立复跑 `assembleDebug` 输出 `BUILD SUCCESSFUL`。 |
+| Android JVM 单测 | Gradle 测试执行器的回环连接被拒。使用 Gradle 编译的测试类、配置和运行时依赖直接执行 JUnit。133 个测试类产出 XML，记录 656 个用例，1 个断言失败、1 个错误、2 个跳过。另有 1 个启动后未完成。 |
+| 共享层 JVM 单测 | Gradle 测试执行器同样被拒。直接运行 JUnit 产生 142 个测试类的 XML，记录 786 个用例，1 个断言失败、5 个错误、12 个跳过。 |
+| 设备端 EPUB 验收 | `adb devices -l` 无法连接本机 ADB 服务，未返回设备列表。检测到 `lr35` AVD，`-accel-check` 报告模拟器虚拟化驱动未安装。`测试电子书-TheLanternLibrary.epub` 在仓库根，未进行安装、离线导入、查词、收藏、复习或重启续读。 |
+
+- APK 位于 `artifacts/windows-baseline-20261121/LinguaReader-2.1.0-verify.apk`，包名 `com.linguareader.app.verify`，`versionCode=22`、`versionName=2.1.0-verify`，APK SHA-256 为 `4B909C5680A544059F182B7072171CF7D962B09405F35B9E2F3D3C2EC04D2D71`。`apksigner` 验证 v1、v2 签名通过，证书 SHA-256 与 2026-11-05 的历史 `.verify` APK 一致。
+- 回环最小复现中，PowerShell 的 IPv4 `TcpClient` 连接同进程在 `127.0.0.1` 上监听的端口，Windows 返回 `AccessDenied`（10013）。Gradle worker、App 的 `AppUpdateRepositoryDownloadTest` 中 1 个下载用例和共享层 `HttpSyncApiTest` 中 5 个用例均留下连接权限错误。
+- Android 断言失败复现了既有的 `CloudTtsSynthesizerTest.audioPackIsResolvedWithoutSynthesizing`。音频包命中且载荷校验通过，`CloudTtsSynthesizerTest.kt:159` 使用 `/` 作为路径后缀与 Windows 路径比较时失败。
+- Android `SheetMigrationRenderTest.everyUpdatePhaseRenders` 渲染完 `IDLE` 后无新输出。整组及新 JVM 单类执行均复现，停止这两次执行后将未完成用例单列。同类另 3 个用例单独复测通过，其他测试类也已继续跑完。
+- 共享层 `ReaderBootstrapGoldenTest` 逐字符比较失败。两份快照在 HEAD 中是 LF，当前 Windows 工作树因 `core.autocrlf=true` 转成 CRLF。仅在隔离目录把 Git 原始快照放入测试类路径后，该类 2 个用例全部通过。上表保留原工作树的实测结果。
+- 原始构建和设备预检日志、替代 JUnit 的逐类 XML 均在 `artifacts/windows-baseline-20261121/`。Gradle 标准单测任务和设备闭环仍待在允许回环且 ADB 能枚举设备的 Windows 会话中验证。
+- 现有译本评测用例在本轮运行中重新生成了本地 `artifacts/ai-ch1/ch1_sentences.json`、`artifacts/ai-ch3/ch3_sentences.json`，以及 `artifacts/alignment-eval/` 下的 `golden-samples.json`、`judgment-cards.html`、`pairs-sample.json`、`replay-report.json`。历史核准字段由生成器从原 fixture 读入并保留。入库判定台账已恢复并核对 Git blob。
+
+### 同日复测（`a3ffb49`）
+
+- 重新执行 `gradlew.bat :shared:test :app:testDebugUnitTest -PverifyBuild --offline --no-daemon`。Gradle 在连接单次守护进程时退出，标准单测任务未开始。IPv4 回环自检仍返回 `AccessDenied`（10013），`adb devices -l` 仍无法启动或连接本机服务，设备端验收待做。
+- 使用同一套 Windows 工具链和 Gradle 运行配置确认 `:shared:testClasses`、`:app:compileDebugUnitTestKotlin` 与 `:app:processDebugUnitTestJavaRes` 为最新，构建输出 `BUILD SUCCESSFUL`。直接执行 18 个指定 JUnit 测试类，避免再运行会写回本地译本评测产物的探针。
+- Android 组 66 个用例，64 通过、1 个断言失败、1 个错误。断言为既有的 TTS Windows 路径分隔符问题，错误为本机下载用例的回环权限问题。共享层 68 个用例，62 通过、1 个断言失败、5 个错误。断言为 CRLF 快照差异，以原始 LF 快照单独复跑时 2/2 通过。5 个同步错误来自回环权限。
+- 直接调用共享层 EPUB 导入器处理仓库中的 `测试电子书-TheLanternLibrary.epub`。读得标题 `The Lantern Library`、图书 ID `fd5c842ed7fda0d02d66`，3 个章节文件均在本轮输出目录下且非空。另核对 `.verify` APK 内含离线词典 `assets/dictionary/ecdict.sqlite`。这一结果验证了本机 JVM 的导入路径，Android 设备端闭环仍待验收。
+- 本轮日志及逐类 XML 在 `artifacts/windows-baseline-20261121/retest/`。
+
+### 13:53 Windows 基线复核（UTC+8）
+
+- 开工时 `main` 与本地远端跟踪引用 `origin/main` 都指向 `a3ffb49472313c6c0d293a6af4d2b23ae99e0029`。已有 `VALIDATION.md` 的 30 行新增，以及未跟踪的 `.codex/config.toml`、`src/shared/src/test/java/com/linguareader/shared/alignment/HumanTranslationV2Probe.kt` 和 `验收报告-真人出版译本句级对齐.md`。在原有记录后追加本节，未提交或切换分支。
+- 首个阻塞是 `git fetch origin` 写入 `.git/FETCH_HEAD` 被拒。只读的 `git ls-remote` 也未能通过配置的本机代理。经 GitHub 比较确认远端 `main` 领先本机 HEAD 8 个提交。本轮以 Windows 本机工作树为基线。
+- Windows 工具链为 Temurin 17.0.20.1+1、Gradle 8.11.1、AGP 8.9.1、Kotlin 2.1.10、Android SDK 35、Build Tools 35.0.0、ADB 37.0.1。Gradle 根目录为 `src/`，应用配置为 `2.1.0` / `versionCode=22`，minSdk 23。
+
+| 验证项 | 本轮结果 |
+| --- | --- |
+| `assembleDebug -PverifyBuild` | `toolchain/build.ps1` 启动的单次守护进程无法通过回环连接。用原 JDK、SDK、Gradle 设置和 `guser` 签名，在当前 JVM 中运行 Gradle 和 Kotlin，单独调用 `javac`。强制重新打包后输出 `BUILD SUCCESSFUL`，两层单测源码也在该次任务中编译完成。 |
+| Android JVM 单测 | 标准任务的守护进程连接被拒。进程内启动 Gradle 后，针对单个测试类的复测也因测试执行器无法连接 `127.0.0.1` 失败。直接运行 JUnit 复测 9 类、66 个用例，64 通过、1 断言失败、1 错误。 |
+| 共享层 JVM 单测 | 标准任务的守护进程及进程内 Gradle 启动的测试执行器同样被拒。直接运行 JUnit 复测 9 类、68 个用例，62 通过、1 断言失败、5 错误。两层标准任务均未产出新测试结果 XML。 |
+| EPUB 导入 | 在本机 JVM 上用共享层导入器读入 `测试电子书-TheLanternLibrary.epub`。标题为 `The Lantern Library`，ID 为 `fd5c842ed7fda0d02d66`，导出的 3 个章节文件均非空。 |
+| Android 设备验收 | `adb devices -l` 无法连接本机 ADB 服务。PnP 的 WPD 和 Android USB 设备筛查均为空，已有 `lr35` 模拟器的加速自检报告缺少虚拟化驱动。设备端安装、离线导入、查词、收藏、复习、重启续读均未执行。 |
+
+- Android 的断言失败来自 `CloudTtsSynthesizerTest.audioPackIsResolvedWithoutSynthesizing` 的 Windows 路径分隔符比较。共享层断言失败来自 `ReaderBootstrapGoldenTest` 的 CRLF 快照差异，用 Git 原始 LF 快照隔离复跑的 2 个用例均通过。其余 6 个错误与本机回环有关，IPv4 最小复现返回 `AccessDenied (10013)`。本轮直接运行 JUnit 的范围为 18 个测试类，未运行会写回本地译本评测产物的探针。上方先前同日的较大范围结果单独保留。
+- 复核产物和日志在 `artifacts/windows-baseline-20261121/recheck-1353/`。新构建的 `LinguaReader-2.1.0-verify.apk` 包名为 `com.linguareader.app.verify`，版本为 `2.1.0-verify`（22），APK SHA-256 为 `4B909C5680A544059F182B7072171CF7D962B09405F35B9E2F3D3C2EC04D2D71`。APK v1、v2 签名验证通过，证书与先前验证包一致，包内含离线词典。
+
+## 2026-11-25 · 本地合并远端最新 main 与桌面复习设置
+
+**比较与本地合并**
+
+- 本轮开始时间为 2026-11-25 22:33:29（UTC+8）。成功执行 `git fetch --no-tags origin`；本地 `main` 为 `a3ffb49`，远端 `origin/main` 为 `b104022`，本地落后 8 个提交。
+- `feat/desktop-custom-review-settings-20261125` 与同名远端分支均为 `c4cf4c4`，已包含最新 `origin/main`；相对远端主线只增加桌面设置、编辑组件、测试与验证记录，共 4 个文件、343 行新增、46 行删除。
+- 先将原有 7 个未提交文件逐一原样复制，并核对 SHA-256。清单位于 `.git/local-merge-backup-20261125-223329/manifest.json`，原文件位于该目录的 `files/` 子目录。另保留完整 stash `1ca9d75acc4e1fa6f4a5f4bcca46dd6784602381`，说明为 `local-merge-preserve-20261125-223329`。
+- 工作树暂存后执行 `git merge --ff-only feat/desktop-custom-review-settings-20261125` 成功，当前本地 `main` 为 `c4cf4c4`，包含远端 8 个更新提交和桌面复习设置提交，相对 `origin/main` 领先 1 个提交。本轮按用户要求仅在本地合并，未推送。
+- 三项桌面代码的 Git blob 与合并前本地内容完全一致。`.codex/config.toml`、`src/shared/src/test/java/com/linguareader/shared/alignment/HumanTranslationV2Probe.kt`、`验收报告-真人出版译本句级对齐.md` 已按原始字节恢复，并通过 SHA-256 核对。
+- `VALIDATION.md` 使用三方文本合并保留本机记录与远端记录，并逐行检查两侧原文均按原顺序保留。当前文档的本机新增记录继续保留为未提交改动，其余三个文件继续为未跟踪状态。
+
+**本轮实际验证**
+
+- Windows JDK 17；前台直接调用 `src/gradlew.bat`，使用工作区 Android SDK、Gradle 缓存和 `-Pkotlin.compiler.execution.strategy=in-process`，未调用测试包装脚本。
+- `:desktopApp:test :shared:test --tests com.linguareader.shared.data.ReviewModeTest --tests com.linguareader.shared.data.VocabularyTest --offline --no-daemon --console=plain -Pkotlin.compiler.execution.strategy=in-process` 成功。新生成的 XML：桌面 3 个测试类、10 项；共享层 2 个测试类、18 项；失败、错误和跳过均为 0。
+- `:app:testDebugUnitTest --tests com.linguareader.app.data.ReviewReminderPolicyTest --tests com.linguareader.app.VocabularyScreenStateTest :app:lintDebug --offline --no-daemon --console=plain -Pkotlin.compiler.execution.strategy=in-process` 首次在依赖解析阶段失败，原因为 Tinker 1.9.15.2 的 lib/loader 尚未缓存。该次未执行 Android 测试或 Lint。
+- 沿用 `toolchain/build.ps1` 的本机代理配置，移除 `--offline` 后重跑同一命令，依赖解析及 Android Kotlin/Java 编译成功。Android 定向测试新生成 XML 为 2 个测试类、9 项，失败、错误和跳过均为 0。三组共 37 项通过。
+- `:app:lintDebug` 已实际执行，发现 4 个 NewApi 错误、113 个警告，任务失败：`src/app/src/main/java/com/linguareader/app/update/AppUpdateRepository.kt:166` 与 `:235` 的 `contentLengthLong` 要求 API 24；`src/app/src/main/res/values/themes.xml:14` 与 `:25` 的 `windowSplashScreenBackground` 要求 API 31；当前 minSdk 为 23。
+- `git diff --quiet origin/main HEAD -- src/app` 返回一致，全部 Android 代码与远端最新主线相同，以上 Lint 错误属于远端已有代码。本轮未修改这些代码、抑制规则或新增 Lint baseline。
+- 原始命令日志、三组测试 XML 副本、Lint HTML/XML 和 `verification.json` 均归档于 `artifacts/local-merge-20261125-223329/`，该目录被 Git 忽略。
+- 未运行 Android/共享层全量测试、设备交互、听书播放或正式安装包构建；本轮结论为本地合并成功、37 项定向回归通过，Android Lint 存在上述失败项。
+
+
+## 2026-11-26 两小时台账自动推进：本地修复与实证
+
+任务开始：2026-11-26 00:40（UTC+8）；截止：02:40。记录时间：2026-11-25T18:28:14.569Z。
+
+原工作区 C:/Users/nagisa/work/reader，分支 main，HEAD c4cf4c450b4a827bcb24f4002b069f72c6786e7f；本轮38份源码改动已接入，尚未提交。HEAD仅是补丁基底。候选验证分支 feat/ledger-automation-validation-20261126。
+
+| 编号 | 工作 | 本轮范围结果 |
+| --- | --- | --- |
+| LR-101 | 完成桌面真实阅读器端到端验收 | 已通过，7/7 |
+| LR-102 | 桌面删除流程与共享级联清理 | 受阻，5/6 |
+| LR-103 | 定位并验证桌面续读进度 | 已通过，6/6 |
+| LR-104 | 保留轻量书架启动冒烟 | 冒烟通过，2/2 |
+| LR-106 | 处理 Android API 兼容性 Lint 阻塞 | 已通过，1/1 |
+| LR-107 | 确定资源分发的最小接入方案 | 受阻，1/4 |
+| LR-108 | 共享层数据清理契约对照 | 已通过，3/3 |
+
+LR-104仅书架首帧冒烟；LR-101独立七门禁通过，二者不混计。通过范围以Windows/JVM证据为准，未包含Android实体设备、Android23无NIO分支、macOS、Linux或跨设备同步。
+
+### 最终验证
+
+- 桌面：53项，0失败/错误/跳过，构建通过；候选及原工作区最终版本分别运行。[候选桌面日志](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/desktop-tests-v9.log)；[原工作区桌面日志](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/original-desktop-v9.log)。
+- Android定向：52项，0失败/错误/跳过，含删除8、资源包28、SDK28外观3、资源字符串3、ContentLength3、CloudTts7。[Android定向日志](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/android-targeted-v9.log)。
+- 共享全量：811测试，0失败/错误、2跳过（809未跳过），包括共享清理15项与真实本机Python服务端E2E。[共享全量日志](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/shared-full-v9.log)。
+- Lint：候选0错误/103警告；原工作区0错误/113警告，多出的10项均为GradleDependency版本提示。未抑制NewApi、未改minSdk。[候选Lint原始XML](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/src/app/build/reports/lint-results-debug.xml)；[原工作区Lint归档](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/reports/original-lint-v8.xml)。
+- 原工作区既有包装脚本 `.\toolchain\build.ps1 assembleDebug --offline --no-daemon` 成功，APK 59846368字节、版本2.3.1/26，SHA-256 3DD1828F441444A20FF16F873879C04819BCDF259867098BD1881D80CE2E404A；未安装/发布。[APK构建与摘要](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/android-apk-original-v8.json)。
+
+完整Android JVM仍未通过：历史全量执行665项时已有8失败/3跳过，随后SheetMigrationRenderTest挂起，终止该测试worker后Lint继续完成。SDK28依赖与Cloud路径断言的4项已在最终定向回归通过；仍保留字典/重对齐Windows rename失败、两主题视觉基线差异及挂起证据，不把定向结果扩展成全量CI通过。[历史失败日志](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/android-shared-full-v6.log)；[待裁决事项](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/待裁决事项.md)。
+
+### 真实运行轨迹
+
+固定EPUB：13565字节，SHA-256 FD5C842ED7FDA0D02D664CA4FC065F88AD36E69A45E9CFA4C6BCEEEE8A7E5BC4。全新隔离目录导入3章，实际原生浏览器ID、可见章节正文、nonce挑战/确认JS桥接往返1次均通过；无固定延时退出。[首次正常阅读器报告](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/reader-first-pass-v9.json)。
+
+正常续读：第二章第2/7页、pageIndex1/locusBlock4/progress1/6，Back→同进程重开→正常close退出0→冷启动同段。legacy：旧page100/无locus在资源和布局稳定后恢复第7/7页，pageIndex6/locusBlock29/progress1；Back/重开/冷启动均保持。顶栏与保存提示单行，正文高度稳定。[最终GUI观察](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/gui-observations-v9.json)；[正常Back落盘](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/progress-after-back-v9.json)；[legacy冷启动落盘](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/legacy-after-cold-v9.json)。
+
+旧版对照真实复现：保持旧ReaderPane字节与阅读/Back逻辑，仅适配独立profile、windowless=false和缺失Jsoup依赖；第二章翻页后page1/progress0.0625，实际Back后同章page0/progress0。首轮旧窗口输入阻塞及线程栈保留，第二轮正常退出0；不是未经环境适配的旧版完整E2E。[旧版清零证据](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/baseline-progress-reproduction.json)；[旧版返回前](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/baseline-before-back.json)；[旧版返回后](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/baseline-after-back.json)。
+
+本机删除：2词提示→取消（目标10文件/3词、对照书及资源哈希不变）→真实Windows可读但拒替换锁→确认删除书目录、生词部分失败→journal重启恢复→解除锁重试→仅保留对照书1词，其他书/资源不变、journal移除。[删除GUI观察](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/gui-observations-v7.json)；[取消证据](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/deletion-gui-cancel.json)；[部分失败](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/deletion-gui-partial.json)；[重试完成](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/deletion-gui-retry.json)。
+
+纯文本负向：空内核缓存且未允许下载时界面明确降级，报告模式纯文本、bridge0、运行门禁false；正常退出不等于完整验收通过。[降级日志](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/fallback-negative-v7.log)。首次缺内核需显式允许下载或配置已有cache，本轮复用隔离安装的JCEF缓存；未关闭sandbox或修改系统ACL。
+
+### 实现与保留边界
+
+- [桌面阅读器](C:/Users/nagisa/work/reader/src/desktopApp/src/main/kotlin/com/linguareader/desktop/DesktopReaderPane.kt)、[阅读进度写入](C:/Users/nagisa/work/reader/src/desktopApp/src/main/kotlin/com/linguareader/desktop/DesktopReaderProgress.kt)：章节token拒绝迟到消息、单队列保存、真实JS位置屏障；保存失败可见。
+- [JCEF运行时](C:/Users/nagisa/work/reader/src/desktopApp/src/main/kotlin/com/linguareader/desktop/DesktopCefRuntime.kt)：独立profile、原生ID门禁、真实主frame注入和释放；[验收入口](C:/Users/nagisa/work/reader/src/desktopApp/src/main/kotlin/com/linguareader/desktop/DesktopReaderAcceptance.kt)区分首次导入/冷启动/降级。
+- [共享清理协调](C:/Users/nagisa/work/reader/src/shared/src/main/java/com/linguareader/shared/data/BookDeletionCoordinator.kt)、[路径与原子替换保护](C:/Users/nagisa/work/reader/src/shared/src/main/java/com/linguareader/shared/data/BookDeletionPaths.kt)、[桌面确认与持久重试](C:/Users/nagisa/work/reader/src/desktopApp/src/main/kotlin/com/linguareader/desktop/DesktopBookDeletionController.kt)：平台owner复用同一协调器，部分失败继续、仅重试未完成项、保护其他书和资源。
+- [Android保存与删除接线](C:/Users/nagisa/work/reader/src/app/src/main/java/com/linguareader/app/AppViewModel.kt)复用共享契约，部分失败提示，保存IOException后不更新内存/排同步；API兼容修复见[ContentLength](C:/Users/nagisa/work/reader/src/app/src/main/java/com/linguareader/app/update/ContentLength.kt)和[API31主题](C:/Users/nagisa/work/reader/src/app/src/main/res/values-v31/themes.xml)。
+
+跨设备删除仍待tombstone/outbox/LWW及重导入规则裁决，当前重新同步可能回灌旧词；没有擅删设备正文或云端blob。资源四方案已对照，GitHub既有APK完整摘要匹配，但最新Release无.lrpack，其他三源缺实际目标/域名/可信清单；没有上线镜像或更改生产配置。
+
+### 台账与可复验产物
+
+SQLite CAS由修订4→5；7项旧actual/stages保留history，LR-105及历史baseline不变。源码按实际依赖范围逐SHA及新增文件membership验证；任务sourceFiles保持仓库相对路径，兼容后续自动失效检测。实际工作台已显示5项通过（含冒烟）/2项受阻。
+
+[CAS结果与全部证据清单](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/ledger-apply-result.json)；[回写前SQLite备份](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/ledger-writeback-2026-11-25T18-25-18-764Z-f399f2a0.before.sqlite)；[回写后JSON](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/ledger-writeback-2026-11-25T18-25-18-764Z-f399f2a0.after.json)；[最终源码快照](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/source-before-v9.json)；[原工作区接入核对](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/ledger-automation-20261126/integration-result-v9.json)；[完整补丁](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/linguareader-final.patch)。
+
+未提交、推送、远程合并或修改生产分发配置。原工作区已有用户源码/配置/报告保持；本节以追加方式保留原VALIDATION内容。
+
+
+---
+
+# 删除协议与 Ubuntu 下载降级执行结果
+
+记录时间：2026-11-26T01:07:14.608Z。原工作区 C:/Users/nagisa/work/reader；分支 main；补丁基底 c4cf4c450b4a827bcb24f4002b069f72c6786e7f。本地已接入，未提交、推送或远程合并。
+
+用户批准的删除协议与 Ubuntu 降级已落实。资源服务复用 25447，位于允许的 25000–26000 范围；原同步 25000 入口保留。
+
+## 实现与使用
+
+- 删除：双端复用共享协调器，清理前持久保存按书限定的进度/生词删除事实和 outbox；等时间戳删除优先，严格较新的合法编辑可保留，保护其他书的同词和数据。永久事实不做自动回收；不删除设备正文或云端 blob。
+- 升级：支持协议的服务端上，首次升级按服务端/登录身份回补历史删除事实；完成落盘后才记完成，中断后幂等重试。普通同步游标和用户新编辑保留。旧客户端需升级才能在本地应用新删除语义。
+- 下载：GitHub 主源，用户在“检查更新”启用“允许 Ubuntu HTTPS 备用资源源”后才降级，默认关闭。固定 HTTPS 目录/内容地址、大小与 SHA-256 校验通过后复用原安装器。APK 新版本发现仍依赖 GitHub 元数据；原生热更新未接入镜像。
+- 资源目录：https://62.234.28.97:25447/packs/index.json 。同步服务器地址：https://62.234.28.97:25447 。目录与客户端连接都使用正常证书验证。
+
+## 实际验证
+
+- 共享层 836 项，失败 0、错误 0、跳过 2；未跳过 834 项。[逐套 XML 汇总](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/shared-full-v2-summary.json)
+- 桌面 59 项、Android 定向 75 项均零失败。[客户端汇总](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/client-targeted-v2-summary.json)；[组合构建与测试日志](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/client-targeted-v2.log)
+- Lint：候选 0 错误/103 警告；原工作区 0 错误/113 警告。[原工作区验证日志](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/original-final-v2.log)
+- 既有签名环境生成 APK 60683898 字节，SHA-256 617AD8C8D5A0074597CFCE2862FBAE9EE599E6E8D0C5B2BB80902F543DD4A468；签名证书与既有公开 APK 一致。未安装/上传新 APK。[本地 APK](C:/Users/nagisa/work/reader/src/app/build/outputs/apk/debug/app-debug.apk)；[构建记录](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/original-apk-v2-result.json)；[签名连续性](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/signing-continuity-v2.json)
+- 固定 EPUB 的真实 JCEF 运行、JS 往返与退出证据以本轮绑定为准；轻量书架冒烟单独记录，不作为完整阅读器通过依据。[最终运行证据绑定](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/reader-final-binding.json)
+- 真实生产下载器完整获取 ecdict 包 26738571 字节，SHA-256 与可信目录一致，未安装到用户数据；默认 TLS，无证书绕过。[真实下载探针](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/live-mirror-java-v1.json)
+- 镜像只复用既有公开 v2.3.1 APK 37771976 字节，完整下载 SHA 与原发布一致；不是新功能发布。只读、Range 和错误缓存检查留证。[APK 镜像验证](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/mirror-release-verification.json)；[错误缓存修正验证](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/mirror-cache-verification.json)
+- 服务端源 SHA d4b78125aa3802a2936e5430e494f4e7b58eb1eb3c1e9fa429a194564beef596；服务 active，公开 HTTPS health 确认 scoped-deletion-v1。源码和 SQLite 一致性备份保留于服务器 /var/backups/linguareader-sync-protocol/20261126T002413Z-74ef2ce6-hsnmy189，数据库未回滚、未导出真实用户数据。[部署回执](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/server-sync-protocol-receipt.json)；[公开能力校验](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/sync-public-health-after-upgrade.json)
+
+冷启动专项：真实JCEF新进程恢复第二章、page1、locus4、progress1/6，JS确认后保存水位推进且坐标保持。复用书籍的首次完整验收按设计exit1，仅单列恢复专项通过。[冷启动专项证据](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/cold-resume-v2-proof.json)
+
+资源验收范围依据用户批准调整为所选GitHub/Ubuntu主备源；其他候选保留未配置/未验证状态及历史。
+
+## 台账现状
+
+SQLite 修订 6 → 7。旧记录与历史保留，LR-105 和历史全局基线未改；任务源码引用保持仓库相对路径。
+
+| 编号 | 工作 | 当前状态 | 已通过门禁 |
+| --- | --- | --- | --- |
+| LR-101 | 完成桌面真实阅读器端到端验收 | 已通过 | 7/7 |
+| LR-102 | 桌面删除流程与共享级联清理 | 验证中 | 1/6 |
+| LR-103 | 定位并验证桌面续读进度 | 验证中 | 5/6 |
+| LR-104 | 保留轻量书架启动冒烟 | 冒烟通过 | 2/2 |
+| LR-106 | 处理 Android API 兼容性 Lint 阻塞 | 已通过 | 1/1 |
+| LR-107 | 确定资源分发的最小接入方案 | 验证中 | 3/4 |
+| LR-108 | 共享层数据清理契约对照 | 已通过 | 3/3 |
+
+[台账回写结果](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/ledger-final-result.json)；[回写前 SQLite 备份](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/ledger-current-2026-11-26T01-05-47-922Z-ef78a018.before.sqlite)
+
+## 保留的验证缺口
+
+本机 ADB 无连接设备，Android 实体设备、真实跨网络离线同步、弱网/无网安装、Android23 无 NIO 路径、macOS/Linux 尚未实测。窗口无法激活时的人工返回/重开与删除交互不补写通过；历史 GUI 证据作为历史保留。完整 Android JVM 历史失败/挂起仍存在，本轮定向结果不代表完整 CI 通过。证书当前有效至 2026-12-01T22:11:31Z，已有续期定时器，长期续期尚未由本轮证明。
+
+同步状态文件路径锁限同JVM；同目录多进程并发尚无跨进程保护保证。并发登录/登出专项、服务端原地恢复旧库后的epoch识别与重新对账未覆盖，保留后续设计和验证。
+
+[结束时公开健康检查](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/sync-public-health-final.json)；[服务和续期定时器状态](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/server-ops-status.txt)。
+
+## 源码与复验
+
+最终完整补丁共 77 个源码文件（相对上述 HEAD，含上一阶段改动），SHA-256 37822e2cc093b7c8afa3a01b35d934617ad1aec77691242a5dea14911d4a76c6。[完整补丁](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/linguareader-deletion-mirror-20261126-v2.patch)；[源码快照](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/before-client-v2.json)；[受保护接入结果](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/integration-current-v2-result.json)；[删除协议说明](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/delete-protocol-notes.md)；[下载降级说明](C:/Users/nagisa/work/reader/artifacts/ledger-automation-20261126/worktree/artifacts/deletion-mirror-20261126/download-fallback-notes.md)。
+
+保留原用户源码、配置、报告及暂存区；验证文档仅追加本节。服务端备份未包含在源码补丁中。
+
+
+## 2026-11-29 reader3 重置与 Windows GUI 补验
+
+- reader3 原生密码重置及 HTTPS 登录/注销验证成功；手机隔离包已实际登录。密码不入此文档。
+- 真实 Windows GUI 补齐 LR-102 g2-g5 与 LR-103 g2：2词确认、取消后22文件哈希不变、正常JCEF Back/reopen同段同页、文件锁部分失败反馈与GUI重试成功，其他书/资源保留。
+- Windows→Ubuntu 生产仓库/SyncCoordinator建立6业务记录及2固定EPUB blob基线，默认TLS、pending0；仅准备观察，Android双向删除未验证。
+- 手机当前由用户使用，接管与临时断网确认待回复；手机导入/删除/续读及资源离线降级保留未验证。
+- 台账最终revision13，LR-102 5/6，LR-103 6/6，LR-107 3/4；保留其他平台和历史缺口。
+- 命令与回执、SHA、复现步骤、限制见 [本轮验证结果](artifacts/phone-validation-20261128-0022/本轮验证结果-20261129.md)。
+- 生产源码未修改，未提交或推送。
+
+
+## 2026-11-29 手机双向同步与离线实机验收
+
+- API36隔离手机与Windows生产同步接口经Ubuntu默认TLS完成双向scoped删除：其他书/资源/云blob保留，较新编辑优先，不同本地generation兼容，双方含9facts重启稳定。
+- 手机真实SAF导入/点词收藏、B非首章Back+COLD续读已实际核对。
+- 完整Ubuntu ECDICT1.0.0安装active；Wi-Fi/data0/0时在线请求失败、本地Fixture释义正常；21.864秒恢复原1/1/0并重新拉取在线目录成功。
+- 真实错误SHA候选包被拒绝，旧registry、DB及license原size/SHA保留。
+- 台账备份+CAS更新到revision15：LR102 6/6、LR103 6/6、LR107 4/4；启动仍仅冒烟通过，API23/31/macOS/Linux/弱网等范围保留。
+- 协议验收后离线查词打开B属于新于删除屏障的主动阅读，最终cursor29/pending0/facts9，不是旧记录回灌。
+- 本轮不改生产源码，未commit/push，未重跑Gradle/JVM/Lint。
+- 命令、SHA、截图、恢复回执及限制见 [手机双向同步与离线验收报告](artifacts/phone-validation-20261128-0022/phone-cross-device-20261129-1013/手机双向同步与离线验收报告-20261129.md)。
 
 
 ## 2026-11-24 issue集成与本地验收（真实条件仍待补）
@@ -4021,6 +4359,10 @@ Q2-c03 的资源服务部分已有真实部署证据，仍保留 APK/原生补�
 
 - 在仓库根执行 `.\toolchain\build.ps1 --offline --console=plain :app:testDebugUnitTest --tests 'com.linguareader.app.skin.*' --tests 'com.linguareader.app.ThemeColorsTest' --tests 'com.linguareader.app.ShelfAppearanceTest' --tests 'com.linguareader.app.uirender.ProductionThemeWiringTest' :shared:test --tests 'com.linguareader.shared.ui.skin.*'`。Android 37 项、共享模块 87 项通过，均无失败或跳过。Kotlin 守护进程因临时文件权限出错，Gradle 切换到进程内编译后完成测试。
 - Android 图片换肤误将尺寸探测的正常空返回当成读取失败，随后把浅色后备配色保存成图片皮肤。未显式选皮肤时，外观面板固定高亮日间，实际外壳按阅读主题或系统选择明暗。见 [ImageSkinImporter.kt](src/app/src/main/java/com/linguareader/app/skin/ImageSkinImporter.kt)、[ShelfAppearanceSheet.kt](src/app/src/main/java/com/linguareader/app/ShelfAppearanceSheet.kt) 和 [SkinStore.kt](src/app/src/main/java/com/linguareader/app/skin/SkinStore.kt)。
+## 2026-12-01 皮肤与主题检查
+
+- 在仓库根执行 `.\toolchain\build.ps1 --offline --console=plain :app:testDebugUnitTest --tests 'com.linguareader.app.skin.*' --tests 'com.linguareader.app.ThemeColorsTest' --tests 'com.linguareader.app.ShelfAppearanceTest' --tests 'com.linguareader.app.uirender.ProductionThemeWiringTest' :shared:test --tests 'com.linguareader.shared.ui.skin.*'`。Android 37 项、共享模块 87 项通过，均无失败或跳过。Kotlin 守护进程因临时文件权限出错，Gradle 切换到进程内编译后完成测试。
+- Android 图片换肤误将尺寸探测的正常空返回当成读取失败，随后把浅色后备配色保存成图片皮肤。未显式选皮肤时，外观面板固定高亮日间，实际外壳按阅读主题或系统选择明暗。见 [ImageSkinImporter.kt](src/app/src/main/java/com/linguareader/app/skin/ImageSkinImporter.kt#L65)、[ShelfAppearanceSheet.kt](src/app/src/main/java/com/linguareader/app/ShelfAppearanceSheet.kt#L125) 和 [SkinStore.kt](src/app/src/main/java/com/linguareader/app/skin/SkinStore.kt#L75)。
 - Windows 桌面端当前随系统切换应用配色。桌面设置无独立主题切换入口。见 [LinguaReaderApp.kt](src/desktopApp/src/main/kotlin/com/linguareader/desktop/LinguaReaderApp.kt#L205) 和 [SettingsPane.kt](src/desktopApp/src/main/kotlin/com/linguareader/desktop/SettingsPane.kt#L21)。
 - 定向测试覆盖内置皮肤切换、持久化、书架外观和灯笼画境状态。相册选图到保存的完整路径未被现有用例覆盖。本轮未运行 Android 真机或桌面界面。
 
@@ -4035,6 +4377,24 @@ Q2-c03 的资源服务部分已有真实部署证据，仍保留 APK/原生补�
 - Android 16（API 36）真机安装独立包 `com.linguareader.app.skinverify`。通过系统文件选择器导入自建 PNG，取得图中主色 `#134F57`。取消再次选图、切到夜间和自动、重选图片配色、强制停止后重新打开，保存的配色内容一致，重启后界面仍显示选中。原验证工作区的本地截图为 `src/app/build/skin-device-check/photo-skin-relaunched.png`。
 - 通过系统选择器导入自建 TXT。在实际 WebView 中，单独改字体后主题偏好仍为空，明确选夜间和纸张后保存值分别为 `DARK` 和 `PAPER`。两张截图的正文区域各抽样 1,600 像素，两次均有约 89% 命中各自主题底色。原验证工作区的本地截图为 `src/app/build/skin-device-check/reader-dark.png` 和 `src/app/build/skin-device-check/reader-paper.png`。
 - 真机验证覆盖 API 36。旧版 Android 的系统栏表现未上机复验。测试包和自建文件保留在手机中，文件位于 `/sdcard/Download/LinguaSkinCheck-20261201-Teal/`。
+
+- 从仓库根运行 `.\toolchain\build.ps1 --offline --max-workers=2 -I app/build/skin-local-check/local.init.gradle --console=plain --continue '-Pkotlin.compiler.execution.strategy=in-process' :app:testDebugUnitTest --tests 'com.linguareader.app.skin.*' --tests 'com.linguareader.app.ThemeColorsTest' --tests 'com.linguareader.app.ShelfAppearanceTest' --tests 'com.linguareader.app.SettingsDisclosureTest.appearance*' --tests 'com.linguareader.app.SettingsDisclosureTest.*ark*' --tests 'com.linguareader.app.uirender.ProductionThemeWiringTest' --tests 'com.linguareader.app.uirender.SkinPickerRenderTest' --tests 'com.linguareader.app.uirender.SheetMigrationRenderTest.shelfAppearanceSheetContentRenders' :app:lintDebug`。52 项通过，0 跳过。Lint 0 错误、103 警告。本机临时 init 脚本仅隔离输出目录，使用标准目录时可省略 `-I` 及其参数。[Android 测试报告](src/app/build/skin-local-check/output/reports/tests/testDebugUnitTest/index.html) · [Lint 报告](src/app/build/skin-local-check/output/reports/lint-results-debug.html)
+- 已核对并更新用户批准的[自动配色参考图](src/app/src/test/resources/visual-baseline/skin-picker-empty.png)和[图片配色参考图](src/app/src/test/resources/visual-baseline/skin-picker-custom.png)。复跑时每张图 3,295,809 个像素，差异均为零。
+- Android 16（API 36）真机安装独立包 `com.linguareader.app.skinverify`。通过系统文件选择器导入自建 PNG，取得图中主色 `#134F57`。取消再次选图、切到夜间和自动、重选图片配色、强制停止后重新打开，保存的配色内容一致，重启后界面仍显示选中。[冷启动后图片配色](src/app/build/skin-device-check/photo-skin-relaunched.png)
+- 通过系统选择器导入自建 TXT。在实际 WebView 中，单独改字体后主题偏好仍为空，明确选夜间和纸张后保存值分别为 `DARK` 和 `PAPER`。两张截图的正文区域各抽样 1,600 像素，两次均有约 89% 命中各自主题底色。[夜间正文](src/app/build/skin-device-check/reader-dark.png) · [纸张正文](src/app/build/skin-device-check/reader-paper.png)
+- 真机验证覆盖 API 36。旧版 Android 的系统栏表现未上机复验。测试包和自建文件保留在手机中，文件位于 `/sdcard/Download/LinguaSkinCheck-20261201-Teal/`。
+
+## 2026-12-01 Android 术语表分类与人物别名
+
+- 书架与 AI 抽屉共用的术语表按人物、地点与机构、其他术语、待分类分组。搜索匹配主名、译法和别名。已确认的别名随主名显示，保留各自的译法。共享姓氏可手动合并到指定人物，也可恢复为独立条目。
+- 从仓库根运行 `.\toolchain\build.ps1 --offline --console=plain --continue '-Pkotlin.compiler.execution.strategy=in-process' :shared:test --tests 'com.linguareader.shared.ai.*' :app:testDebugUnitTest --tests 'com.linguareader.app.ai.BookGlossaryRepositoryTest' :app:lintDebug`。Android 15 项、共享模块 94 项通过，均无失败或跳过。Lint 0 个错误、103 条警告。[Android 测试报告](src/app/build/reports/tests/testDebugUnitTest/index.html) · [共享测试报告](src/shared/build/reports/tests/test/index.html) · [Lint 报告](src/app/build/reports/lint-results-debug.html)
+- 测试覆盖旧版错误分类中的 Bilbo Baggins、Bilbo 与 Baggins 归并，两个 Baggins 家族成员并存时的手动选择和恢复，以及地点分类刷新和译法命中。真机界面尚未验证。
+
+## 2026-12-01 Android 术语表排版去重与别名录入
+
+- 同一本书的术语按大小写、连续空白、全角 ASCII、弯直撇号和排版连字符的等价写法去重。旧条目发生冲突时优先保留手动记录，再按修改时间选择。匹配整句时使用正文的原始字符和位置。添加归属明确的别名时保存其独立译法，并继续挂在原人物下。
+- 从仓库根运行 `.\toolchain\build.ps1 --offline --console=plain --max-workers=2 --continue -I app/build/glossary-dedup-check/local.init.gradle '-Pkotlin.compiler.execution.strategy=in-process' :shared:test --tests 'com.linguareader.shared.ai.*' :app:testDebugUnitTest --tests 'com.linguareader.app.ai.BookGlossaryRepositoryTest' --tests 'com.linguareader.app.ai.SpeakerTagRepositoryTest' :app:lintDebug`。Android 28 项、共享 AI 97 项通过，均无失败或跳过。Lint 0 个错误、103 条警告。本机 init 脚本用于隔离 Android 输出，使用标准目录时可省略 `-I` 及其参数。
+- 覆盖旧数据去重、重新导入、原文匹配位置、更新已归并别名和共享姓氏保留独立条目。真机界面尚未验证。[Android 测试报告](src/app/build/glossary-dedup-check/output/reports/tests/testDebugUnitTest/index.html) · [共享测试报告](src/shared/build/reports/tests/test/index.html) · [Lint 报告](src/app/build/glossary-dedup-check/output/reports/lint-results-debug.html)
 
 ## 2026-12-02 · 书籍格式与打开耗时
 
@@ -4067,6 +4427,13 @@ Windows 11 专业版，Intel Core Ultra 7 265K，约 31.4 GiB 内存，项目 JD
 - 常规 TXT、FB2、EPUB 各档共用同一份英文正文，首章 XHTML 约 23–24 KiB。749,938 字节的 TXT 对照只改变章标题前缀，分章版本首章为 24,032 字节，单章版本为 760,004 字节。补充 EPUB 和 PDF 在中档正文基础上向末章或末页加入约 20 MiB 图片，首页未加载该图。常规 PDF 使用可抽取的文字层。各格式压缩与正文布局会使盘上体积不同。
 - Android 在 Robolectric SDK 35 上通过本地文件 URI 调用生产 `LibraryRepository.importBook`，包含复制、解析、源文件留存和书架登记，并验证源文件长度、元数据和非空首章。未计系统选书器、远程文档提供方、ViewModel 刷新和 WebView 绘制。ADB 未发现设备，本机模拟器报告缺少加速驱动，Android 手机上从点书到正文可见尚待实测。[Android 书库入口](src/app/src/main/java/com/linguareader/app/data/LibraryRepository.kt) · [Android 阅读入口](src/app/src/main/java/com/linguareader/app/AppViewModel.kt)
 - 实际命令为 `toolchain/build.ps1 :desktopApp:benchClasspath :app:testDebugUnitTest --tests bench.AndroidImportBench -I <本次临时配置> -Pkotlin.compiler.execution.strategy=in-process --offline --console=plain`，补充批次使用同一 Android 测试和 `-PopenBenchOutput=<补充书库>`。桌面主类为 `bench.DesktopOpenBenchKt`，使用上述任务生成的运行时类路径与本机现有 JCEF。Android 两批均 BUILD SUCCESSFUL，Windows 两批均正常退出。记录共 242 行测量数据，round=0 为预热或首次打开，round=1–5 共 215 行正式测量。[逐次测量 CSV](artifacts/book-open-benchmark-20261202/measurements.csv)
+
+## 2026-12-02 · 开发与验证工作台分支关系图
+
+- 在独立工作台目录 `C:\Users\nagisa\work\sites\linguareader-dev-flow-20261125-2304` 运行 `npm run check` 和 `npm test`。语法检查通过，82 项测试全部通过。覆盖真实 Git 分叉与合并、连续历史折叠、引用缺失、分离 HEAD、浅克隆和缺失对象等情况。
+- 在 reader 仓库运行 `git --no-lazy-fetch --no-optional-locks rev-list --left-right --count HEAD...refs/remotes/origin/main`，返回 `0 101`。工作台读取到相同结果。当前分支 `feat/cross-platform-deletion-validation-20261129` 位于 `15aec7bb`，本地跟踪的 `origin/main` 位于 `736231e1`。图中有 117 个提交、5 段可折叠历史，最长一段为 77 个提交。
+- 在隔离 Electron 窗口使用正式页面、预加载桥和 IPC，连接临时 Git 仓库及测试数据库。实测分支添加与移除、选择提交、双父合并、展开与收起、按 SHA 匹配 Actions、区分当前工作区与历史报告。桌面宽度 1443 px、窄屏 391 px 均通过，未出现页面横向溢出或渲染异常。此交互验证未联网、未启动构建。
+- 图的基线为本地远端跟踪引用。工作台显示 Git 父子关系和单独的 PR 状态；本次验证覆盖 Electron 工作台，未重新运行阅读器的 Gradle 测试。
 
 ## 2026-12-02 · Android 与桌面 DOCX 书架导入
 
@@ -4247,3 +4614,130 @@ Windows 完整 Android JVM 共 973 项，956 通过、15 失败、2 跳过。同
 与最新设置导航主线 4f8506e 整合后，功能提交 61fd543 的本机定向 Android JVM 共 150 项、完整桌面 JVM 共 105 项，全部通过。Android Lint 为 0 错误、120 警告。在 lr35pack5592（API 35）用 adb -s emulator-5592 运行 11 项设备验收：资源发现与下载源设置往返、离线续听、SQLite 恢复、安装预览及试查、3 项音色回退、下载源选择、真实 ECDICT 安装与取消重装、强制停止后的离线查词，以及真实网络中断后的续传。续传保留 1,097,372 字节，重新连接后的首次进度为 1,105,169 字节，最终摘要与目录一致。
 
 [整合版 Linux 全量 JVM、Android Lint、发布工具](https://github.com/xyu20071224-design/reader/actions/runs/46949592230) 均通过。三平台附加构建首轮的 Windows 任务有一项旧版阅读位置恢复测试超过 Node 进程五秒时限；主线 4f8506e 的同一项也以相同的异常失败，本机完整桌面套件复查为 105/105。[整合版三平台检查](https://github.com/xyu20071224-design/reader/actions/runs/46949592217) · [同期主线 Windows 日志](https://github.com/xyu20071224-design/reader/actions/runs/46949652172/job/143707406081)
+## 2026-12-02 起 · 出版译本对照、FB2 插图、Android 全量单测与入门说明
+
+### FB2 与书架重开
+
+- 共享导入器按正文引用解码书内 JPEG、PNG、GIF 和 WebP。同一本源文件重导时保留书架阅读进度、听书进度和译本关联，并更新导入世代号，使旧的删除请求失效。
+- 在独立 JVM 中用项目 Kotlin 2.1.10、JDK 17 和 JUnit 4.13.2 运行 `com.linguareader.shared.importer.Fb2ImporterTest`，4 项通过。用例检查图文次序、表格行列、同图多次引用、旧书重导、失败后旧书可读以及旧删除请求被拒。
+- Windows 渲染复验命令为 `& .\toolchain\tmp\fb2-image-verification-20261202\verify.ps1`。第一次通过生产导入器导入并登记，第二次从新 JVM 的书架读取。两次分别使用全新 Chrome 配置打开返回的章节，均在首屏解码出 360 × 100 JPEG，图下表格为两列，数据 11、22。ADB 无设备，本机模拟器缺少虚拟化驱动。Android 书架导入、返回、重开及 WebView 图片可见性的仪器用例为 `ReaderAcceptanceTest#importedFb2ChartIsVisibleAfterBookshelfReopen`。
+
+### Android 渲染测试与开发说明
+
+- 修复前定向运行 `SheetMigrationRenderTest.everyUpdatePhaseRenders`，只生成 IDLE 截图，线程栈停在截图夹具的 `ShadowLooper.idleMainLooper()`。不定进度动画会持续请求下一帧。
+- 修复后由夹具手动推进帧，在 Activity 窗口挂载后测量、布局和截图，再销毁 Activity、恢复帧时钟。`:app:testDebugUnitTest --tests '*SheetMigrationRenderTest'` 运行 3 项，失败、错误、跳过均为 0，耗时 7.126 秒，9 个更新状态均生成非空截图。
+- 对照双端导入分发、Android 听书引擎、Gradle 模块和 SDK 配置更新了首页与功能规约。核实 Gradle Wrapper 及离线词典受 Git 跟踪，首页的本地文档链接均存在。Windows 首次开发使用仓库 Wrapper，本机已有签名工具链的维护者使用原签名脚本出包。
+
+- 首轮完整 `:app:testDebugUnitTest` 自然结束，769 项、6 项失败、2 项跳过，Gradle 耗时 5 分 59 秒。首次得到完整失败列表，包括两项词典副本恢复、从旧译本档案重算、资源包升级回退、设置面板图像基线、译本人工核准基线。修前报告保留作对照。
+- Windows 文件替换的最小复现中，两份临时文件同目录且目标已存在。JDK 17 的 `File.renameTo` 返回 false，目标仍为旧内容。同目录 `ATOMIC_MOVE + REPLACE_EXISTING` 写入新内容。词典副本恢复现复用共享层已有的原子替换逻辑。译本测试的轻量词典补齐健康检查所用的词条和词形。
+- Windows 首轮整合命令在 Gradle 根目录运行，使用工作区 JDK 17 / SDK 35 和离线缓存：`.\gradlew.bat --offline --no-daemon :shared:test --tests '*Fb2ImporterTest' --tests '*TranslationAlignerTest' --tests '*TranslationMemoryIndexTest' :desktopApp:compileKotlin :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug -PverifyBuild '-Pkotlin.compiler.execution.strategy=in-process'`。2 分 43 秒完成。共享定向 XML 分别为 4、20、19 项，43 项均通过。应用、仪器测试 APK 与桌面编译通过，Android Lint 为 0 错误、103 条警告。
+
+### 出版译本点词对照
+
+- 以 V11、V12 独立编译的 JVM 版本回放同一部繁体出版译本，使用真实查询索引。历史报告按两组各抽 60 条，只存总判错数和原句/译句，没有逐条人工判定。V11 重现本次复核的全部 111 个非空展示，另有 9 条空样本。
+- 重新核对原段后确认 V11 有 11 处明确错位。V12 有 4 处恢复到含目标意思的句级译文（中低组 10、32、56、57），5 处退回含目标意思的译段（高组 18，中低组 21、25、45、50），仍错 2 处（中低组 49 误对译者脚注，高组 21 是译者交换了诗行顺序）。3 处原本可接受的句级展示改为段级，没有观察到新串句。不可由此推算所有图书的准确率。
+- 另一组 120 条同书留出样本中，105 条展示不变，9 条改为段落，6 条句级展示变化。逐条检查变化项后未见新增明确串句。两组共 231 次非空查询，更新后 214 次显示句子，17 次显示段落。[本机最终点词回放](toolchain/tmp/publication-replay-20261202/indexFinal.tsv)
+- 同机 JDK 热态整书自动配章（45 英章、28 中章），各预热一次后跑三轮，V11 为 8.769、8.596、8.477 秒，最终 V12 为 7.653、7.750、7.449 秒。另一次中间版本中位数为 8.617 秒，各轮后台构建负载不同。AI 译本路径在评测中保持 11,920 个句对。V11 AI 档案仍可直接使用，V11 出版译本可从书架「译本 → 重新对齐」手动重算，使用已保存的中文段落。
+- Android 定向 Gradle 复核：原有人工核准的 `TranslationGoldenReplayTest` 1/1、`TranslationRealignTest` 6/6、`DictionaryRecoveryTest` 5/5、`ReaderShellRenderTest` 4/4 均通过。人工核准字段原样保留。阅读设置基线补入已验收的两款灯笼主题，修改前的差异像素只分布于两款新增选项。
+
+### 跨书复核和已知取舍
+
+- 用项目公版评测对应的 KJV / ChiUn 当前上游文件分别以 V11、V12 的出版译本模式运行，均不使用词典，输入覆盖 John、Genesis、Proverbs 共 3,327 节。本地缺少旧冻结文件，当前文件的 SHA-256 分别为 `F0B09DC49DFB97BB84F03AAE1FBF026485048C3CAB31A7A41017E2D86AC1D11C`、`7BDC5BD1ED6830DD0E898CCBBE28D0AAB844900797E8EA028A239A50C3BE8FDF`。两版使用同一份输入。
+- 按原始节号评分，John 的同节精度从 90.2% 到 90.3%、单节覆盖率从 85.9% 到 77.9%。Genesis 分别从 90.6% 到 90.5%、85.4% 到 82.1%。Proverbs 分别从 87.8% 到 88.3%、85.6% 到 83.6%。两版在三本书上均通过既有数值门槛。
+- 原始评分依赖在节内逐字定位译文。John 新增覆盖 4 节，失去覆盖的 74 节中有 60 节实际仍在正确节内，合句去掉句界空格使原评分无法定位。另有 2 节的译文确实跨入邻节，12 节失去旧句条目。仅在中文评分时忽略空白，三书单节覆盖率分别从 86.5% 到 85.1%、85.8% 到 83.6%、85.6% 到 84.4%。
+- 最终实现对已匹配的原段边界加以核对，比中间候选收回 John 的 9 处跨邻节宽译。小说两组 231 次已有展示逐条相同，重点金标准 s44 / s59 与人工核准内容一致。最终对齐及查询定向 JUnit 42 项均通过。
+- Android 第二轮全量 152 套、769 项，767 通过、0 失败、0 错误、2 跳过，5 分 10 秒自然结束。两项跳过缺本地评测语料。截图、资源包、词典恢复、重新对齐与金标准均通过。资源包原失败由测试方法名进入 Windows Robolectric 路径导致，原生 SQLite 打开 265 字符路径返回 SQLITE_CANTOPEN；缩短测试方法名后保留原业务断言。八份既有评测文件按原 SHA-256 复核。该全量早于最后一项跨段边界修正。
+
+### 最终整合验收（2026-12-03）
+
+最终代码在 Windows、JDK 17、Android SDK 35 和离线 Gradle 缓存下，使用 `-PverifyBuild` 运行 `:app:testDebugUnitTest :shared:test :desktopApp:test :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`。Gradle 使用 `--offline --no-daemon --no-parallel --continue` 与 `-Pkotlin.compiler.execution.strategy=in-process`，8 分 50 秒自然结束，BUILD SUCCESSFUL。测试 XML 合计 1,683 项，1,679 通过、0 失败、0 错误、4 跳过。
+
+| 模块 | 执行项 | 通过 | 跳过 | 报告 |
+| --- | ---: | ---: | ---: | --- |
+| Android JVM | 769 | 767 | 2 | [Android 单测](src/app/build/reports/tests/testDebugUnitTest/index.html) |
+| 共享层 JVM | 855 | 853 | 2 | [共享层单测](src/shared/build/reports/tests/test/index.html) |
+| 桌面 JVM | 59 | 59 | 0 | [桌面单测](src/desktopApp/build/reports/tests/test/index.html) |
+
+Android 的两个跳过项是本地语料相关的语义评测。共享层跳过宿主同步分步用例与缺少冻结语料的公版测试。另行执行的公版对照及其输入差异见上节。原有译本人工金标准通过。此前商店版 Python 恰在更新，真实同步服务的启动曾报 Windows CreateProcess 15616。最终测试进程的 PATH 使用官方 Python 3.12.10 Windows 便携运行时，`PythonServerE2ETest` 10/10 全部通过。
+
+Android Lint 为 0 错误、103 条警告。[Lint 报告](src/app/build/reports/lint-results-debug.html) · [2.3.1-verify 应用包](src/app/build/outputs/apk/debug/app-debug.apk) · [仪器测试包](src/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk)。ADB 与项目工具链的 AVD 列表均为空，Android FB2 书架仪器用例已编译，本轮未做手机端实测。测试运行涉及的九份既有评测文件均已按测试前 SHA-256 复核恢复。
+
+### 2026-12-03　Android 35 模拟器启动验证
+
+显式指定项目 AVD 目录 `toolchain/guser/.android/avd/` 后找到了 `lr35` 与对应的 Google APIs x86_64 镜像。使用其配置创建临时实例 `fb2check`，ADB 目标为 `emulator-5584`。本机固件虚拟化已开启，Windows Hypervisor Platform 未启用，Android Emulator 37.2.13 的 `-accel-check` 未检测到可用的虚拟机加速器。
+
+使用 `-accel off -gpu software` 启动后，调整临时目录使网络模拟组件正常启动，ADB 仍停在 `offline`。改用 SwiftShader 后也未进入 Android。显式指定单核、`-qemu -accel tcg,thread=single -cpu max` 后进程以 Windows 访问冲突 `0xC0000005` 退出。以上尝试均未安装 APK。`ReaderAcceptanceTest#importedFb2ChartIsVisibleAfterBookshelfReopen` 保持已编译、待 Android 运行验证。未操作实体手机。
+
+随后经用户授权，使用 `DISM.exe /Online /Enable-Feature /FeatureName:HypervisorPlatform /NoRestart /Quiet` 启用 WHPX，退出码为 `3010`（成功，需重启）。重启前复核，`Win32_OptionalFeature.InstallState` 已为 `1`（启用），`HypervisorPresent` 仍为 `False`，模拟器 `-accel-check` 返回 `6`。待 Windows 重启、加速检查通过后，在 Android 35 模拟器上运行上述 FB2 书架重开用例。
+
+### 2026-12-03　Android 35 模拟器 FB2 书架重开验收通过
+
+Windows 重启后，`HypervisorPresent=True`，`emulator.exe -accel-check` 返回 `0`，WHPX 10.0.26300 可用。以 `lr35` 配置创建的临时实例 `fb2check` 在 31.6 秒内开机，运行 Android 15（API 35，x86_64），系统 WebView 版本为 124.0.6367.219。验证版应用和仪器测试包均安装到 `emulator-5584`。
+
+执行 `adb -s emulator-5584 shell am instrument -w -r -e class com.linguareader.app.ReaderAcceptanceTest#importedFb2ChartIsVisibleAfterBookshelfReopen com.linguareader.app.verify.test/androidx.test.runner.AndroidJUnitRunner`，运行器返回 `OK (1 test)`，耗时 4.075 秒。用例导入带内嵌 JPEG 和表格的 FB2，在首次打开和返回书架再次打开时，均确认 360 × 100 图片加载完成、完整显示在首屏高度内，表格位于图片下方，两个单元格依次为 `11`、`22`。
+
+## 2026-12-03 账号同步机制检查
+
+- 在 `sync-server/` 执行 `python3 -B -m unittest -q test_server`，14 项全部通过。测试在本机回环服务上验证账号隔离、登录与令牌撤销、增量游标、冲突处理和正文传输。
+- 在 `src/` 使用项目 JDK 17 执行 `.\gradlew.bat --offline :shared:test --tests 'com.linguareader.shared.sync.*'`，首次运行 134 项通过、1 项失败、7 项跳过。失败发生在 Windows 启动 Python 服务端子进程时，CreateProcess 错误码为 1920。
+- 在 `src/` 执行 `.\gradlew.bat --offline --no-daemon :shared:test --tests 'com.linguareader.shared.sync.*'` 重跑。[共享模块测试报告](src/shared/build/reports/tests/test/index.html) 共计 142 项，133 项通过，9 项跳过，0 项失败。跳过项包括 8 项 Kotlin 与 Python 联调用例和 1 项由跨平台脚本驱动的 Linux 客户端步骤。
+- 换号后的同步状态、换服后的令牌使用、单个生词删除传播和先同步后下载云书的行为按源码调用链核对。本轮未操作实际账号或 Android 真机。
+
+
+
+### 2026-12-03　资源包功能定向检查
+
+在当前 Windows 工作区运行以下命令。首轮构建成功，耗时 1 分 49 秒。Kotlin 守护进程的用户临时目录拒绝写入后，Gradle 自动切换编译方式并完成测试。
+
+```powershell
+.\toolchain\build.ps1 --offline --console=plain :app:testDebugUnitTest --tests 'com.linguareader.app.packs.*' --tests '*PackCatalogFallbackTest' --tests '*ReleaseAssetDownloaderTest' --tests '*AppUpdateRepositoryDownloadTest' --tests '*PackVoiceLibraryTest' --tests '*CloudTtsSynthesizerTest' :shared:test --tests 'com.linguareader.shared.packs.*' --tests '*UbuntuPackCatalogTest' --tests '*GitHubReleaseParserTest' --tests '*AudioPackGeneratorContractTest' --tests '*TtsCacheKeyTest'
+```
+
+默认报告在检查期间被其他测试结果替换。同样的用例使用独立输出目录、禁用构建缓存并用 Gradle afterSuite 直接计数后，13 秒完成。Android 64/64、共享模块 65/65 通过，合计 129 项，失败与跳过均为 0。范围包含安装与登记、音频包命中、音色库、生成器契约、目录解析、回退与下载。
+
+当日只读查询两个生产目录。GitHub 最新 Release v2.3.4 有两个附件，其中 .lrpack 为 0 个。Ubuntu HTTPS 备用目录列出 ECDICT 1.0.0 词典包，26,738,571 字节，最低应用版本号为 1。此次只读清单，包体下载、实机安装和播放沿用各自历史验收范围。本仓 2026-11-29 的真机记录确认该词典安装、断网查词及错误摘要拒装。
+
+源码复核发现以下边界，本轮未做故障注入或真机复现。
+
+- 登记表损坏时按空表读取，磁盘上完好的版本目录也可能被标为残留。资源包页面仍提供直接清理入口。
+- 音频包仅由云语音播放器读取。创建此播放器需要启用网络 AI，选择并配置相应引擎。匹配的文件可离线播放，关闭总开关后会切换到系统朗读。
+- 集合包逐个登记成员。顶层返回集合包时，界面层不会使已打开的词典和词条缓存失效。部分成员安装失败时保留成功成员，但失败分支未刷新列表。
+- 同版本重装在新目录落位之前删除原目录，落位失败或进程中断可能使登记表引用已不存在的旧内容。资源包空态文案也仍写着应用不会联网下载，与同页的主动下载入口不一致。
+
+## 2026-12-03｜Android 与桌面端二级菜单体验走查
+
+Android 使用当前工作区的 2.3.1 debug（versionCode 26），在 1080 × 2400、420 dpi、英语界面的模拟器上全新安装，与已有验证包并存。通过系统文件选择器导入两章英文 EPUB《Menu Walkthrough》。桌面端启动当前工作区程序并使用独立数据目录，Windows 窗口控制接口连接超时，随后在 800 × 600、Density(1f) 的 Compose 场景中运行实际 AppScaffold，通过鼠标事件切换页面并截图。
+
+| 优先级 | 复现路径 | 实际体验与验收建议 |
+| --- | --- | --- |
+| 高 | Android → 生词本 → 设置，或阅读页 → Aa → 复习节奏 | 先打开“仅手动”，四个主动提醒均关闭。随后选择“沉浸阅读”，“仅手动”关闭，正文标记与工具栏角标重新开启。页首却指引先设置提醒再选频率。建议保留已明确选择的提醒，或让用户看到预设会改变哪些开关并选择是否应用。[勾选仅手动](src/desktopApp/build/reports/menu-walkthrough-mx6fl62l/android-review-manual.png) · [选择沉浸阅读后](src/desktopApp/build/reports/menu-walkthrough-mx6fl62l/android-review-preset.png) |
+| 高 | Android → 书架顶栏及书卡 | 七个入口并排显示。前六个相邻按钮的界面树宽度为 74 px，约 28 dp，AI 中心使用齿轮图标。英文书卡的“Add translation”在截图中只显示“Add”。建议保留常用入口，将次要动作收进带文字的更多菜单，确保翻译入口能显示全名。[书架截图](src/desktopApp/build/reports/menu-walkthrough-mx6fl62l/android-bookshelf.png) |
+| 中 | Android 首次启动 → 2.3.1 更新说明 | 正文显示字面量 `${context.getString(it)}`。建议渲染资源字符串，并用实际中文和英文内容验收。[弹窗实现](src/app/src/main/java/com/linguareader/app/LaunchPromptDialog.kt) |
+| 中 | Android → 存储 → 管理资源包；云同步 → 同步明细；阅读 → Aa → 复习节奏 | 系统返回键分别落到书架、书架、正文。想继续改同组另一项时，必须重新打开父菜单。建议返回直接父面板并保留位置。[书架状态切换](src/app/src/main/java/com/linguareader/app/BookshelfScreen.kt) |
+| 中 | 桌面 → 空书架 → 听书 → 暂停 | “播放”禁用，但“暂停”可点，点击后空书库仍显示“已暂停”。建议根据实际播放状态启用控制并显示反馈。[空书库点击暂停后](src/desktopApp/build/reports/menu-walkthrough-mx6fl62l/idle-pause.png) |
+| 中 | 桌面 → 空生词本 → 复习 | 页面写着“桌面端导入与查词将在下一刀接通”，并让用户复制 Android 数据。书架本身已提供“导入电子书”。建议用当前可操作的入口引导用户添加第一个词。[空复习页](src/desktopApp/build/reports/menu-walkthrough-mx6fl62l/nav-0.png) |
+| 低 | Android → 存储 → 管理资源包 | 空状态称应用不会联网下载，同页却有“获取在线资源包”。建议说明可导入本地文件，也可手动获取在线目录。[资源包页面](src/desktopApp/build/reports/menu-walkthrough-mx6fl62l/android-packs.png) |
+| 低 | Android 首次进入空生词本 | 从未收藏过单词时，同时显示“今日复习已完成”和“尚无生词”。建议让首次使用说明优先，区分零词和已完成当日任务。 |
+
+实际贯通的 Android 路径为导入 EPUB → 自动进入第一章 → 目录跳第二章 → 点击 garden 查词 → 收藏 → 单词卡显示释义 → 选择已记住 → 显示完成 1/1 → 返回同章正文。另已打开排版、朗读起点及更多、AI 的翻译／朗读／术语表、单书术语表与角色音色、译本来源选择、更新设置、外观子项、云同步与同步明细。桌面组件覆盖书架、复习、听书、生词本、设置和自定义复习面板。[查词](src/desktopApp/build/reports/menu-walkthrough-mx6fl62l/android-lookup.png) · [阅读设置](src/desktopApp/build/reports/menu-walkthrough-mx6fl62l/android-reader-settings.png) · [桌面自定义复习](src/desktopApp/build/reports/menu-walkthrough-mx6fl62l/custom-review.png)
+
+构建使用 `.\toolchain\build.ps1 --offline --console=plain :app:assembleDebug`，结果成功。安装使用项目 ADB 的 `install`，指向 `src/app/build/outputs/apk/debug/app-debug.apk`。桌面启动使用 `:desktopApp:run`，临时组件测试使用 `:desktopApp:test --tests com.linguareader.desktop.MenuWalkthroughAudit` 并传入本机临时初始化脚本，结果成功。桌面截图属于组件测试；原生文件对话框、JCEF 阅读器、音频听感、登录同步、在线生成与下载均未在本轮端到端验证。截图为本机生成的构建产物，清理构建目录后需重新采集。
+
+
+### 补充走查｜设置项的归属与生效范围
+
+Android 书架的齿轮进入 AI 中心，外观、云同步和存储各用独立图标。AI 中心同时放置在线 AI 总开关、系统朗读音色及按书维护的术语表。用户要换本机朗读声音、控制服务是否联网、修改某本书的术语时，面对的是同一组标签。桌面也有类似情况：设置页列出复习、云同步、数据目录，听书页则要求用户从服务器地址、Token 和音色中找到下方的选书与播放。
+
+在独立 Android 测试包做了双向核对。书架 → 外观 → 阅读页从 Paper 选为 Sepia，测试书正文 → Aa 的 Sepia 色块随即显示勾选；在 Aa 中选回 Paper，再进书架外观，阅读页摘要也恢复为 Paper。同一偏好适合保留两个入口，两个入口应使用同一名称，指明“应用于所有书籍”。书架背景、应用配色和正文主题各自标明影响的界面。核对依据见[书架外观](src/app/src/main/java/com/linguareader/app/ShelfAppearanceSheet.kt)和[阅读页设置](src/app/src/main/java/com/linguareader/app/ReaderScreen.kt)。
+
+建议让齿轮进入设置首页，按用户要完成的事分组。以下是建议结构，桌面与 Android 各列出已支持的项目。
+
+| 设置首页分组 | 二级页与归属 |
+| --- | --- |
+| 阅读与学习 | **外观与排版**下分应用外观、书架背景和正文排版。**查词与翻译**管理查词方式和翻译服务。**听书与语音**管理引擎、默认音色与云语音服务配置。**生词与复习**下分“何时复习”和“怎样提醒”，调整频率时保留用户已选的提醒方式。 |
+| 数据与服务 | **云同步**管理账号、同步服务器、手动同步和明细。**存储与资源包**管理占用、导入和资源目录。**在线 AI**提供共用开关，说明影响在线翻译和云朗读，本机词典与系统朗读可继续使用；翻译和听书页均显示该状态并链接到同一开关。 |
+| 更新与关于 | **应用更新**管理版本和自动检查。应用更新与资源包共用的备用下载来源只设一处，两页都显示当前来源和修改入口。 |
+
+单本书的术语、角色配音、译本归入该书菜单，并显示书名。正在听的这一次需要的播放、暂停、起读位置和调速留在播放器。桌面听书页优先显示选书与播放，服务地址、Token 和默认音色收进“语音设置”。AI 中心与阅读页已复用同一套朗读设置，可沿用同一实现并传入当前书上下文。[AI 中心](src/app/src/main/java/com/linguareader/app/AiDrawerSheet.kt) · [听书设置](src/app/src/main/java/com/linguareader/app/ListeningSettingsSheet.kt) · [桌面听书页](src/desktopApp/src/main/kotlin/com/linguareader/desktop/ListeningPane.kt)
+
+验收时从用户表述出发做三件事：从设置首页找到并更改所有书的默认音色；从当前书只改该书某个角色的声音；从书页调整阅读主题后回到设置首页看到同一选项。再独立核对一次“仅手动”在更换复习频率后仍然有效。

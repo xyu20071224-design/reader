@@ -288,6 +288,9 @@ internal fun ReaderScreen(
     originalPdfPage?.let { page ->
         com.linguareader.app.reader.PdfOriginalDialog(book, page) { originalPdfPage = null }
     }
+    var explanation by remember(book.id) {
+        mutableStateOf<com.linguareader.shared.ai.ReadingExplanationAnchor?>(null)
+    }
     val density = LocalDensity.current.density
     // 设计 token：本屏只用来取「布局/间距/图标尺寸」。
     // **配色不在这里取**——顶栏 Paper 来自外壳调色板，底栏/听书条来自 ReaderTheme，
@@ -717,6 +720,14 @@ internal fun ReaderScreen(
                     }
                     changeChapter(direction, keepScrollMode = position.scrollMode)
                 },
+                onExplainSelection = { payload ->
+                    if (payload.optBoolean("tooLong")) {
+                        android.widget.Toast.makeText(context, R.string.reader_explain_select_shorter,
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        explanation = com.linguareader.shared.reader.ReadingPassageSelection.anchor(book.id, position.chapter, payload)
+                    }
+                },
                 onWord = {
                     lookup = it
                     lookupRequestSerial++
@@ -1098,6 +1109,13 @@ internal fun ReaderScreen(
         )
     }
 
+    explanation?.let { anchor ->
+        key(anchor) {
+            com.linguareader.app.reader.ReaderExplanationSession(book, anchor, viewModel) {
+                explanation = null
+            }
+        }
+    }
     lookup?.takeUnless { packCenterOpen }?.let { currentLookup ->
         val displayedEntry = lookupSession.displayedEntry
         val vocabularyEntry = lookupSession.vocabularyEntry(currentLookup)
@@ -1108,6 +1126,12 @@ internal fun ReaderScreen(
             onManageDictionary = {
                 returningToLookup = true
                 onOpenResources(PackFocus.DICTIONARY)
+            },
+            onExplainSentence = {
+                explanation = com.linguareader.shared.ai.ReadingExplanationAnchor(
+                    book.id, position.chapter, originalText = currentLookup.sentence.trim()
+                )
+                lookup = null
             },
             entry = displayedEntry,
             relatedPhrase = lookupSession.relatedPhrase,

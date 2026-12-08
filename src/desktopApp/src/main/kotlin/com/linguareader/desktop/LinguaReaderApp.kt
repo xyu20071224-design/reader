@@ -234,10 +234,15 @@ fun AppScaffold(
     val voicePrefs = remember(context) { context.prefs("cloud_tts") }
     var voiceSettings by remember(voicePrefs) { mutableStateOf(DesktopCloudTtsSettings.fromPrefs(voicePrefs)) }
     val reviewPrefs = remember { context.prefs("review_settings") }
+    val passagePrefs = remember(context) { context.prefs("reading_explanation_provider") }
     val syncScope = rememberCoroutineScope()
     val sync = remember { DesktopSyncController(context, library, vocabulary, home, syncScope) }
     val initialProfile = remember { sync.activeProfile }
     var reading by remember(sync.activeProfile) { mutableStateOf(initialBook.takeIf { initialProfile == sync.activeProfile }) }
+    val passageStore = remember(context, sync.activeProfile) {
+        com.linguareader.shared.ai.ReadingExplanationStore(File(com.linguareader.shared.sync.SyncProfiles.forFiles(context.filesDir).dataDir, "ai/reading-explanations"))
+    }
+    var passage by remember(sync.activeProfile, reading?.id) { mutableStateOf<com.linguareader.shared.ai.ReadingExplanationAnchor?>(null) }
     DisposableEffect(sync.activeProfile) {
         val profile = sync.activeProfile
         onDispose { if (sync.activeProfile != profile) engine.stop() }
@@ -252,13 +257,14 @@ fun AppScaffold(
         packDictionary.takeIf { it.available() }
     }
     val deletion = remember(library, vocabulary, engine, sync.activeProfile) {
-        DesktopBookDeletionController(library, vocabulary, beforeDeletion = { book ->
+        DesktopBookDeletionController(library, vocabulary, additionalStores = listOf(passageStore), beforeDeletion = { book ->
             if (ttsState.value.bookId == book.id) engine.stop()
         })
     }
 
     Scaffold { padding ->
         if (reading != null) {
+            passage?.let { anchor -> DesktopExplanationDialog(reading!!, anchor, passageStore, passagePrefs) { passage = null } }
             Surface(Modifier.fillMaxSize().padding(padding)) {
                 if (DesktopCefRuntime.available) {
                     DesktopReaderPane(
@@ -269,6 +275,7 @@ fun AppScaffold(
                         reviewPrefs = reviewPrefs,
                         library = library,
                         progressScope = syncScope,
+                        onExplain = { passage = it },
                         onBack = { reading = null; pane = Pane.Library }
                     )
                 } else {
@@ -277,6 +284,7 @@ fun AppScaffold(
                             modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.labelMedium)
                         ReadingPane(
                         book = reading!!,
+                        onExplain = { passage = it },
                         dictionary = dictionary,
                         vocabulary = vocabulary,
                         reviewPrefs = reviewPrefs,

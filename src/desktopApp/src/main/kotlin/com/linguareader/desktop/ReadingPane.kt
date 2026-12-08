@@ -39,6 +39,8 @@ import com.linguareader.shared.data.VocabularyRepository
 import com.linguareader.shared.data.WordLookup
 import com.linguareader.shared.tts.SentenceSplitter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 阅读屏（M2 桌面）：章内正文纯文本渲染，点词 → 语境查词 → 收藏。
@@ -52,6 +54,7 @@ fun ReadingPane(
     dictionary: DictionaryDatabase?,
     vocabulary: VocabularyRepository,
     reviewPrefs: com.linguareader.shared.app.PreferencesStore,
+    onExplain: (com.linguareader.shared.ai.ReadingExplanationAnchor) -> Unit = {},
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -62,9 +65,11 @@ fun ReadingPane(
     var lookupRequest by remember { mutableStateOf<WordLookup?>(null) }
     var status by remember { mutableStateOf("") }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var choosingPassage by remember(chapterIndex) { mutableStateOf(false) }
 
     LaunchedEffect(book.id) {
-        chapters = ChapterTextExtractor().extract(book).map { it.text }
+        val extracted = withContext(Dispatchers.IO) { ChapterTextExtractor().extract(book).associateBy { it.index } }
+        chapters = book.chapters.indices.map { extracted[it]?.text.orEmpty() }
     }
 
     val chapterText = chapters.getOrNull(chapterIndex).orEmpty()
@@ -84,6 +89,9 @@ fun ReadingPane(
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = onBack) { Text("← 书架") }
+            TextButton(onClick = { choosingPassage = !choosingPassage }) {
+                Text(if (choosingPassage) "请点要解释的句子" else "解释选句")
+            }
             Text(book.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             OutlinedButton(onClick = {
                 if (chapterIndex > 0) { chapterIndex--; lookupResult = null; scope.launch { scroll.scrollTo(0) } }
@@ -130,14 +138,22 @@ fun ReadingPane(
                 Modifier
                     .fillMaxSize()
                     .verticalScroll(scroll)
-                    .pointerInput(chapterText) {
+                    .pointerInput(chapterText, choosingPassage) {
                         detectTapGestures { position ->
-                            val activeDictionary = dictionary ?: return@detectTapGestures
                             val l = layout ?: return@detectTapGestures
                             val offset = l.getOffsetForPosition(position)
-                            val word = wordAt(chapterText, offset) ?: return@detectTapGestures
                             val sentenceInfo = sentences.firstOrNull { (from, s) -> offset in from until from + s.length }
                                 ?: (0 to chapterText.take(200))
+                            if (choosingPassage) {
+                                choosingPassage = false
+                                if (sentenceInfo.second.isNotBlank()) onExplain(
+                                    com.linguareader.shared.ai.ReadingExplanationAnchor(book.id, chapterIndex,
+                                        originalText = sentenceInfo.second.take(4000))
+                                )
+                                return@detectTapGestures
+                            }
+                            val activeDictionary = dictionary ?: return@detectTapGestures
+                            val word = wordAt(chapterText, offset) ?: return@detectTapGestures
                             val request = WordLookup(
                                 word = word,
                                 sentence = sentenceInfo.second,

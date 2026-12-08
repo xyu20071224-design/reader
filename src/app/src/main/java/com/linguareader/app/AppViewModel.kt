@@ -232,6 +232,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val reviewPrefs = application.getSharedPreferences("review_settings", android.content.Context.MODE_PRIVATE)
     private val aiSettingsStore = AiSettingsStore(application)
     private val aiRepository = BookContextRepository(application, aiSettingsStore)
+    internal fun explanationStoreFor(book: Book? = null) = com.linguareader.shared.ai.ReadingExplanationStore(
+        java.io.File(book?.let(libraryProfiles::dataDirForBook) ?: bookFiles.root, "ai/reading-explanations")
+    )
+
+    internal suspend fun passageBookContext(book: Book, passage: String): String = withContext(bookFiles.io(book)) {
+        val profile = aiRepository.profileFor(book)
+        val terms = glossaryRepository.load(book.id).entries.filter { entry ->
+            entry.enabled && (passage.contains(entry.term, ignoreCase = true) ||
+                (entry.translation.isNotBlank() && passage.contains(entry.translation, ignoreCase = true)))
+        }.take(30)
+        listOfNotNull(profile?.summary?.take(700), profile?.styleNotes?.joinToString("；")?.take(300),
+            terms.joinToString("\n") { "${it.term} → ${it.translation}" }).joinToString("\n")
+    }
+
+    internal fun passageClient(providerId: String = ""): com.linguareader.shared.ai.AiChatClient? {
+        val settings = com.linguareader.app.reader.resolveReaderExplanationSettings(aiSettingsStore.load(), providerId)
+            ?: return null
+        return com.linguareader.shared.ai.AiTranslators.forSettings(settings)
+    }
     private val glossaryRepository = BookGlossaryRepository(application)
     private val loadedContextGlossaries = mutableSetOf<String>()
     private val translationRepository =
@@ -314,10 +333,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * **实现 BookScopedStore 并登记到这里**是唯一要做的事。
      */
     // internal 而非 private：漂移守卫测试要读它（BookDeletionCascadeTest）。
-    internal val bookDataStores: List<BookScopedStore> = listOf(
+    internal val bookDataStores: List<BookScopedStore> get() = listOf(
         library,
         vocabulary,
         aiRepository,
+        explanationStoreFor(),
         glossaryRepository,
         speakerTagRepository,
         translationRepository,
