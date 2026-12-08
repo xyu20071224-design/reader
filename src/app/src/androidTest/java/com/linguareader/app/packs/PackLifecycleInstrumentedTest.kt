@@ -79,9 +79,10 @@ class PackLifecycleInstrumentedTest {
     private fun evidence(message: String) { Log.i("PackLifecycleAcceptance", message) }
 
     @Test fun dictionaryLifecycleConsumesUpdatesAndFallsBackToBuiltIn() = runBlocking {
-        val dictionary = DictionaryRepository(context, repo::dictionarySource)
+        val dictionary = DictionaryRepository(context, packSource = repo::dictionarySource)
         try {
             install("dictionary-1.0.0.lrpack")
+            repo.setActiveDictionary("fixture-dictionary")
             assertTrue(lookup(dictionary, "packprobe")!!.senses.any { it.text.contains("资源包初版命中") })
             install("dictionary-2.0.0.lrpack"); dictionary.invalidate()
             assertTrue(lookup(dictionary, "packprobe")!!.senses.any { it.text.contains("资源包新版命中") })

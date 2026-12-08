@@ -501,7 +501,7 @@
     <string name="packs_bundle_members">捆绑 %1$d 个成员包</string>
     <string name="packs_section_voice">音色包</string>
     <string name="packs_active">当前使用中</string>
-    <string name="packs_set_active">设为当前</string>
+    <string name="packs_set_active">设为默认</string>
     <string name="packs_restore_builtin">恢复内置</string>
     <string name="packs_uninstall">卸载</string>
     <string name="packs_verify">校验</string>
@@ -518,7 +518,7 @@
     <string name="packs_switch_failed_title">切换失败</string>
     <string name="packs_dictionary_activated">已切换到词典包「%1$s」</string>
     <string name="packs_dictionary_restored">已恢复内置词典</string>
-    <string name="packs_dictionary_builtin_name">内置词典</string>
+    <string name="packs_dictionary_builtin_name">内置 ECDICT</string>
     <string name="packs_dictionary_words">%1$d 词条</string>
     <string name="packs_dictionary_words_unknown">词条数未知</string>
     <string name="packs_audio_book_missing">书籍已不在书库</string>
@@ -642,7 +642,7 @@
     <string name="reader_no_senses">该词条暂无中文释义。</string>
     <string name="reader_word_not_found">本地词典中暂未收录该词。</string>
     <string name="reader_current_context">当前语境</string>
-    <string name="reader_dict_source">释义来源：ECDICT（MIT License）。短语匹配、词形还原与义项排序均在设备本地完成。</string>
+    <string name="reader_dict_source">释义来源：%1$s。短语匹配、词形还原与义项排序均在设备本地完成。</string>
     <string name="reader_scroll_end_hint">已到本章末尾 · 快滑或点击进入下一章</string>
     <string name="reader_scroll_start_hint">已到本章开头 · 快滑或点击返回上一章</string>
     <plurals name="reader_review_badge">
@@ -1005,4 +1005,10 @@
     <string name="pdf_original_unmapped">此书尚无原页定位，可在这里翻页，或重新导入以更新定位。</string>
     <string name="pdf_previous_original">上一张 PDF 原页</string>
     <string name="pdf_next_original">下一张 PDF 原页</string>
+    <string name="reader_other_dictionary_expand">查看另一本释义</string>
+    <string name="reader_dictionary_attribution">来源与许可</string>
+    <string name="reader_other_dictionary_collapse">收起另一本释义</string>
+    <string name="reader_other_dictionary_choose">选择备用词典（仅用于本次对照，不改变默认词典）</string>
+    <string name="reader_other_dictionary_install">还没有备用词典。可在资源包中心下载或导入词典，再返回这里查看同一原句的释义。</string>
+    <string name="reader_other_dictionary_failed">这本词典暂时无法查询。请到资源包中心检查，或选择另一本。</string>
 </resources>

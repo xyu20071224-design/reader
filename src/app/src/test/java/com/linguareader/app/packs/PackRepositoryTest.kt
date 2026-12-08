@@ -110,16 +110,16 @@ class PackRepositoryTest {
         runBlocking { repo.install(Uri.fromFile(zip)) }
 
     @Test
-    fun `first dictionary pack is installed and activated`() {
+    fun `first dictionary pack is installed without replacing bundled default`() {
         val repo = PackRepository(context, appVersionCode = 15)
         val installed = install(repo, dictionaryPack("ecdict-zh"))
 
         assertEquals("ecdict-zh", installed.packId)
         assertEquals(PackType.DICTIONARY, installed.type)
         val registry = repo.registry()
-        assertEquals("ecdict-zh", registry.activeDictionary)
-        assertNotNull(repo.dictionarySource())
-        assertTrue(repo.dictionarySource()!!.name == "dictionary.sqlite")
+        assertNull(registry.activeDictionary)
+        assertNull(repo.dictionarySource())
+        assertEquals("dictionary.sqlite", installed.dictionaryFile(repo.packsRoot)?.name)
         // 落位目录按 type/packId/version 组织
         assertEquals("dictionary/ecdict-zh/1.0.0", installed.dir)
         assertTrue(File(repo.packsRoot, installed.dir).isDirectory)
@@ -131,6 +131,7 @@ class PackRepositoryTest {
     fun `second dictionary pack does not steal activation`() {
         val repo = PackRepository(context, appVersionCode = 15)
         install(repo, dictionaryPack("first"))
+        runBlocking { repo.setActiveDictionary("first") }
         install(repo, dictionaryPack("second", word = "world", translation = "n. 世界"))
 
         assertEquals("first", repo.registry().activeDictionary)
@@ -142,12 +143,15 @@ class PackRepositoryTest {
 
         runBlocking { repo.setActiveDictionary(null) }
         assertNull(repo.dictionarySource())
+        install(repo, dictionaryPack("third"))
+        assertNull("Installing after restoring ECDICT must preserve that explicit default", repo.registry().activeDictionary)
     }
 
     @Test
     fun `switching pack actually changes lookups`() = runBlocking {
         val repo = PackRepository(context, appVersionCode = 15)
         install(repo, dictionaryPack("a", word = "hello", translation = "int. 你好"))
+        repo.setActiveDictionary("a")
         val dictionary = DictionaryRepository(context) { repo.dictionarySource() }
         val lookup = WordLookup(
             word = "hello", sentence = "hello", paragraph = "hello",
@@ -202,6 +206,7 @@ class PackRepositoryTest {
     fun `missing active dictionary file is detected`() {
         val repo = PackRepository(context, appVersionCode = 15)
         val installed = install(repo, dictionaryPack("ecdict-zh"))
+        runBlocking { repo.setActiveDictionary("ecdict-zh") }
         assertFalse("包完整时不应报警", repo.activeDictionaryFileMissing())
 
         val dictionaryFile = File(repo.packsRoot, installed.dir).walkTopDown()
@@ -260,6 +265,7 @@ class PackRepositoryTest {
     fun `upgrading a pack leaves registry pointing at the installed directory`() {
         val repo = PackRepository(context, appVersionCode = 15)
         install(repo, dictionaryPack("upgradable", version = "1.0.0"))
+        runBlocking { repo.setActiveDictionary("upgradable") }
         install(repo, dictionaryPack("upgradable", version = "2.0.0"))
 
         val entries = repo.registry().packs.filter { it.packId == "upgradable" }
@@ -307,6 +313,7 @@ class PackRepositoryTest {
     fun `uninstall removes directory and clears activation`() {
         val repo = PackRepository(context, appVersionCode = 15)
         val installed = install(repo, dictionaryPack("gone"))
+        runBlocking { repo.setActiveDictionary("gone") }
         val dir = File(repo.packsRoot, installed.dir)
         assertTrue(dir.isDirectory)
 
@@ -334,6 +341,7 @@ class PackRepositoryTest {
     fun rejectedUpgradeKeepsDictionaryAfterRestart() = runBlocking {
         val repo = PackRepository(context, appVersionCode = 15)
         install(repo, dictionaryPack("offline-fallback", version = "1.0.0", translation = "离线旧版本"))
+        repo.setActiveDictionary("offline-fallback")
         val originalFile = repo.dictionarySource()!!
         val originalDigest = sha256(originalFile)
         val registryFile = File(repo.packsRoot, PackRepository.REGISTRY_NAME)

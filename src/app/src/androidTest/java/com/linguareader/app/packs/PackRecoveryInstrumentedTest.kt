@@ -15,7 +15,9 @@ import com.linguareader.shared.packs.PackPayload
 import com.linguareader.shared.packs.PackType
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,8 +61,10 @@ class PackRecoveryInstrumentedTest {
             val repo = PackRepository(context)
             repo.preview(Uri.fromFile(selected)).use { preview ->
                 assertEquals("harbor" to "n. 港口", preview.dictionaryExample)
-                assertTrue(repo.installDetailed(preview.source).dictionaryChanged)
+                assertFalse(repo.installDetailed(preview.source).dictionaryChanged)
             }
+            assertNull(repo.dictionarySource())
+            repo.setActiveDictionary(manifest.packId)
             val installed = requireNotNull(repo.dictionarySource())
             File(repo.packsRoot, PackRepository.REGISTRY_NAME).writeText("{")
             val reopened = PackRepository(context)

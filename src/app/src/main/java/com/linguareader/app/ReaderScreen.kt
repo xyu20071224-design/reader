@@ -597,9 +597,13 @@ internal fun ReaderScreen(
             sentence = request.sentence
         ).markDictionaryLoading()
         val requestSession = lookupSession
-        val dictionary = viewModel.lookup(request)
+        val sourcedDictionary = viewModel.lookupForReader(request)
+        val dictionary = sourcedDictionary.result
+        val dictionaryChoices = viewModel.readerDictionaries()
         if (lookup != request || !lookupSession.isCurrentLookup(requestSession)) return@LaunchedEffect
-        lookupSession = lookupSession.finishDictionaryLookup(requestSession, dictionary)
+        lookupSession = lookupSession.finishDictionaryLookup(
+            requestSession, dictionary, sourcedDictionary.source, dictionaryChoices
+        )
         // 译本对照是纯本地查询，先于联网 AI 出结果。
         if (book.hasTranslation) {
             val translation = viewModel.translationLookup(book, requestChapter, request)
@@ -1103,6 +1107,17 @@ internal fun ReaderScreen(
         val vocabularyEntry = lookupSession.vocabularyEntry(currentLookup)
         val savedId = (vocabularyEntry.matchedPhrase ?: vocabularyEntry.headword)
             .lowercase(Locale.ROOT)
+        val selectAlternateDictionary: (com.linguareader.app.data.ReaderDictionarySource) -> Unit = { source ->
+            lookupSession = lookupSession.startAlternateDictionary(source)
+            val requestSession = lookupSession
+            scope.launch {
+                val result = try {
+                    viewModel.lookupInReaderDictionary(currentLookup, source)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+                lookupSession = lookupSession.finishAlternateDictionary(requestSession, result)
+            }
+        }
         ReaderLookupSheet(
             lookup = currentLookup,
             onManageDictionary = {
@@ -1110,6 +1125,22 @@ internal fun ReaderScreen(
                 onOpenResources(PackFocus.DICTIONARY)
             },
             entry = displayedEntry,
+            dictionarySource = lookupSession.dictionarySource,
+            alternateSources = lookupSession.alternateSources,
+            alternateExpanded = lookupSession.alternateExpanded,
+            alternateSource = lookupSession.alternateSource,
+            alternateResult = lookupSession.alternateResult,
+            alternateLoading = lookupSession.alternateLoading,
+            alternateFailed = lookupSession.alternateFailed,
+            onToggleAlternate = {
+                lookupSession = if (lookupSession.alternateExpanded) lookupSession.collapseAlternateDictionary()
+                else lookupSession.expandAlternateDictionary()
+                if (lookupSession.alternateExpanded) {
+                    (lookupSession.alternateSource ?: lookupSession.alternateSources.firstOrNull())
+                        ?.let(selectAlternateDictionary)
+                }
+            },
+            onSelectAlternate = selectAlternateDictionary,
             relatedPhrase = lookupSession.relatedPhrase,
             loading = lookupSession.dictionaryLoading,
             saveStatus = lookupSession.status,

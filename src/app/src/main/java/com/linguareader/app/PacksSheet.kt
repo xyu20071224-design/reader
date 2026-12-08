@@ -582,8 +582,8 @@ private fun packDetail(item: PackUiItem): String = when {
         val words = item.dictionary.wordCount?.let {
             stringResource(R.string.packs_dictionary_words, it)
         } ?: stringResource(R.string.packs_dictionary_words_unknown)
-        val source = item.dictionary.source.takeIf { it.isNotBlank() }
-        if (source != null) "$words · $source" else words
+        listOf(words, item.dictionary.source, item.dictionary.license)
+            .filter(String::isNotBlank).joinToString(" · ")
     }
 
     item.audio != null -> {

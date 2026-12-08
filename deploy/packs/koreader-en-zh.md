@@ -1,0 +1,36 @@
+# KOReader Dicts 英汉资源包
+
+包身份为 `koreader-en-zh@1.0.0`。这是来源于 koreader-dicts 2026-09-11 发布版的另一部词典；不能将它标成 ECDICT 的升级，也不覆盖内置词典。分发与现有其他资源包共用 `deploy/packs/README.md` 的目录及激活流程。
+
+## 可重复构建
+
+需要 Node 24+（内置 `node:sqlite`）、可读取 ZIP 的系统 `tar`。转换不联网、不安装依赖。输入必须是上游 `https://github.com/DanielGregorini/koreader-dicts/releases/latest/download/en-zh.zip` 的已核验 2026-09-11 文件；`latest` 将来可能变化，因此转换器强制检查 SHA-256 `910d8fc3bf054f7a36f5db134f0624619711e5b414ebf7de45a3c0e04e98232c`，不接受不同版本。
+
+```powershell
+node scripts/build_koreader_dictionary.mjs --source C:\verified\en-zh.zip --out C:\output\koreader-en-zh-1.0.0.lrpack
+node --test scripts/build_koreader_dictionary.test.mjs
+```
+
+输出同名 `.sqlite`、`.lrpack` 与 `.lrpack.receipt.json`；拒绝覆盖既有输出。收据包含输入/输出摘要、字节数、计数及运行时版本。在相同 Node、SQLite、zlib 版本下，重新构建的 SQLite 与包应逐字节相同。SQLite 表结构与 `src/scripts/build_dictionary.py` 兼容，包含 `entries(word,phonetic,translation,definition)` 与 `forms(form,lemma)`。
+
+仅纳入带汉字中文释义的词条，保留对应 `.syn` 词形；英文独释词条不进入本英汉包。HTML 实体解码，OMW 的 `+` 分词标记移除，词性和源释义顺序保留，英语定义另存。大小写不敏感的词条合并，避免 `Even` / `even` 的来源释义丢失；源 `.syn` 的 `evening → even` 仍然保留，不能据此宣称消除了上游词形歧义。转换没有按评估样本添加词条或改释义。
+
+## 署名和许可
+
+包内 `NOTICE.txt` 解释来源、修改、发布日、输入摘要与构建方式；`upstream/ATTRIBUTION.txt`、`upstream/LICENSE.txt`、`upstream/README.txt`、`upstream/en-zh.ifo` 是源包原文。完整 CC-BY-SA-4.0 与 WordNet-3.0 条款分别在 `licenses/CC-BY-SA-4.0.txt` 和 `licenses/WordNet-3.0.txt`。
+
+来源包括 Chinese Open Wordnet（通过 Open Multilingual Wordnet 1.4）、Princeton WordNet 3.0、English Wiktionary contributors（通过 kaikki.org / wiktextract）及 DanielGregorini / koreader-dicts。适配数据以 CC-BY-SA-4.0 分发，各来源的 WordNet 条款继续适用。应用应让用户能打开包内的署名与许可文本；清单 `dictionary.source`、`dictionary.license` 为已有显示字段，`dictionary.licenseFile` 与顶层 `licenseFiles` 记录可访问的文档路径。
+
+仓库许可资源来源：`scripts/dictionary-licenses/CC-BY-SA-4.0.txt` 下载自 `https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt`；`scripts/dictionary-licenses/WordNet-3.0.txt` 下载自 `https://wordnetcode.princeton.edu/3.0/LICENSE`。制包期间不重新抓取许可，避免线上正文变动影响重建。
+
+## 发布
+
+当前配置的目录端点是 `https://62.234.28.97:25447/packs/index.json`，Ubuntu 公共根目录 `/srv/linguareader-packs/public`。本包使用现有 HTTPS、目录字节数与 SHA-256 校验机制，没有另立资源包数字签名；APK 签名是独立流程。发布前应查实际服务器状态，既有部署说明中的旧证书日期不能证明当前 TLS 正常。
+
+```powershell
+$env:JAVA_HOME='C:\actual\jdk17'
+node scripts/publish_packs.mjs publish --root C:\output\packs-site --base-url https://62.234.28.97:25447 --pack C:\output\koreader-en-zh-1.0.0.lrpack
+node deploy/packs/package.mjs --site C:\output\packs-site --base-url https://62.234.28.97:25447 --out C:\output\koreader-packs-server.tar.gz
+```
+
+远端由操作者使用现有 `scripts/deploy_packs.ps1` 或 `deploy/packs/activate.py` 激活；合并服务器已有目录，不覆盖其他包。只有真实外网下载、应用预览/安装/切换/离线查询通过后才可标记上线。不要把源 ZIP、SQLite、资源包或服务器交接归档提交 Git。

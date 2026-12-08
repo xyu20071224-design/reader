@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {createDictionary,publish,digest} from '../../scripts/publish_packs.mjs';
 import {packageDeployment} from './package.mjs';
-const here=path.dirname(new URL(import.meta.url).pathname);
+const here=path.dirname(fileURLToPath(import.meta.url));
 async function fixture(fn){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lr-package-'));try{const database=path.join(dir,'database'),license=path.join(dir,'license'),pack=path.join(dir,'ecdict.lrpack');fs.writeFileSync(database,'fixture');fs.writeFileSync(license,'MIT');await createDictionary({database,license,out:pack});await fn({dir,database,license,pack});}finally{fs.rmSync(dir,{recursive:true,force:true});}}
 function python(...args){return spawnSync('python3',[path.join(here,'activate.py'),...args],{encoding:'utf8'});}
 function extract(archive,directory){fs.mkdirSync(directory);const r=spawnSync('python3',['-c',"import tarfile,sys; t=tarfile.open(sys.argv[1]); assert all((m.isfile() or m.isdir()) and not m.name.startswith('/') and '..' not in m.name.split('/') for m in t.getmembers()); t.extractall(sys.argv[2],**({'filter':'data'} if hasattr(tarfile,'data_filter') else {}))",archive,directory],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}

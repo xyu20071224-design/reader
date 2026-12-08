@@ -132,7 +132,7 @@ jobs:
           python-version: '3.12'
 
       - name: 资源发布与归档测试
-        run: node --test scripts/publish_packs.test.mjs deploy/packs/package.test.mjs
+        run: node --test scripts/build_koreader_dictionary.test.mjs scripts/publish_packs.test.mjs deploy/packs/package.test.mjs
 
       - name: 资源激活逻辑测试
         run: python3 deploy/packs/test_activate.py
