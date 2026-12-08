@@ -694,7 +694,9 @@ class PackRepositoryTest {
             assertNull(preview.voiceSample)
             assertTrue(repo.registry().packs.isEmpty())
             assertTrue(selected.delete())
-            assertTrue(repo.installDetailed(preview.source).dictionaryChanged)
+            assertFalse("Installing a preview adds a backup without changing the default",
+                repo.installDetailed(preview.source).dictionaryChanged)
+            assertNull(repo.registry().activeDictionary)
             assertTrue(repo.verify("preview").ok)
         } finally { preview.close() }
         assertFalse(copy.exists())
@@ -766,12 +768,13 @@ class PackRepositoryTest {
         assertTrue(File(repo.packsRoot, "dictionary/member-dict/1.0.0").isDirectory)
     }
 
-    @Test fun bundleChangesActiveDictionaryAndRetrySkipsSuccess() = runBlocking {
+    @Test fun bundleKeepsBundledDefaultAndRetrySkipsSuccess() = runBlocking {
         val repo = PackRepository(context)
         val member = dictionaryPack("bundle-dict")
         val bundle = Uri.fromFile(bundlePack(member, "bundle-dict"))
         val result = repo.installDetailed(bundle)
-        assertTrue(result.dictionaryChanged)
+        assertFalse("Installing bundle members must preserve the bundled default", result.dictionaryChanged)
+        assertNull(repo.registry().activeDictionary)
         assertEquals(listOf("bundle-dict"), result.members.map { it.member.packId })
         assertTrue(result.failedMembers.isEmpty())
         val installed = repo.registry().byId("bundle-dict")

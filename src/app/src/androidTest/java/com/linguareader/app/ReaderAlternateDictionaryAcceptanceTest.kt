@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -44,7 +45,7 @@ class ReaderAlternateDictionaryAcceptanceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val repository get() = PackRepository(context)
-    private val fixtureDirectory get() = File(context.getExternalFilesDir(null), "dictionary-acceptance")
+    private val fixtureDirectory get() = File(context.filesDir, "dictionary-acceptance")
     private val packId = "koreader-en-zh"
     private val toggle = "reader.lookup.alternate.toggle"
     private val resultTag = "reader.lookup.alternate.result"
@@ -186,7 +187,12 @@ class ReaderAlternateDictionaryAcceptanceTest {
             scenario.onActivity { vm = ViewModelProvider(it)[AppViewModel::class.java] }
             compose.waitUntil(20_000) { !vm.state.value.loading }
             scenario.onActivity { vm.dismissLaunchPrompt() }
-            block(scenario, vm)
+            try { block(scenario, vm) }
+            catch (error: Throwable) {
+                screenshot("acceptance-failure")
+                evidence("FAILURE semantics=" + compose.onRoot(useUnmergedTree = true).printToString())
+                throw error
+            }
         }
     }
 
@@ -208,6 +214,10 @@ class ReaderAlternateDictionaryAcceptanceTest {
         compose.waitUntil(20_000) { vm.state.value.currentBook?.id == book.id }
         compose.waitUntil(20_000) {
             evaluate(scenario, "!!window.lrLookupAt && !!window.lrScrollToLocus && document.body.textContent.includes(${JSONObject.quote(sample.getString("paragraph"))})") == "true"
+        }
+        compose.waitUntil("Initial reader controls must stop intercepting the text tap", 15_000) {
+            compose.onAllNodesWithContentDescription(context.getString(R.string.reader_page_indicator)).fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithContentDescription(context.getString(R.string.reader_back)).fetchSemanticsNodes().isEmpty()
         }
         evaluate(scenario, "window.lrScrollToLocus(0, ${sample.getInt("offset")}, 'exact', 'jump')")
         val deadline = SystemClock.uptimeMillis() + 20_000
@@ -260,7 +270,9 @@ class ReaderAlternateDictionaryAcceptanceTest {
     private fun assertAlternate(text: String, exact: Boolean = false) {
         val match = hasText(text, substring = !exact, ignoreCase = true) and hasAnyAncestor(hasTestTag(resultTag))
         compose.waitUntil(25_000) { compose.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(match).performScrollTo().assertIsDisplayed()
+        compose.onNode(match).performScrollTo()
+        evidence("ALTERNATE text=$text bounds=" + compose.onNode(match).fetchSemanticsNode().boundsInRoot)
+        compose.onNode(match).assertIsDisplayed()
     }
 
     private fun selectAlternate(id: String) {

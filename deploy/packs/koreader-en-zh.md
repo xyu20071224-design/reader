@@ -4,7 +4,7 @@
 
 ## 可重复构建
 
-需要 Node 24+（内置 `node:sqlite`）、可读取 ZIP 的系统 `tar`。转换不联网、不安装依赖。输入必须是上游 `https://github.com/DanielGregorini/koreader-dicts/releases/latest/download/en-zh.zip` 的已核验 2026-09-11 文件；`latest` 将来可能变化，因此转换器强制检查 SHA-256 `910d8fc3bf054f7a36f5db134f0624619711e5b414ebf7de45a3c0e04e98232c`，不接受不同版本。
+使用 Node 24+（内置 `node:sqlite`）和可读取 ZIP 的系统 `tar`。从 [koreader-dicts v1.3.0](https://github.com/DanielGregorini/koreader-dicts/releases/download/v1.3.0/en-zh.zip) 下载英汉词典。该文件为 15,171,052 字节，包内日期为 2026-09-11。转换器离线运行，先核对 SHA-256 `910d8fc3bf054f7a36f5db134f0624619711e5b414ebf7de45a3c0e04e98232c`。
 
 ```powershell
 node scripts/build_koreader_dictionary.mjs --source C:\verified\en-zh.zip --out C:\output\koreader-en-zh-1.0.0.lrpack

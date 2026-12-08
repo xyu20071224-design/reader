@@ -40,7 +40,7 @@ class DictionaryComparisonTest {
     private fun repository(source: ReaderDictionarySource) = DictionaryRepository(context, source).also(repositories::add)
     private val request = WordLookup("running", "She is running fast.", "Before. She is running fast. After.", 7, 0f, 0f)
 
-    @Test fun concurrentDictionariesKeepLemmasContextAndCachesSeparate() = runBlocking {
+    @Test fun concurrentDictionariesKeepLemmasContextAndCachesSeparate() = runBlocking<Unit> {
         val first = repository(source("first"))
         val second = repository(source("second"))
         val results = (0 until 12).map { index ->
@@ -56,7 +56,7 @@ class DictionaryComparisonTest {
         results.awaitAll()
     }
 
-    @Test fun changingPrimaryFileCannotReuseThePreviousDictionarysCachedEntry() = runBlocking {
+    @Test fun changingPrimaryFileCannotReuseThePreviousDictionarysCachedEntry() = runBlocking<Unit> {
         val first = source("first")
         val second = source("second")
         var selected = first.file
@@ -68,7 +68,7 @@ class DictionaryComparisonTest {
         assertEquals("v. second", opened.result.entry?.senses?.single()?.text)
     }
 
-    @Test fun brokenComparisonFailsInsteadOfReturningBundledMeaningsUnderItsName() = runBlocking {
+    @Test fun brokenComparisonFailsInsteadOfReturningBundledMeaningsUnderItsName() = runBlocking<Unit> {
         val file = File(root, "broken.sqlite").apply { writeText("broken") }
         val strict = repository(ReaderDictionarySource("broken", "Broken dictionary", file))
         try {
