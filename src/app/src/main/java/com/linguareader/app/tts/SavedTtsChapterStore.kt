@@ -1,0 +1,327 @@
+package com.linguareader.app.tts
+
+import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import com.linguareader.app.data.Book
+import com.linguareader.app.packs.PackRepository
+import com.linguareader.shared.data.replaceFileAtomically
+import com.linguareader.shared.packs.AudioPackSource
+import com.linguareader.shared.packs.PackType
+import com.linguareader.shared.tts.TtsCacheKey
+import com.linguareader.shared.tts.TtsPipelineContract
+import com.linguareader.shared.tts.TtsUtterance
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+
+internal data class SavedTtsChapterInfo(
+    val bookId: String, val chapterIndex: Int, val bookTitle: String, val chapterTitle: String,
+    val done: Int, val total: Int, val bytes: Long, val ready: Boolean
+)
+
+internal class SavedTtsChapterAudio(val chapter: TtsChapter, private val segments: Map<Pair<Int, Int>, File>) {
+    fun fileFor(sentence: Int, segment: Int): File? = segments[sentence to segment]?.takeIf { it.isFile && it.length() > 0 }
+}
+
+internal class SavedTtsSpaceException(val additionalBytes: Long) : IOException("Not enough space for offline audio")
+internal class SavedVoiceChangedException : IOException("Saved voice configuration changed")
+
+/** The manifest is the user's selection. Publishing a new manifest never invalidates the old one mid-save. */
+internal class SavedTtsChapterStore(
+    context: Context,
+    private val hasAudioTrack: (File) -> Boolean = ::hasReadableTtsAudio
+) {
+    private val app = context.applicationContext
+    private val cache = TtsAudioCache(app).forCurrentProfile()
+    private val packs = PackRepository(app)
+
+    private data class Part(val sentence: Int, val segment: Int, val voice: String, val identity: String) {
+        fun file(dir: File) = File(dir, "audio/$identity.mp3")
+    }
+
+    private data class Plan(
+        val bookTitle: String, val chapterTitle: String, val content: String,
+        val engine: String, val speakers: List<String>, val parts: List<Part>
+    ) {
+        fun json(): String = JSONObject().put("schema", 1).put("book", bookTitle)
+            .put("chapter", chapterTitle).put("content", content).put("engine", engine)
+            .put("speakers", JSONArray(speakers))
+            .put("parts", JSONArray().also { array ->
+                parts.forEach { p -> array.put(JSONArray().put(p.sentence).put(p.segment).put(p.voice).put(p.identity)) }
+            }).toString()
+
+        fun complete(dir: File, forceHash: Boolean = false): Boolean = parts.isNotEmpty() && parts.distinctBy { it.identity }.all {
+            ChapterAudioEvidence.verified(it.file(dir), it.identity, forceHash)
+        }
+    }
+
+    private fun read(dir: File, manifest: String): Plan? {
+        val file = File(dir, manifest)
+        if (!file.isFile) return null
+        return runCatching {
+            val j = JSONObject(file.readText())
+            require(j.getInt("schema") == 1)
+            val array = j.getJSONArray("parts")
+            val tags = j.getJSONArray("speakers")
+            val parts = (0 until array.length()).map { i ->
+                val p = array.getJSONArray(i)
+                Part(p.getInt(0), p.getInt(1), p.getString(2), p.getString(3)).also {
+                    require(it.sentence >= 0 && it.segment >= 0 && DIGEST.matches(it.identity))
+                }
+            }
+            require(parts.isNotEmpty() && parts.distinctBy { it.sentence to it.segment }.size == parts.size)
+            Plan(j.getString("book"), j.getString("chapter"), j.getString("content"),
+                j.getString("engine"), (0 until tags.length()).map(tags::getString), parts)
+        }.getOrNull()
+    }
+
+    fun list(bookId: String? = null): List<SavedTtsChapterInfo> {
+        val books = if (bookId == null) cache.root.listFiles().orEmpty().asList() else {
+            cache.savedDirectory(bookId, 0)
+            listOf(File(cache.root, bookId))
+        }
+        return books.flatMap { book ->
+            File(book, TtsAudioCache.SAVED_DIRECTORY).listFiles().orEmpty().mapNotNull { dir ->
+                val index = dir.name.toIntOrNull() ?: return@mapNotNull null
+                info(book.name, index, dir)
+            }
+        }.sortedWith(compareBy({ it.bookTitle }, { it.chapterIndex }))
+    }
+
+    private fun info(book: String, index: Int, dir: File): SavedTtsChapterInfo? {
+        val active = read(dir, ACTIVE)
+        val draft = read(dir, DRAFT)
+        val activeReady = active?.complete(dir) == true
+        val plan = if (activeReady) active else draft ?: active
+        val bytes = File(dir, "audio").listFiles().orEmpty().filter { it.extension == "mp3" }.sumOf { it.length() }
+        if (plan == null) return if (dir.isDirectory) SavedTtsChapterInfo(book, index, book, "",
+            0, 0, bytes, false) else null
+        val done = if (activeReady) plan.parts.size else plan.parts.count { ChapterAudioEvidence.verified(it.file(dir), it.identity) }
+        return SavedTtsChapterInfo(book, index, plan.bookTitle, plan.chapterTitle, done, plan.parts.size, bytes, activeReady)
+    }
+
+    fun open(bookId: String, chapter: TtsChapter): SavedTtsChapterAudio? {
+        val dir = cache.savedDirectory(bookId, chapter.chapterIndex)
+        val plan = read(dir, ACTIVE) ?: return null
+        if (plan.content != contentKey(chapter) || !plan.complete(dir, forceHash = true)) return null
+        val frozen = chapter.copy(speakers = plan.speakers)
+        if (frozen.utterances.map { it.sentenceIndex to it.segmentIndex } != plan.parts.map { it.sentence to it.segment }) return null
+        return SavedTtsChapterAudio(frozen, plan.parts.associate { (it.sentence to it.segment) to it.file(dir) })
+    }
+
+    fun hasPublished(bookId: String, index: Int): Boolean = File(cache.savedDirectory(bookId, index), ACTIVE).isFile
+
+    fun completedVersion(bookId: String, chapter: TtsChapter): SavedTtsChapterInfo? {
+        val dir = cache.savedDirectory(bookId, chapter.chapterIndex)
+        if (File(dir, DRAFT).exists() || open(bookId, chapter) == null) return null
+        return info(bookId, chapter.chapterIndex, dir)
+    }
+
+    fun matchesContent(bookId: String, chapter: TtsChapter): Boolean =
+        read(cache.savedDirectory(bookId, chapter.chapterIndex), ACTIVE)?.content == contentKey(chapter)
+
+    fun delete(bookId: String, chapterIndex: Int) {
+        synchronized(TtsAudioCache.savedFilesLock) {
+            val dir = cache.savedDirectory(bookId, chapterIndex)
+            if (dir.exists() && !dir.deleteRecursively()) throw IOException("Unable to remove offline chapter")
+            cache.invalidateSavedBytes()
+        }
+    }
+
+    suspend fun save(
+        book: Book, chapter: TtsChapter, backend: CloudTtsBackend, engineTag: String,
+        voiceFor: (TtsUtterance) -> String, limitBytes: Long, replace: Boolean = false,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): SavedTtsChapterInfo {
+        val dir = cache.savedDirectory(book.id, chapter.chapterIndex)
+        val lock = saveLocks[(dir.absolutePath.hashCode() and Int.MAX_VALUE) % saveLocks.size]
+        lock.lock()
+        try {
+            val content = contentKey(chapter)
+            val engine = CloudSynthesisIdentity.hash(engineTag)
+            val active = read(dir, ACTIVE)
+            val draft = read(dir, DRAFT)
+            if (!replace && draft == null && active?.content == content && active.complete(dir, forceHash = true)) {
+                onProgress(active.parts.size, active.parts.size)
+                return requireNotNull(info(book.id, chapter.chapterIndex, dir))
+            }
+            val previous = if (replace) null else (draft ?: active)?.takeIf { it.content == content }
+            if (previous != null && previous.engine != engine) throw SavedVoiceChangedException()
+            val frozen = if (previous == null) chapter else chapter.copy(speakers = previous.speakers)
+            val utterances = frozen.utterances
+            require(utterances.isNotEmpty()) { "Chapter has no speech" }
+            val inputs = utterances.map { part -> backend.sourceFor(frozen, part) }
+            val configs = mutableMapOf<String, String>()
+            val parts = utterances.mapIndexed { index, part ->
+                val voice = previous?.parts?.getOrNull(index)?.voice ?: voiceFor(part).ifBlank { backend.voiceFor(part.text) }
+                val config = configs[voice] ?: backend.synthesisConfiguration(voice).also { configs[voice] = it }
+                val identity = ChapterAudioEvidence.identity(TtsCacheKey.segmentDir(engineTag, voice), voice,
+                    backend.spokenText(inputs[index]), config)
+                Part(part.sentenceIndex, part.segmentIndex, voice, identity)
+            }
+            if (previous != null && previous.parts != parts) throw SavedVoiceChangedException()
+            val plan = previous ?: Plan(book.title, chapter.title, content, engine, frozen.speakers, parts)
+            currentCoroutineContext().ensureActive()
+            synchronized(TtsAudioCache.savedFilesLock) {
+                if (!dir.mkdirs() && !dir.isDirectory) throw IOException("Cannot create offline chapter directory")
+                ChapterAudioEvidence.atomicText(File(dir, DRAFT), plan.json())
+                if (draft != null && previous !== draft) pruneAudio(dir, parts + active?.parts.orEmpty())
+                if (limitBytes > 0) cache.refreshSavedBytes()
+            }
+            val packed = packSegments(book.id, chapter.chapterIndex)
+            val ready = parts.map { p -> ChapterAudioEvidence.verified(p.file(dir), p.identity, forceHash = true) }
+            var done = ready.count { it }
+            onProgress(done, parts.size)
+            parts.forEachIndexed { i, part ->
+                currentCoroutineContext().ensureActive()
+                if (!ready[i]) {
+                    savePart(book.id, chapter.chapterIndex, dir, utterances[i], part, inputs[i], engineTag, backend, limitBytes, packed)
+                    onProgress(++done, parts.size)
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            synchronized(TtsAudioCache.savedFilesLock) {
+                requireDraft(dir)
+                if (!plan.complete(dir)) throw IOException("Offline chapter is incomplete")
+                ChapterAudioEvidence.atomicText(File(dir, ACTIVE), plan.json())
+                File(dir, DRAFT).delete()
+                pruneAudio(dir, parts)
+            }
+            cache.trimTo(limitBytes)
+            return requireNotNull(info(book.id, chapter.chapterIndex, dir))
+        } catch (error: IOException) {
+            if (generateSequence<Throwable>(error) { it.cause }.any { cause ->
+                    (cause is android.system.ErrnoException && cause.errno == android.system.OsConstants.ENOSPC) ||
+                        cause.message?.contains("ENOSPC") == true || cause.message?.contains("No space left on device") == true
+                }) throw SavedTtsSpaceException(0).also { it.initCause(error) }
+            throw error
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private suspend fun savePart(
+        book: String, index: Int, dir: File, utterance: TtsUtterance, part: Part,
+        text: String, engine: String, backend: CloudTtsBackend, limit: Long, packed: Map<String, PackSegment>
+    ) {
+        val relative = TtsCacheKey.relativePath(index, part.sentence, part.segment, engine, part.voice)
+        val original = cache.fileFor(book, index, part.sentence, part.segment, part.voice, engine)
+        val ordinary = backend.fileForSpokenText(original, utterance.text, text)
+        val target = part.file(dir)
+        ChapterAudioEvidence.lock(ordinary).withLock {
+            if (ChapterAudioEvidence.verified(target, part.identity)) return@withLock
+            val temp = File.createTempFile("tts-save-", ".tmp", app.cacheDir)
+            try {
+                val fromCache = ChapterAudioEvidence.receipt(ordinary)?.takeIf { it.identity == part.identity }
+                    ?.let { PackSegment(ordinary, it.bytes, it.sha256) }
+                val packedPath = relative.substringBeforeLast('/') + "/" + ordinary.name
+                val packaged = packed[packedPath]?.takeIf { it.matchesPackProof(part.identity) }
+                if (fromCache?.copyVerified(temp) != true && packaged?.copyVerified(temp) != true) {
+                    backend.synthesize(text, part.voice, temp).getOrThrow()
+                }
+                currentCoroutineContext().ensureActive()
+                val size = temp.length()
+                if (size <= 0 || !hasAudioTrack(temp)) throw IOException("Unreadable audio segment")
+                val sha = ChapterAudioEvidence.checksum(temp)
+                synchronized(TtsAudioCache.savedFilesLock) {
+                    requireDraft(dir)
+                    val delta = size - target.length()
+                    val excess = if (limit > 0) cache.accountedSavedBytes() + delta - limit else 0
+                    if (excess > 0) throw SavedTtsSpaceException(excess)
+                    val audioDir = requireNotNull(target.parentFile)
+                    if (!audioDir.mkdirs() && !audioDir.isDirectory) throw IOException("Cannot create offline audio directory")
+                    if (!temp.renameTo(target)) {
+                        val available = dir.usableSpace
+                        if (available in 1 until size) throw SavedTtsSpaceException(size - available)
+                        val local = File.createTempFile(".pending-", ".tmp", audioDir)
+                        try {
+                            temp.copyTo(local, overwrite = true)
+                            replaceFileAtomically(local, target)
+                        } finally { local.delete() }
+                    }
+                    cache.noteSavedBytes(delta)
+                    ChapterAudioEvidence.record(target, part.identity, sha)
+                }
+            } finally { temp.delete() }
+        }
+    }
+
+    private data class PackSegment(val file: File, val size: Long, val sha: String, val proofSha: String? = null) {
+        fun matchesPackProof(identity: String): Boolean {
+            val proofFile = File(file.parentFile, file.name + ".proof")
+            val record = ChapterAudioEvidence.receipt(file) ?: return false
+            return record.identity == identity && record.sha256 == sha && record.bytes == size &&
+                proofSha != null && runCatching { ChapterAudioEvidence.checksum(proofFile) == proofSha }.getOrDefault(false)
+        }
+
+        fun copyVerified(target: File): Boolean {
+            if (!file.isFile || file.length() != size) return false
+            return try {
+                file.copyTo(target, overwrite = true)
+                ChapterAudioEvidence.checksum(target) == sha
+            } catch (_: IOException) { false }
+        }
+    }
+
+    private fun packSegments(bookId: String, chapterIndex: Int): Map<String, PackSegment> = buildMap {
+        val prefix = "${AudioPackSource.PAYLOAD_DIR}/"
+        val chapters = "$prefix$chapterIndex/"
+        for (pack in packs.registry().ofType(PackType.AUDIO)) {
+            if (pack.manifest.audioPayload?.bookId != bookId) continue
+            val root = pack.root(packs.packsRoot)
+            val files = pack.manifest.files.filter { it.path.startsWith(chapters) }.associateBy { it.path }
+            for (entry in files.values) {
+                val proof = files[entry.path + ".proof"] ?: continue
+                val relative = entry.path.removePrefix(prefix)
+                if (!containsKey(relative)) put(relative, PackSegment(File(root, entry.path), entry.bytes, entry.sha256, proof.sha256))
+            }
+        }
+    }
+
+    private fun requireDraft(dir: File) {
+        // A chapter has one save owner. A concurrent delete removes this claim; writes never revive it.
+        if (!File(dir, DRAFT).isFile) throw IOException("Offline chapter was removed")
+    }
+
+    private fun contentKey(chapter: TtsChapter) = CloudSynthesisIdentity.hash(
+        TtsPipelineContract.VERSION.toString(), *chapter.blocks.toTypedArray()
+    )
+
+    private fun pruneAudio(dir: File, retained: List<Part>) {
+        val keep = retained.mapTo(mutableSetOf()) { it.identity }
+        File(dir, "audio").listFiles().orEmpty().filter { it.name.substringBefore('.') !in keep }
+            .forEach { it.delete() }
+        cache.invalidateSavedBytes()
+    }
+
+    private companion object {
+        const val ACTIVE = "saved.json"
+        const val DRAFT = "pending.json"
+        val DIGEST = Regex("[0-9a-f]{64}")
+        val saveLocks = Array(31) { Mutex() }
+    }
+}
+
+private fun hasReadableTtsAudio(file: File): Boolean {
+    val media = MediaExtractor()
+    return try {
+        media.setDataSource(file.absolutePath)
+        val audioTrack = (0 until media.trackCount).firstOrNull { track ->
+            media.getTrackFormat(track).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+        } ?: return false
+        media.selectTrack(audioTrack)
+        media.sampleTime >= 0
+    } catch (_: IOException) {
+        false
+    } catch (_: RuntimeException) {
+        false
+    } finally {
+        media.release()
+    }
+}

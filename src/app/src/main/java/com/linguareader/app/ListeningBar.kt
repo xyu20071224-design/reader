@@ -106,7 +106,11 @@ internal fun ListeningBar(
     onBackToSpeaking: () -> Unit = {},
     /** 退出滑动模式（仅滑动模式下给出；它是滑动模式的唯一出口，不能藏进菜单）。 */
     onExitScrollMode: (() -> Unit)? = null,
-    packVoiceHint: String? = null
+    packVoiceHint: String? = null,
+    chapterCacheHint: String? = null,
+    onSaveChapter: (() -> Unit)? = null,
+    onPlayOffline: (() -> Unit)? = null,
+    onChooseOfflineChapters: (() -> Unit)? = null
 ) {
     val t = LocalDesignTokens.current
     var overflowMenuOpen by remember { mutableStateOf(false) }
@@ -161,6 +165,9 @@ internal fun ListeningBar(
         }
 
         packVoiceHint?.let { hint ->
+            BarHintRow(icon = Icons.Filled.Info, text = hint, tint = accent, maxLines = 2)
+        }
+        chapterCacheHint?.let { hint ->
             BarHintRow(icon = Icons.Filled.Info, text = hint, tint = accent, maxLines = 2)
         }
 
@@ -328,6 +335,18 @@ internal fun ListeningBar(
                             )
                         }
                     )
+                    onSaveChapter?.let { save ->
+                        DropdownMenuItem(text = { Text(stringResource(R.string.offline_chapter_save_current)) },
+                            onClick = { overflowMenuOpen = false; save() })
+                    }
+                    onPlayOffline?.let { play ->
+                        DropdownMenuItem(text = { Text(stringResource(R.string.offline_chapter_play_current)) },
+                            onClick = { overflowMenuOpen = false; play() })
+                    }
+                    onChooseOfflineChapters?.let { choose ->
+                        DropdownMenuItem(text = { Text(stringResource(R.string.offline_chapter_select)) },
+                            onClick = { overflowMenuOpen = false; choose() })
+                    }
                     HorizontalDivider()
                     var rate by remember(state.speechRate) { mutableFloatStateOf(state.speechRate) }
                     Column(Modifier.padding(horizontal = t.spacing.m, vertical = t.spacing.s)) {

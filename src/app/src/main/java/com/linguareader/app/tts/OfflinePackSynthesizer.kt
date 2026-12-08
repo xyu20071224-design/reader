@@ -18,7 +18,8 @@ import kotlinx.coroutines.sync.withLock
 /** Requires no TTS engine, credentials or network connection. */
 internal class OfflinePackSynthesizer(
     private val packs: PackRepository,
-    private val listener: TtsSynthesizerListener
+    private val listener: TtsSynthesizerListener,
+    private val savedFile: suspend (UtteranceRef) -> java.io.File? = { null }
 ) : TtsSynthesizer {
     override val isReady = true
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -32,6 +33,7 @@ internal class OfflinePackSynthesizer(
     private val indexMutex = Mutex()
 
     private suspend fun resolve(ref: UtteranceRef, text: String, speaker: String) = indexMutex.withLock {
+        savedFile(ref)?.let { return@withLock it }
         val registry = packs.registry()
         if (registry !== cachedRegistry || cachedBookId != ref.bookId) {
             files = packs.offlineAudioFiles(ref.bookId, registry)

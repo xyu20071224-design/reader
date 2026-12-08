@@ -60,7 +60,8 @@ class TtsPlaybackEngine(
      *  utterance text to a voice; null keeps the engine default. */
     private val voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null },
     private val hasOfflineAudio: (String) -> Boolean = { false },
-    private val offlineSynthesizerFactory: ((TtsSynthesizerListener) -> TtsSynthesizer)? = null
+    private val offlineSynthesizerFactory: ((TtsSynthesizerListener) -> TtsSynthesizer)? = null,
+    private val hasSavedChapter: (String, Int) -> Boolean = { _, _ -> false }
 ) {
     /**
      * 注意 [CoroutineExceptionHandler]：`SupervisorJob` 只负责「兄弟协程互不牵连」，
@@ -566,6 +567,7 @@ class TtsPlaybackEngine(
             chapterAlternative = null
         }
         if (offlineSynthesizerFactory == null || prosodyConfiguration.allowAudioPackRegeneration) return Source.CONFIGURED
+        if (hasSavedChapter(id, chapterIndex)) return Source.PACK
         if (offlineBookId != id && hasOfflineAudio(id)) offlineBookId = id
         return if (offlineBookId == id) Source.PACK else Source.CONFIGURED
     }
