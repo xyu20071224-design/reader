@@ -1,3 +1,26 @@
+## 2026-12-11 Android 十二组界面实装
+
+本次以 v2.3.7 为基线，使用 JDK 17、Android SDK 35 和独立验证包 `com.linguareader.app.verify`。对照页提供十二组原图、设计稿和实装图。阅读排版的最终图来自 Android 离屏渲染，页面另附早期模拟器截图；点词页另附展开菜单的截图。[打开对照页](docs/ui-review/2026-12-08/index.html)
+
+Windows 最终运行 `:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:testDebugUnitTest`，定向选择本次涉及的 12 个 Android 测试类。68 项通过，0 项跳过；Lint 报告 0 错误、165 个警告。验证 APK 的 SHA-256 为 `801c5f692fd224bbcf95a6d11ec3a33204934779d10776c793a5418a5adc87c6`。服务商回归覆盖旧版单 Key 迁移、删除最后一项后连续两次保存和加载，以及删除当前服务商后选用剩余项。
+
+| 界面 | Android 15 模拟器上的操作和结果 |
+| --- | --- |
+| 资源浏览、资源包管理 | 从书架进入资源浏览，展开备用下载来源，切换到管理页，查看数量与占用，并打开系统文件选择器。 |
+| 同步登录、同步明细 | 密码显隐可切换。未登录时，从明细按钮返回配置表单。 |
+| 查词与翻译、服务商管理 | 翻译开关保存后重进仍生效。取消手动添加保留空列表。用测试 Key 保存预设后显示其协议与模型。 |
+| 阅读排版 | 在阅读器切换到夜间、等宽、130% 字号和 2.0 行距，重启后四项保持。 |
+| 本书译本 | 导入和外部 AI 批次导出均打开系统文件选择器。在线生成在缺少服务商配置时显示提示。 |
+| 本书听书、章节选择 | 从书架打开书籍的听书面板，选择章节后出现播放与暂停状态，Android 媒体会话记录到系统 TTS；整章缓存管理和音频包管理可达。 |
+| 本书角色与配音 | 新增角色，退出再进入后角色及音色仍在；旁白选择器可打开。320dp、1.5 倍系统字体、深色模式下，可滚动访问专属音色操作。 |
+| 点词释义 | 在示例书中点按 Each，面板展示所在原句并高亮该词。点“解释选段”带入完整原句及详略选项。备用词典对照可展开，更多菜单可进入词典管理。 |
+
+普通像素比对沿用原阈值。按改版更新了服务商、同步明细共六张基线。全局配音设置继续通过原有三张基线。验证通过离线操作及配置流程，未调用付费翻译、云端语音合成，也未在本轮重新生成整章音频。
+
+共享模块执行 `:shared:test` 共 1,151 项，初次 15 项失败、2 项跳过。使用本机原生 Python 和可写临时目录独立复测，12 项同步与音频打包用例全部通过。其余 3 项测试需要创建符号链接，当前 Windows 帐户缺少相应权限。
+
+本轮额外检查了已发布的 KOReader 英汉词典归档，大小 10,352,076 字节，SHA-256 与下节发布记录一致。恢复测试环境后，API 35 模拟器在 WHPX 及软件 CPU 两种模式下均未完成启动，ADB 显示 offline，因而未能对本次 APK 再次执行六句实包设备验收。下节的六句结果属于先前的发布版本。
+
 ## 2026-12-08 Android 可下载英汉词典与原句释义对照
 
 - 从固定上游版本构建两次，生成了逐字节相同的 `koreader-en-zh-1.0.0.lrpack`。包为 10,352,076 字节，SHA-256 为 `4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea`，含 94,701 个词条和 230,516 条词形映射。100 个既有评估位置中，源词典给过中文释义的 85 处均保留了原释义。[构建和下载说明](deploy/packs/koreader-en-zh.md)
@@ -4800,3 +4823,11 @@ Android 书架的齿轮进入 AI 中心，外观、云同步和存储各用独�
 - Android Lint 单独执行成功，0 个错误、139 个警告、1 条信息。阅读解释、词典与 TTS 定向 JVM 共 404 项（Android 294 项，共享模块 110 项），全部通过。
 - Windows 干净候选目录的 Android JVM 验证分两批运行：全套中的资源包 ViewModel 三项在独立批次通过，合计 1,019 项，981 通过、12 失败、26 跳过。7 项译文档案处理和 1 项视觉基准文件替换在父提交 v2.3.6 的同环境定向运行中均复现。另 4 项更新检查在带 `-verify` 后缀的版本号下失败，去掉验证构建参数、使用正式版号 `2.3.6` 后同 4 项全部通过。共享 JVM 共 1,151 项，1,146 通过、3 失败、2 跳过，3 项均因 Windows 不允许测试进程创建符号链接。
 - 另一次从嵌套工作树启动的测试读取了外层工作区的可选本机语料：英文 EPUB 的清单引用 `OEBPS/titlepage.xhtml`，文件在 ZIP 根目录；译文基线回放也报告了差异。该次运行中止。这些观察与上述干净候选目录统计分开记录。
+
+## 2026-12-11 · 阅读排版最终细轨离屏回归
+
+- 在本工作树 `src/` 使用 JDK 17 执行 `gradlew.bat :app:testDebugUnitTest --tests com.linguareader.app.uirender.ReaderTypographyRenderTest --offline`，构建成功，2 项测试全部通过（无失败、无跳过）。Kotlin daemon 受本机目录权限影响，自动回退到直接编译后成功；日志为 `artifacts/ui12/reader-typography-render.log`。
+- `src/app/src/test/java/com/linguareader/app/uirender/ReaderTypographyRenderTest.kt` 复用现有 `ComposeRenderHarness.renderDp`，API 35 / Native graphics / 中文 / 360×800dp / xxhdpi。生产 `ReaderSettingsBody` 生成 1080×2400 图，像素断言确认两条长轨均不超过 3dp；语义断言确认字号 140%、行距 2.0 更新保留彼此状态，更多设置默认折叠，展开后复习、听书、本书角色入口各回调一次。
+- `docs/ui-review/2026-12-08/implemented/reader-settings.png` 现来自 `src/app/build/ui-render-probe/reader-typography-final.png`，图中无账号或密钥。它是离屏 Android 内容渲染，不包括 ModalBottomSheet 外壳、系统栏、键盘或设备手势验证；图库图注直接标明来源。
+- 同目录 `docs/ui-review/2026-12-08/implemented/reader-settings-emulator-20261211.png` 保留原粗轨模拟器截图，SHA-256 与 `artifacts/ui12/android/reader-settings.png` 一致，并通过图库历史链接可打开。独立 5582 在排除配置锁和端口占用后仍于图形初始化阶段退出，未将离屏图宣称为最新模拟器实拍。
+- 图库最终检查：12 页三栏及“更多”与历史图共 39 个图片引用均存在并可解码；JavaScript 语法通过 `node --check`；新离屏图与其渲染产物 SHA-256 一致。
