@@ -54,6 +54,7 @@ fun TranslationDesk(book: Book, service: DesktopTranslationService, onClose: () 
     var draft by remember(book.id) { mutableStateOf<GlossaryEntry?>(null) }
     var originalKey by remember(book.id) { mutableStateOf<String?>(null) }
     var confirmOnline by remember { mutableStateOf(false) }
+    var reviewMethod by remember(book.id) { mutableStateOf<ReviewMethod?>(null) }
     val idle = active == null
 
     suspend fun refresh() {
@@ -106,6 +107,17 @@ fun TranslationDesk(book: Book, service: DesktopTranslationService, onClose: () 
                     TextButton(enabled = idle && attached != null, onClick = {
                         task("解绑译本") { service.detach(book); "译本已解绑" }
                     }) { Text("解绑") }
+                }
+                if (attached != null) {
+                    TextButton(enabled = idle, onClick = { reviewMethod = ReviewMethod.PERSONAL }) { Text("本地纠错与历史") }
+                    TextButton(enabled = idle, onClick = { reviewMethod = ReviewMethod.INDEPENDENT }) { Text("独立人工审核") }
+                    TextButton(enabled = idle, onClick = {
+                        val destination = exportDestination("导出独立审核语料", "reviewed-corpus", "zip")
+                        if (destination != null) task("导出独立审核语料") {
+                            service.exportReviews(book, destination)
+                            "已导出 ${destination.name}。运行评估时请提供 ECDICT 清单。"
+                        }
+                    }) { Text("导出独立审核语料") }
                 }
                 Text("全书翻译", style = MaterialTheme.typography.titleMedium)
                 Text("生成新译文会更新本书的对照译本。在线与手动翻译共用已保存的初译。")
@@ -186,6 +198,9 @@ fun TranslationDesk(book: Book, service: DesktopTranslationService, onClose: () 
         }
     )
 
+    reviewMethod?.let { method ->
+        TranslationReviewDialog(service, book, method, onClose = { reviewMethod = null })
+    }
     if (confirmOnline) AlertDialog(
         onDismissRequest = { confirmOnline = false },
         title = { Text("开始在线翻译？") },
@@ -251,17 +266,17 @@ private fun translationFiles(title: String, filter: FileNameExtensionFilter, mul
     return if (multiple) chooser.selectedFiles.toList() else listOf(chooser.selectedFile)
 }
 
-private fun exportDestination(): File? {
+private fun exportDestination(title: String = "导出翻译任务", name: String = "translation-task", extension: String = "json"): File? {
     val chooser = JFileChooser().apply {
-        dialogTitle = "导出翻译任务"
-        selectedFile = File("translation-task.json")
-        fileFilter = FileNameExtensionFilter("JSON", "json")
+        dialogTitle = title
+        selectedFile = File("$name.$extension")
+        fileFilter = FileNameExtensionFilter(extension.uppercase(), extension)
     }
     if (chooser.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return null
     val selected = chooser.selectedFile
-    val destination = if (selected.extension.equals("json", true)) selected else File(selected.path + ".json")
+    val destination = if (selected.extension.equals(extension, true)) selected else File(selected.path + ".$extension")
     if (destination.exists() && JOptionPane.showConfirmDialog(
-            null, "覆盖 ${destination.name}？", "导出翻译任务", JOptionPane.YES_NO_OPTION
+            null, "覆盖 ${destination.name}？", title, JOptionPane.YES_NO_OPTION
         ) != JOptionPane.YES_OPTION
     ) return null
     return destination

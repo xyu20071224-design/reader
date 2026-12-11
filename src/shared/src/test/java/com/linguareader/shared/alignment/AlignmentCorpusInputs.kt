@@ -277,24 +277,8 @@ internal object AlignmentCorpusInputs {
     private fun digest(json: JSONObject, key: String): String = text(json, key).also {
         check(SHA.matches(it)) { "$key must be a lowercase SHA-256" }
     }
-    internal fun sentenceCount(chapters: List<AlignmentChapter>): Int = chapters.sumOf { chapter ->
-        chapter.paragraphs.sumOf { paragraph -> SentenceSplitter.split(paragraph).count(String::isNotBlank) }
-    }
-    /** Big-endian int chapter count, then paragraph count and UTF-8 length+bytes per paragraph. */
-    internal fun textDigest(chapters: List<AlignmentChapter>): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        DataOutputStream(DigestOutputStream(java.io.OutputStream.nullOutputStream(), digest)).use { output ->
-            output.writeInt(chapters.size)
-            chapters.forEach { chapter ->
-                output.writeInt(chapter.paragraphs.size)
-                chapter.paragraphs.forEach { paragraph ->
-                    val bytes = paragraph.toByteArray(Charsets.UTF_8)
-                    output.writeInt(bytes.size); output.write(bytes)
-                }
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
+    internal fun sentenceCount(chapters: List<AlignmentChapter>): Int = corpusSentenceCount(chapters)
+    internal fun textDigest(chapters: List<AlignmentChapter>): String = corpusTextDigest(chapters)
     internal fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->

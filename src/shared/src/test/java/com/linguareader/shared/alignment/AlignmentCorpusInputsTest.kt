@@ -243,6 +243,44 @@ class AlignmentCorpusInputsTest {
         assertInvalid(version, "F12", "schemaVersion")
     }
 
+    @Test fun desktopReviewArchiveLoadsThroughManifestAndIndependentEvaluator() {
+        val f = fixture()
+        val source = CorpusReviewText(f.en, source = true)
+        val zh = listOf(AlignmentChapter("Target 1", listOf("一个苹果放在篮子旁边。")),
+            AlignmentChapter("Target 2", listOf("河流流向村庄。")))
+        val target = CorpusReviewText(zh, source = false)
+        val archive = File(f.root, "review.zip")
+        val sample = ReviewedCorpusArchive.Sample(source.select(0, 0), target.select(0, 0), "SENTENCE",
+            "fixture-author", JSONObject().put("method", "independent-review").put("basis", "Original test fixture")
+                .put("reviewedAt", "2026-12-11T00:00:00Z"))
+        ReviewedCorpusArchive.write(archive, source, target, JSONObject(), JSONObject(), listOf(sample))
+        java.util.zip.ZipFile(archive).use { zip ->
+            zip.entries().asSequence().forEach { entry ->
+                File(f.root, entry.name).apply {
+                    parentFile.mkdirs()
+                    zip.getInputStream(entry).use { input -> outputStream().use { input.copyTo(it) } }
+                }
+            }
+        }
+        val manifest = File(f.root, AlignmentCorpusInputs.MANIFEST)
+        manifest.writeText(JSONObject(manifest.readText()).put("dictionary", f.manifest.getJSONObject("dictionary")).toString())
+        val loaded = AlignmentCorpusInputs.load(f.root, "F11")
+        assertEquals(f.en, loaded.english)
+        assertEquals(zh, loaded.chinese)
+        val units = listOf(
+            AlignedUnit(AlignmentStatus.ALIGNED, 0, 0, sample.source.text, checkNotNull(sample.target).text,
+                sample.source.text, sample.target.text, targetIndexInParagraph = 0),
+            AlignedUnit(AlignmentStatus.UNALIGNED, 1, sourceParagraph = f.en[1].paragraphs[0], sourceText = f.en[1].paragraphs[0])
+        )
+        val document = AlignmentDocument(1, "original export fixture", units = units,
+            stats = AlignmentStats(sourceSentenceTotal = 2, targetSentenceTotal = 2,
+                sourceSentencesAligned = 1, alignedUnits = 1, unalignedUnits = 1))
+        ReviewedGoldenEvaluator.evaluate(loaded.requireGolden(), document, loaded.english, loaded.chinese).also {
+            assertEquals(1, it.sentenceCorrect)
+            it.assertPassed()
+        }
+    }
+
     private data class Fixture(val root: File, val manifest: JSONObject, val en: List<AlignmentChapter>) {
         val lotr get() = manifest.getJSONObject("corpora").getJSONObject("lotr")
         val ai get() = manifest.getJSONObject("corpora").getJSONObject("ai-translation")
