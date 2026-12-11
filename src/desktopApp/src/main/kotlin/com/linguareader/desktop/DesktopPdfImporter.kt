@@ -3,14 +3,11 @@ package com.linguareader.desktop
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.Chapter
 import com.linguareader.shared.data.replaceFileAtomically
-import com.linguareader.shared.importer.BookImporter
 import com.linguareader.shared.importer.ImportSupport
 import com.linguareader.shared.importer.chapterXhtml
 import com.linguareader.shared.importer.escapeHtml
 import com.linguareader.shared.importer.publishGeneratedBook
 import com.linguareader.shared.sync.BookSourceFile
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.io.IOUtils
 import org.apache.pdfbox.pdmodel.PDPage
@@ -19,14 +16,6 @@ import java.io.File
 import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-
-internal suspend fun importDesktopBook(booksDir: File, source: File): Book = withContext(Dispatchers.IO) {
-    if (source.extension.equals("pdf", ignoreCase = true)) {
-        importDesktopPdf(booksDir, source)
-    } else {
-        BookImporter(booksDir).import(source, source.name)
-    }
-}
 
 private const val MAX_PDF_PAGES = 1000
 private val paragraphBreak = Regex("""\n\s*\n""")
@@ -37,7 +26,7 @@ internal fun importDesktopPdf(booksDir: File, source: File): Book {
     check(booksDir.isDirectory || booksDir.mkdirs()) { "无法创建书库目录。" }
     val staged = Files.createTempFile(booksDir.toPath(), ".pdf-import-", ".tmp").toFile()
     try {
-        source.copyTo(staged, overwrite = true)
+        copyBookSource(source, staged)
         val id = ImportSupport.sha256(staged).take(20)
         val book = publishGeneratedBook(booksDir, id, "pdf") { output ->
             Loader.loadPDF(staged, IOUtils.createTempFileOnlyStreamCache()).use { document ->

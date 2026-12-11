@@ -4,6 +4,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.Chapter
+import com.linguareader.shared.importer.ImportSupport
+import com.linguareader.shared.sync.BookSourceFile
 import com.linguareader.shared.sync.HttpSyncApi
 import com.linguareader.shared.sync.SyncCollections
 import com.linguareader.shared.sync.SyncRecord
@@ -33,6 +35,48 @@ class AndroidSyncE2ETest {
     @get:Rule val device = SyncDeviceFixture()
 
     private val args = InstrumentationRegistry.getArguments()
+
+    @Test
+    fun androidRestoresDesktopEpub() = runBlocking {
+        val base = args.getString("desktopBlobBase")
+        assumeTrue("Desktop EPUB acceptance server required", !base.isNullOrBlank())
+        val user = checkNotNull(args.getString("user"))
+        val pass = checkNotNull(args.getString("pass"))
+        val bookId = checkNotNull(args.getString("bookId"))
+        val digest = checkNotNull(args.getString("sha256"))
+        val size = checkNotNull(args.getString("size")).toLong()
+        val context = device.context
+        val controller = AndroidSyncController(context)
+        val library = com.linguareader.app.data.LibraryRepository(context)
+        val settings = controller.login(SyncSettings(true, checkNotNull(base), user), pass)
+        controller.sync(settings)
+        assertTrue(library.loadBooks().isEmpty())
+        val listing = controller.listRemoteBlobs(settings).single { it.bookId == bookId }
+        assertEquals(size, listing.size)
+        assertEquals(digest, listing.sha256)
+
+        val scratch = library.downloadScratchFile()
+        try {
+            controller.downloadAndImport(settings, bookId, scratch) {
+                library.importDownloadedFile(scratch, "Lantern Library")
+            }
+        } finally {
+            scratch.delete()
+        }
+        val reopened = com.linguareader.app.data.LibraryRepository(context).loadBooks().single()
+        assertEquals(bookId, reopened.id)
+        assertEquals("epub", reopened.sourceFormat)
+        assertEquals(1, reopened.chapterIndex)
+        assertEquals(2, reopened.pageIndex)
+        assertEquals(0.67f, reopened.progress, 0.001f)
+        assertEquals(0, reopened.locusBlockIndex)
+        assertEquals(7, reopened.locusCharOffset)
+        val chapter = File(reopened.extractedDir, reopened.chapters[reopened.chapterIndex].relativePath)
+        assertTrue(chapter.readText().contains("The final shelf remains readable."))
+        val retained = checkNotNull(BookSourceFile.locate(reopened))
+        assertEquals(size, retained.length())
+        assertEquals(digest, ImportSupport.sha256(retained))
+    }
 
     @Test
     fun androidExchangesDataWithLinuxClient() = runBlocking {

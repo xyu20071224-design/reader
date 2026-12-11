@@ -33,12 +33,33 @@ fun SyncSettingsSection(sync: DesktopSyncController) {
     var serverUrl by remember { mutableStateOf(sync.settings.serverUrl) }
     var username by remember { mutableStateOf(sync.settings.username) }
     var fingerprint by remember { mutableStateOf(sync.settings.pinnedCertSha256) }
+    var enabled by remember(sync.settings.enabled) { mutableStateOf(sync.settings.enabled) }
     var password by remember(serverUrl, username, fingerprint) { mutableStateOf("") }
     var claimLegacyData by remember(serverUrl, username, fingerprint, sync.canClaimLegacyData) { mutableStateOf(false) }
-    val target = SyncSettings(true, serverUrl.trim(), username.trim(), fingerprint.trim())
+    val target = SyncSettings(enabled, serverUrl.trim(), username.trim(), fingerprint.trim())
     val savedTarget = target == sync.settings
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().toggleable(
+                value = enabled, enabled = !sync.busy, role = Role.Checkbox,
+                onValueChange = { enabled = it }
+            ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(checked = enabled, onCheckedChange = null, enabled = !sync.busy)
+            Text("开启云同步")
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().toggleable(
+                value = sync.autoUpload && savedTarget, enabled = sync.canUpload && savedTarget && !sync.busy,
+                role = Role.Checkbox, onValueChange = sync::changeAutoUpload
+            ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(checked = sync.autoUpload && savedTarget, onCheckedChange = null, enabled = sync.canUpload && savedTarget && !sync.busy)
+            Text("为当前账号自动上传新导入的原文件")
+        }
         Text(
             "与自托管服务器同步阅读进度和生词卡。每个账号使用独立书库。",
             style = MaterialTheme.typography.labelSmall
@@ -95,7 +116,7 @@ fun SyncSettingsSection(sync: DesktopSyncController) {
                 claimLegacyData = false
                 sync.login(submittedPassword, target, claim)
             }, enabled = !sync.busy) { Text("登录") }
-            Button(onClick = { sync.syncNow() }, enabled = !sync.busy && savedTarget) { Text("立即同步") }
+            Button(onClick = { sync.syncNow() }, enabled = !sync.busy && savedTarget && sync.canUpload) { Text("立即同步") }
             OutlinedButton(onClick = { sync.logout() }, enabled = !sync.busy && savedTarget) { Text("登出") }
         }
 

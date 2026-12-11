@@ -5,25 +5,31 @@ import com.linguareader.app.data.AndroidAppContext
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.data.VocabularyRepository
+import com.linguareader.shared.importer.ImportSupport
 import com.linguareader.shared.sync.AccountSyncSession
 import com.linguareader.shared.sync.BlobInfo
 import com.linguareader.shared.sync.BookDeletionSync
 import com.linguareader.shared.sync.BookSourceFile
+import com.linguareader.shared.sync.SecretStore
 import com.linguareader.shared.sync.SyncBlobApi
 import com.linguareader.shared.sync.SyncCollections
 import com.linguareader.shared.sync.SyncException
 import com.linguareader.shared.sync.SyncProfiles
 import com.linguareader.shared.sync.SyncReport
 import com.linguareader.shared.sync.SyncSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
-class AndroidSyncController(context: Context) {
+class AndroidSyncController internal constructor(context: Context, secretStore: SecretStore) {
+    constructor(context: Context) : this(context, AndroidSecretStore(context))
+
     private val appContext = AndroidAppContext(context)
     private val prefs = appContext.prefs(SyncSettings.PREFS_NAME)
     val library = LibraryRepository(appContext)
     val vocabulary = VocabularyRepository(appContext)
     private val profiles = library.profiles
-    private val sessions = AccountSyncSession(profiles, prefs, AndroidSecretStore(context), library, vocabulary)
+    private val sessions = AccountSyncSession(profiles, prefs, secretStore, library, vocabulary)
     val deletions = BookDeletionSync(library, vocabulary)
     val activeProfile: String? get() = sessions.activeId
     val canClaimLegacyData: Boolean get() = sessions.canClaimLegacyData
@@ -81,7 +87,19 @@ class AndroidSyncController(context: Context) {
     /** Registration finishes in the same account that authorized the download. */
     suspend fun downloadAndImport(settings: SyncSettings, bookId: String, target: File, register: suspend () -> Book): Book =
         withBlobs(settings) { api ->
-            api.downloadBlob(bookId, target)
+            val listed = api.listBlobs().firstOrNull { it.bookId == bookId }
+                ?: throw SyncException("云端书籍已不存在。", 404)
+            check(listed.size in 1..ImportSupport.MAX_SOURCE_BYTES) { "云端原文件为空或超过 500 MB。" }
+            val downloaded = api.downloadBlob(bookId, target)
+            withContext(Dispatchers.IO) {
+                check(downloaded == listed.size && target.length() == listed.size) {
+                    "下载的原文件大小与云端不符。"
+                }
+                val sha = ImportSupport.sha256(target)
+                check(sha.take(20) == bookId && sha.equals(listed.sha256, ignoreCase = true)) {
+                    "下载的原文件校验失败。"
+                }
+            }
             register()
         }
 }

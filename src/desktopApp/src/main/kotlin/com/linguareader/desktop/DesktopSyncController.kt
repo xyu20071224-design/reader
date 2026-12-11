@@ -8,8 +8,12 @@ import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.data.VocabularyRepository
 import com.linguareader.shared.sync.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -41,14 +45,107 @@ class DesktopSyncController(
         private set
     var syncDetail by mutableStateOf<SyncDetail?>(null)
         private set
+    var signedIn by mutableStateOf(sessions.hasSession(settings))
+        private set
+    var autoUpload by mutableStateOf(readAutoUpload())
+        private set
+    var uploadingBook by mutableStateOf<Book?>(null)
+        private set
+    var sourceStatus by mutableStateOf("")
+        private set
+    private data class PendingUpload(val book: Book, val automatic: Boolean)
+    private val pendingUploads = LinkedHashMap<String, PendingUpload>()
+    private var uploadJob: Job? = null
+    private var currentUploadIsAutomatic = false
     private var operationGeneration = 0
 
     val secureStorage: Boolean get() = secrets.secure
+    val canUpload: Boolean get() = settings.enabled && signedIn
+
+    private fun autoUploadKey() = "source.autoUpload." + sessions.activeId
+    private fun readAutoUpload(): Boolean =
+        sessions.activeId != null && prefs.getString(autoUploadKey()) == "true"
+
+    fun changeAutoUpload(enabled: Boolean) {
+        if (!canUpload || busy) return
+        autoUpload = enabled
+        prefs.putString(autoUploadKey(), enabled.toString())
+        if (!enabled) {
+            pendingUploads.values.removeAll { it.automatic }
+            if (currentUploadIsAutomatic) pauseSourceUpload()
+        }
+    }
+
+    fun uploadSource(book: Book, automatic: Boolean = false) {
+        if (!canUpload || (automatic && !autoUpload)) return
+        if (library.profiles.dataDirForBook(book) != library.profiles.dataDir) return
+        if (uploadingBook?.id == book.id) return
+        pendingUploads[book.id] = PendingUpload(book, automatic)
+        startNextUpload()
+    }
+
+    private fun startNextUpload() {
+        if (uploadJob != null || busy || !canUpload) return
+        val pending = pendingUploads.values.firstOrNull() ?: return
+        val book = pending.book
+        val target = settings
+        pendingUploads.remove(book.id)
+        uploadingBook = book
+        currentUploadIsAutomatic = pending.automatic
+        sourceStatus = "正在上传《${book.title}》…"
+        uploadJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val reused = withContext(Dispatchers.IO) {
+                    sessions.withSession(target) { api, _ ->
+                        val current = library.assertSameGeneration(book) ?: error("书籍已删除。")
+                        val source = BookSourceFile.locate(current) ?: error("请先选取这本书的原文件。")
+                        val blobs = api as? SyncBlobApi ?: error("服务器不支持书籍文件。")
+                        uploadDesktopSource(blobs, current, source)
+                    }
+                }
+                sourceStatus = if (reused) "《${book.title}》的原文件已在云端。" else "已上传《${book.title}》。"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                sourceStatus = "《${book.title}》原文件上传失败：${error.message.orEmpty()} 可从书架重试。"
+            } finally {
+                uploadingBook = null
+                currentUploadIsAutomatic = false
+                uploadJob = null
+                startNextUpload()
+            }
+        }
+    }
+
+    private fun cancelUploads() {
+        pendingUploads.clear()
+        uploadJob?.cancel()
+        sourceStatus = ""
+    }
+
+    fun pauseSourceUpload() {
+        val book = uploadingBook ?: return
+        uploadJob?.cancel()
+        sourceStatus = "《${book.title}》的上传已暂停，可稍后续传。"
+    }
+
+    suspend fun beforeBookDeletion(book: Book) {
+        pendingUploads.remove(book.id)
+        if (uploadingBook?.id == book.id) {
+            uploadJob?.cancelAndJoin()
+            sourceStatus = ""
+        }
+    }
 
     fun update(newSettings: SyncSettings) {
         if (busy) return
+        if (settings == newSettings) return
+        cancelUploads()
         settings = newSettings
         SyncSettings.save(prefs, newSettings)
+        signedIn = sessions.hasSession(newSettings)
+        remoteBooks = emptyList()
+        syncDetail = null
     }
 
     fun login(password: String, current: SyncSettings = settings, claimLegacyData: Boolean = false) {
@@ -58,8 +155,11 @@ class DesktopSyncController(
         }
         run("正在登录…", current) {
             operationGeneration++
+            cancelUploads()
             settings = withContext(Dispatchers.IO) { sessions.login(current, password, claimLegacyData) }
             activeProfile = sessions.activeId
+            signedIn = sessions.hasSession(settings)
+            autoUpload = readAutoUpload()
             canClaimLegacyData = sessions.canClaimLegacyData
             remoteBooks = emptyList()
             syncDetail = null
@@ -149,6 +249,7 @@ class DesktopSyncController(
 
     fun logout() {
         if (busy) return
+        cancelUploads()
         operationGeneration++
         remoteBooks = emptyList()
         syncDetail = null
@@ -166,10 +267,29 @@ class DesktopSyncController(
         busy = true
         status = busyText
         scope.launch {
-            status = try { block() } catch (error: Throwable) {
+            status = try { block() } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
                 "失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                signedIn = sessions.hasSession(settings)
+                busy = false
+                startNextUpload()
             }
-            busy = false
         }
     }
+}
+
+/** Returns true when the exact original already exists in this account. */
+internal suspend fun uploadDesktopSource(api: SyncBlobApi, book: Book, source: File): Boolean {
+    val digest = sourceDigest(book, source)
+    val size = source.length()
+    val initial = api.blobStatus(book.id)
+    val result = if (initial.complete) initial else api.uploadBlob(book.id, source)
+    check(result.complete && result.uploaded == size) { "服务器未确认完整原文件。" }
+    val stored = api.listBlobs().firstOrNull { it.bookId == book.id }
+    check(stored != null && stored.size == size && stored.sha256.equals(digest, ignoreCase = true)) {
+        "云端原文件的大小或 SHA-256 与本地不同。"
+    }
+    return initial.complete
 }

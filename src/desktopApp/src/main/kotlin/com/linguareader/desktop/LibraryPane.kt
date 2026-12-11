@@ -28,6 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.LibraryRepository
+import com.linguareader.shared.sync.BookSourceFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -42,6 +44,7 @@ fun LibraryPane(
     library: LibraryRepository,
     deletion: DesktopBookDeletionController,
     translation: DesktopTranslationService,
+    sync: DesktopSyncController,
     onOpenBook: (Book) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -49,6 +52,7 @@ fun LibraryPane(
     var status by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
     var translating by remember { mutableStateOf<Book?>(null) }
+    var sourceRevision by remember { mutableStateOf(0) }
     val deletionState by deletion.state.collectAsState()
 
     suspend fun reload() { books = library.loadBooks() }
@@ -60,6 +64,7 @@ fun LibraryPane(
             OutlinedButton(
                 enabled = !importing && !deletionState.busy,
                 onClick = {
+                    val ownerDir = library.profiles.dataDir
                     val chooser = JFileChooser()
                     chooser.dialogTitle = "导入电子书（TXT / EPUB / FB2 / DOCX / PDF）"
                     chooser.fileFilter = FileNameExtensionFilter(
@@ -68,28 +73,32 @@ fun LibraryPane(
                     if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
                         importing = true
                         status = ""
-                        val ownerDir = library.profiles.dataDir
                         scope.launch {
-                            runCatching {
+                            try {
                                 val file = chooser.selectedFile
-                                withContext(Dispatchers.IO) {
+                                val book = withContext(Dispatchers.IO) {
                                     library.profiles.withSelectedLibrary(ownerDir) {
                                         library.registerImportedBook(importDesktopBook(library.booksDir, file))
                                     }
                                 }
-                            }.onSuccess {
+                                sync.uploadSource(book, automatic = true)
+                                sourceRevision++
                                 status = "导入成功"
                                 reload()
-                            }.onFailure {
-                                status = "导入失败：${it.message}"
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                status = "导入失败：${error.message}"
+                            } finally {
+                                importing = false
                             }
-                            importing = false
                         }
                     }
                 }
             ) { Text(if (importing) "导入中…" else "导入电子书") }
         }
         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.labelMedium)
+        if (sync.sourceStatus.isNotBlank()) Text(sync.sourceStatus, style = MaterialTheme.typography.labelMedium)
         deletionState.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         deletionState.result?.let { result ->
             val title = deletionState.lastBook?.title.orEmpty()
@@ -134,6 +143,46 @@ fun LibraryPane(
                                     (book.sourceFormat.ifBlank { "?" }),
                                 style = MaterialTheme.typography.labelSmall
                             )
+                            val hasSource = remember(book, sourceRevision) { BookSourceFile.locate(book) != null }
+                            if (!hasSource) TextButton(
+                                enabled = !deletionState.busy && !importing && !sync.busy,
+                                onClick = {
+                                    val owner = library.profiles.dataDir
+                                    val chooser = JFileChooser().apply {
+                                        dialogTitle = "选择《${book.title}》最初导入的原文件"
+                                    }
+                                    if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                                        importing = true
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    library.profiles.withSelectedLibrary(owner) {
+                                                        val current = library.assertSameGeneration(book)
+                                                            ?: error("书籍已删除。")
+                                                        bindDesktopBookSource(current, chooser.selectedFile)
+                                                    }
+                                                }
+                                                status = "已关联《${book.title}》的原文件。"
+                                                sourceRevision++
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (error: Exception) {
+                                                status = "无法关联原文件：${error.message.orEmpty()}"
+                                            } finally {
+                                                importing = false
+                                            }
+                                        }
+                                    }
+                                }
+                            ) { Text("选择原文件") }
+                            else if (sync.uploadingBook?.id == book.id) {
+                                TextButton(onClick = sync::pauseSourceUpload) { Text("暂停上传") }
+                            } else if (sync.canUpload) {
+                                TextButton(
+                                    enabled = !deletionState.busy && !importing && !sync.busy,
+                                    onClick = { sync.uploadSource(book) }
+                                ) { Text("上传原文件") }
+                            }
                         }
                         TextButton(enabled = !deletionState.busy, onClick = { onOpenBook(book) }) { Text("阅读") }
                         TextButton(enabled = !deletionState.busy && !importing, onClick = {
