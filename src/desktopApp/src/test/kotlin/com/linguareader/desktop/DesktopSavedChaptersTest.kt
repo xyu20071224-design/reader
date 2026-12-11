@@ -119,9 +119,6 @@ class DesktopSavedChaptersTest {
                 EventQueue.invokeAndWait { engine.startPlayback(playbackBook, 0, 0, offlineOnly = true, singleChapter = true) }
                 withTimeout(10_000) { while (state.receive().isActive) Unit }
                 assertEquals(listOf("The first sentence.", "Here is the second."), heard.toList())
-                assertEquals("No synthesis after restarting the offline player", 4, serverRequests.get())
-            } finally {
-                EventQueue.invokeAndWait(engine::shutdown)
                 heard.clear()
                 playbackLibrary.saveProgress(playbackBook, 1, 2, .5f)
                 playbackLibrary.saveListeningProgress(playbackBook, 0, Int.MAX_VALUE)
@@ -144,6 +141,9 @@ class DesktopSavedChaptersTest {
                     }
                 }
                 assertNull(engine.currentBook)
+                assertEquals("No synthesis after restarting the offline player", 4, serverRequests.get())
+            } finally {
+                EventQueue.invokeAndWait(engine::shutdown)
             }
         } finally {
             server.stop(0)

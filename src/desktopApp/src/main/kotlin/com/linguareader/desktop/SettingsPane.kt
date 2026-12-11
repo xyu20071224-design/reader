@@ -36,6 +36,7 @@ internal fun SettingsPane(
     packs: DesktopPackController,
     translation: DesktopTranslationService,
     storage: DesktopStorage,
+    downloads: DesktopChapterDownloads,
     onSaveVoice: (DesktopCloudTtsSettings) -> Unit,
     onBack: () -> Unit
 ) {
@@ -73,6 +74,7 @@ internal fun SettingsPane(
                 Text("本机数据目录", style = MaterialTheme.typography.titleMedium)
                 Text(home.absolutePath)
                 DesktopStorageSection(storage)
+                SavedChapterStorageSettings(downloads)
                 OutlinedButton(onClick = { onOpen(DesktopSettingsPage.Packs) }) { Text("管理资源包") }
             }
         }

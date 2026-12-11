@@ -33,6 +33,7 @@ import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.DictionaryDatabase
 import com.linguareader.shared.data.DictionaryLookupResult
 import com.linguareader.shared.data.DictionaryRepository
+import com.linguareader.shared.data.PdfWordLocation
 import com.linguareader.shared.data.ReviewPace
 import com.linguareader.shared.data.VocabularyRepository
 import com.linguareader.shared.data.WordLookup
@@ -53,7 +54,8 @@ internal fun DesktopReaderLookup(
     vocabulary: VocabularyRepository,
     reviewPrefs: PreferencesStore,
     onClose: () -> Unit,
-    onSaved: (String) -> Unit
+    onSaved: (String) -> Unit,
+    pdfLocation: PdfWordLocation? = null
 ) {
     val scope = rememberCoroutineScope()
     val alternates = remember(packDictionary, dictionary) { packDictionary.alternates() }
@@ -64,7 +66,10 @@ internal fun DesktopReaderLookup(
     var result by remember(database) { mutableStateOf<DictionaryLookupResult?>(null) }
     var loading by remember(database) { mutableStateOf(database != null) }
     var dictionaryError by remember(database) { mutableStateOf(false) }
-    var aligned by remember { mutableStateOf<TranslationLookupResult?>(null) }
+    var aligned by remember(request) { mutableStateOf<TranslationLookupResult?>(null) }
+    var translationAttached by remember(book.id, book.addedAt) { mutableStateOf(false) }
+    var reviewOpen by remember(request) { mutableStateOf(false) }
+    var reviewRevision by remember(request) { mutableStateOf(0) }
     var explanation by remember { mutableStateOf<AiLookupResult?>(null) }
     var translated by remember { mutableStateOf<SentenceTranslationResult?>(null) }
     var explaining by remember { mutableStateOf(false) }
@@ -88,10 +93,11 @@ internal fun DesktopReaderLookup(
             }
         }
     }
-    LaunchedEffect(translation, chapterIndex, request) {
-        if (book.hasTranslation && request.sentence.isNotBlank()) {
+    LaunchedEffect(translation, chapterIndex, request, reviewRevision) {
+        if (request.sentence.isNotBlank()) {
             try {
-                aligned = translation.lookup(book, chapterIndex, request.sentence, request.paragraph)
+                translationAttached = translation.hasAttachment(book)
+                aligned = if (translationAttached) translation.lookup(book, chapterIndex, request.sentence, request.paragraph) else null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -116,7 +122,8 @@ internal fun DesktopReaderLookup(
                             try {
                                 vocabulary.save(book, book.chapters.getOrNull(chapterIndex)?.title.orEmpty(),
                                     request, entry, ReviewPace.fromPreferences(reviewPrefs),
-                                    explanation?.takeIf { it.headword.equals(entry.headword, ignoreCase = true) })
+                                    explanation?.takeIf { it.headword.equals(entry.headword, ignoreCase = true) },
+                                    pdfLocation)
                                 onSaved(entry.matchedPhrase ?: entry.headword)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -155,7 +162,12 @@ internal fun DesktopReaderLookup(
                 if (request.sentence.isNotBlank()) Text(request.sentence, style = MaterialTheme.typography.bodySmall)
                 aligned?.let { match ->
                     Text(match.translationTitle.ifBlank { "对齐译文" }, style = MaterialTheme.typography.labelMedium)
-                    Text(match.chinese)
+                    Text(match.chinese.ifBlank { "人工审核：此处无对应译文" })
+                    if (match.manuallyReviewed && match.chinese.isNotBlank()) Text("已人工修订",
+                        style = MaterialTheme.typography.labelMedium)
+                }
+                if (translationAttached && request.sentence.isNotBlank()) {
+                    TextButton(onClick = { reviewOpen = true }) { Text("纠正译文") }
                 }
                 TextButton(enabled = !translating && request.sentence.isNotBlank(), onClick = {
                     translating = true
@@ -207,4 +219,7 @@ internal fun DesktopReaderLookup(
             }
         }
     }
+    if (reviewOpen) TranslationReviewDialog(translation, book, ReviewMethod.PERSONAL,
+        anchor = TranslationReviewAnchor(chapterIndex, request.sentence, request.paragraph),
+        onClose = { reviewOpen = false }, onChanged = { reviewRevision++ })
 }

@@ -31,6 +31,8 @@ import com.linguareader.shared.app.AppContext
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.DictionaryDatabase
 import com.linguareader.shared.data.LibraryRepository
+import com.linguareader.shared.data.PdfWordLocation
+import com.linguareader.shared.sync.BookSourceFile
 import com.linguareader.shared.tts.TtsPlaybackEngine
 import com.linguareader.shared.tts.TtsPlaybackState
 import com.linguareader.shared.data.VocabularyRepository
@@ -143,7 +145,10 @@ fun main(args: Array<String>) {
                             val result = closeDesktopReaderAcceptance(
                                 runtimeResult ?: session.passed,
                                 DesktopReaderLifecycle.flushBeforeExit,
-                                dispose = { withContext(NonCancellable + Dispatchers.IO) { DesktopCefRuntime.dispose() } }
+                                dispose = {
+                                    engine.shutdown()
+                                    withContext(NonCancellable + Dispatchers.IO) { DesktopCefRuntime.dispose() }
+                                }
                             )
                             val closePassed = session.recordAutomaticClose(result)
                             automaticExitCode = if (closePassed) 0 else 1
@@ -157,6 +162,7 @@ fun main(args: Array<String>) {
                         try {
                             DesktopReaderLifecycle.flushBeforeExit?.invoke()
                             withContext(Dispatchers.IO) { DesktopCefRuntime.dispose() }
+                            engine.shutdown()
                             exitApplication()
                         } catch (failure: Exception) {
                             closing = false
@@ -254,6 +260,7 @@ internal fun AppScaffold(
     DisposableEffect(speakWord) { onDispose { speakWord("") } }
     val initialProfile = remember { sync.activeProfile }
     var reading by remember(sync.activeProfile) { mutableStateOf(initialBook.takeIf { initialProfile == sync.activeProfile }) }
+    var pdfLocation by remember(sync.activeProfile) { mutableStateOf<PdfWordLocation?>(null) }
     DisposableEffect(sync.activeProfile) {
         val profile = sync.activeProfile
         onDispose { if (sync.activeProfile != profile) engine.stop() }
@@ -269,6 +276,7 @@ internal fun AppScaffold(
     }
     val deletion = remember(library, vocabulary, engine, sync.activeProfile) {
         DesktopBookDeletionController(library, vocabulary, extras, beforeDeletion = { book ->
+            sync.beforeBookDeletion(book)
             downloads.beforeBookDeletion(book)
             if (ttsState.value.bookId == book.id) engine.stop()
         })
@@ -278,7 +286,13 @@ internal fun AppScaffold(
         if (reading != null) {
             Surface(Modifier.fillMaxSize().padding(padding)) {
                 if (reading!!.sourceFormat.equals("pdf", ignoreCase = true)) {
-                    DesktopPdfPane(reading!!, library, syncScope, onBack = { reading = null; pane = Pane.Library })
+                    val book = checkNotNull(reading)
+                    DesktopPdfPane(book, library, syncScope, initialLocation = pdfLocation,
+                        onBack = { reading = null; pdfLocation = null },
+                        lookup = { index, request, locator, close, saved ->
+                            DesktopReaderLookup(book, index, request, dictionary, packDictionary, translation,
+                                voicePrefs, vocabulary, reviewPrefs, close, saved, pdfLocation = locator)
+                        })
                 } else if (DesktopCefRuntime.available) {
                     val currentBook = checkNotNull(reading)
                     val savedRows by downloads.items.collectAsState()
@@ -328,12 +342,24 @@ internal fun AppScaffold(
                 Surface(Modifier.fillMaxSize().weight(1f)) {
                     key(sync.activeProfile) {
                         when (pane) {
-                            Pane.Library -> LibraryPane(library, deletion, translation) { reading = it }
+                            Pane.Library -> LibraryPane(library, deletion, translation, sync) {
+                                pdfLocation = null
+                                reading = it
+                            }
                             Pane.Review, Pane.Vocabulary -> Column {
                                 if (wordSpeechStatus.isNotBlank()) Text(wordSpeechStatus, Modifier.padding(horizontal = 24.dp))
                                 if (pane == Pane.Review) ReviewPane(vocabulary, reviewPrefs,
                                     onOpenLibrary = { pane = Pane.Library }, onSpeakWord = speakWord)
-                                else VocabularyPane(vocabulary, onSpeakWord = speakWord)
+                                else VocabularyPane(vocabulary, onSpeakWord = speakWord, onOpenPdf = { word ->
+                                    val book = library.loadBooks().firstOrNull {
+                                        it.id == word.bookId && it.sourceFormat.equals("pdf", ignoreCase = true)
+                                    }
+                                    if (book != null && word.pdfLocation != null && BookSourceFile.locate(book) != null) {
+                                        pdfLocation = word.pdfLocation
+                                        reading = book
+                                        true
+                                    } else false
+                                })
                             }
                             Pane.Packs -> PacksPane(packs)
                             Pane.Settings, Pane.Listening -> {
@@ -349,7 +375,7 @@ internal fun AppScaffold(
                                     SettingsPane(
                                         page = settingsPage, reviewPrefs = reviewPrefs, voiceSettings = voiceSettings, home = home, sync = sync,
                                         onOpen = { settingsPage = it }, packs = packs,
-                                        translation = translation, storage = storage, voicePrefs = voicePrefs,
+                                        translation = translation, storage = storage, voicePrefs = voicePrefs, downloads = downloads,
                                         characterVoices = characterVoices, library = library,
                                         onSaveVoice = { updated ->
                                             DesktopCloudTtsSettings.write(voicePrefs, updated)
