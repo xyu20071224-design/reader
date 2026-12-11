@@ -1,6 +1,7 @@
 package com.linguareader.desktop
 
 import com.linguareader.shared.data.Book
+import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.packs.AudioChapter
 import com.linguareader.shared.packs.PackFileEntry
 import com.linguareader.shared.packs.PackHasher
@@ -8,6 +9,7 @@ import com.linguareader.shared.packs.PackManifest
 import com.linguareader.shared.packs.PackPayload
 import com.linguareader.shared.packs.PackType
 import com.linguareader.shared.tts.TtsCacheKey
+import com.linguareader.shared.tts.TtsPlaybackState
 import com.linguareader.shared.tts.TtsPipelineContract
 import com.linguareader.shared.tts.TtsSynthesizerListener
 import com.linguareader.shared.tts.TtsUtterance
@@ -26,17 +28,65 @@ import java.net.InetSocketAddress
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.sound.sampled.AudioSystem
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class DesktopVoiceTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun decodedPlaybackUsesTheRequestedRateAndKeepsStereoFrames() {
-        val input = byteArrayOf(0, 0, 100, 0, 40, 0, 40, 0, 80, 0, -20, -1, 120, 0, -80, -1)
-        assertArrayEquals(input, changePlaybackRate(input, 2, 1f))
-        assertArrayEquals(byteArrayOf(0, 0, 100, 0, 80, 0, -20, -1), changePlaybackRate(input, 2, 2f))
-        val slower = changePlaybackRate(input, 2, 0.5f)
-        assertEquals(32, slower.size)
-        assertArrayEquals(byteArrayOf(20, 0, 70, 0), slower.copyOfRange(4, 8))
+    @Test fun decodedPlaybackPreservesPitchAndStereoFramesAtEachRate() {
+        val sampleRate = 24_000
+        val frequencies = listOf(183, 397)
+        val frames = sampleRate * 3
+        val input = ByteArray(frames * 4)
+        for (frame in 0 until frames) {
+            frequencies.forEachIndexed { channel, frequency ->
+                val value = (12_000 * sin(2 * PI * frequency * frame / sampleRate)).roundToInt()
+                val offset = frame * 4 + channel * 2
+                input[offset] = value.toByte()
+                input[offset + 1] = (value shr 8).toByte()
+            }
+        }
+        assertTrue(input === stretchDesktopPcm(input, 2, sampleRate.toFloat(), 1f))
+        for (rate in listOf(0.5f, 0.75f, 1.25f, 1.5f, 1.75f, 2f)) {
+            val output = stretchDesktopPcm(input, 2, sampleRate.toFloat(), rate)
+            val outputFrames = (frames / rate).roundToInt()
+            assertEquals(outputFrames * 4, output.size)
+            frequencies.forEachIndexed { channel, frequency ->
+                var crossings = 0
+                var previous = 0
+                for (frame in 0 until outputFrames) {
+                    val offset = frame * 4 + channel * 2
+                    val sample = (output[offset].toInt() and 0xff) or (output[offset + 1].toInt() shl 8)
+                    if (previous < 0 && sample >= 0) crossings++
+                    previous = sample
+                }
+                val measured = crossings * sampleRate.toDouble() / outputFrames
+                assertEquals("channel $channel at ${rate}x", frequency.toDouble(), measured, frequency * 0.03)
+            }
+        }
+    }
+
+    @Test fun ratePersistsAcrossFreshDesktopContexts() {
+        val home = temporary.newFolder()
+        val context = DesktopAppContext(home)
+        val first = createDesktopTtsEngine(context, LibraryRepository(context)) {}
+        try {
+            first.setRate(1.75f)
+        } finally {
+            first.shutdown()
+        }
+
+        val reopened = DesktopAppContext(home)
+        val states = mutableListOf<TtsPlaybackState>()
+        val second = createDesktopTtsEngine(reopened, LibraryRepository(reopened), onState = { states.add(it) })
+        try {
+            assertEquals(1.75f, second.currentSpeechRate)
+            assertEquals(1.75f, states.last().speechRate)
+        } finally {
+            second.shutdown()
+        }
     }
 
     @Test fun rolesAreBookAndProviderScopedAndFallBackToDialogue() {
@@ -146,8 +196,8 @@ class DesktopVoiceTest {
             assertEquals(1.5f, first.second)
             assertTrue(requests.isEmpty())
 
-            player.speakUtterance(utterance, 0.75f, "remote", "Mia")
-            assertEquals("remote", events.poll(5, TimeUnit.SECONDS))
+            player.speakUtterance(utterance, 0.75f, "book:0:0:0:1", "Mia")
+            assertEquals("book:0:0:0:1", events.poll(5, TimeUnit.SECONDS))
             val second = output.remove()
             assertArrayEquals(remote, second.first)
             assertEquals(0.75f, second.second)
@@ -155,6 +205,13 @@ class DesktopVoiceTest {
             assertEquals("Bearer self-hosted", authorization)
             assertEquals("Mia", body.getString("voice"))
             assertEquals("Hello", body.getString("input"))
+
+            player.speakUtterance(utterance, 2f, "book:0:0:0:2", "Mia")
+            assertEquals("book:0:0:0:2", events.poll(5, TimeUnit.SECONDS))
+            val replay = output.remove()
+            assertArrayEquals(remote, replay.first)
+            assertEquals(2f, replay.second)
+            assertTrue(requests.isEmpty())
         } finally {
             player.shutdown()
             server.stop(0)

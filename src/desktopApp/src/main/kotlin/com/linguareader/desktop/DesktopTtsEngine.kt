@@ -44,6 +44,7 @@ internal fun createDesktopTtsEngine(
     onState: (TtsPlaybackState) -> Unit
 ): TtsPlaybackEngine {
     val ttsPrefs = context.prefs("cloud_tts")
+    val playbackPrefs = context.prefs("listening")
     val characters = DesktopCharacterVoices { library.profiles.dataDir }
     val loaded = AtomicReference<LoadedDesktopChapter?>()
     lateinit var engine: TtsPlaybackEngine
@@ -84,6 +85,8 @@ internal fun createDesktopTtsEngine(
             onProgressSaveResult(book.id, failed)
         },
         onState = onState,
+        initialSpeechRate = playbackPrefs.getString("speech_rate")?.toFloatOrNull() ?: 1f,
+        onSpeechRateChanged = { playbackPrefs.putString("speech_rate", it.toString()) },
         dispatcher = dispatcher,
         chapterReadyTimeoutMs = 0L,
         voiceForSpeaker = { book, speaker, _ ->
@@ -114,6 +117,7 @@ internal fun createDesktopTtsEngine(
             }
         }
     )
+    if (engine.currentSpeechRate != 1f) onState(TtsPlaybackState(speechRate = engine.currentSpeechRate))
     return engine
 }
 

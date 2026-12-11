@@ -17,7 +17,6 @@ import java.util.concurrent.Executors
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.SourceDataLine
-import kotlin.math.roundToInt
 
 enum class DesktopTtsProvider(val label: String, val model: String, val defaultVoice: String) {
     SERVER("自建兼容服务", "tts-1", "default"),
@@ -193,6 +192,9 @@ class DesktopCloudTtsSynthesizer internal constructor(
     }
     private var active: PlaybackRequest? = null
     private var closed = false
+    // Only the playback worker touches this recording. It survives a rate-triggered stop.
+    private data class Recording(val position: String, val text: String, val voice: String?, val audio: ByteArray)
+    private var lastRecording: Recording? = null
     val isSystemVoice: Boolean get() = settings.provider == DesktopTtsProvider.SYSTEM
 
     init {
@@ -216,14 +218,29 @@ class DesktopCloudTtsSynthesizer internal constructor(
         executor.execute {
             if (request.cancelled) return@execute
             try {
-                val audio = utterance?.let { cachedAudio?.invoke(it, id, voice) }
-                    ?: settings.synthesizeAudio(text, voice, request)
+                val cached = utterance?.let { cachedAudio?.invoke(it, id, voice) }
+                val audio = cached ?: recordingFor(id, text, voice, request)
                 if (request.cancelled) return@execute
                 playback(audio, rate, request) { listener.onStart(id) }
                 if (!request.cancelled) listener.onDone(id)
             } catch (_: Exception) {
-                if (!request.cancelled) listener.onError(id)
+                if (!request.cancelled) {
+                    lastRecording = null
+                    listener.onError(id)
+                }
             }
+        }
+    }
+
+    private fun recordingFor(id: String, text: String, voice: String?, request: PlaybackRequest): ByteArray {
+        // The engine changes only the trailing attempt on replay.
+        val position = id.substringBeforeLast(':')
+        val previous = lastRecording
+        if (previous != null && previous.position == position && previous.text == text && previous.voice == voice) {
+            return previous.audio
+        }
+        return settings.synthesizeAudio(text, voice, request).also {
+            lastRecording = Recording(position, text, voice, it)
         }
     }
 
@@ -242,11 +259,14 @@ class DesktopCloudTtsSynthesizer internal constructor(
 
 }
 
-private fun playDesktopAudio(audio: ByteArray, rate: Float, request: PlaybackRequest, onStart: () -> Unit) {
+internal fun playDesktopAudio(audio: ByteArray, rate: Float, request: PlaybackRequest, onStart: () -> Unit) {
     AudioSystem.getAudioInputStream(ByteArrayInputStream(audio)).use { encoded ->
         val format = AudioFormat(encoded.format.sampleRate, 16, encoded.format.channels, true, false)
         AudioSystem.getAudioInputStream(format, encoded).use { pcm ->
-            val samples = changePlaybackRate(pcm.readBytes(), format.channels, rate)
+            val samples = stretchDesktopPcm(pcm.readBytes(), format.channels, format.sampleRate, rate) {
+                request.cancelled
+            }
+            if (request.cancelled) return
             val line = AudioSystem.getSourceDataLine(format)
             line.use {
                 request.useResource({ closeLine(line) }) {
@@ -273,30 +293,4 @@ private fun closeLine(line: SourceDataLine) {
     runCatching { line.stop() }
     runCatching { line.flush() }
     runCatching { line.close() }
-}
-
-/** Resample at the existing output sample rate so every mixer applies the requested duration. */
-internal fun changePlaybackRate(samples: ByteArray, channels: Int, rate: Float): ByteArray {
-    val speed = rate.takeIf { it.isFinite() }?.coerceIn(0.5f, 2f) ?: 1f
-    val frameBytes = channels * 2
-    val frames = samples.size / frameBytes
-    if (speed == 1f || frames == 0) return samples
-    val outputFrames = (frames / speed).roundToInt().coerceAtLeast(1)
-    val output = ByteArray(outputFrames * frameBytes)
-    fun sample(offset: Int): Int = (samples[offset].toInt() and 0xff) or (samples[offset + 1].toInt() shl 8)
-    for (frame in 0 until outputFrames) {
-        val position = frame * speed
-        val left = position.toInt().coerceAtMost(frames - 1)
-        val right = (left + 1).coerceAtMost(frames - 1)
-        for (channel in 0 until channels) {
-            val channelOffset = channel * 2
-            val first = sample(left * frameBytes + channelOffset)
-            val second = sample(right * frameBytes + channelOffset)
-            val mixed = (first + (second - first) * (position - left)).roundToInt()
-            val offset = frame * frameBytes + channelOffset
-            output[offset] = mixed.toByte()
-            output[offset + 1] = (mixed shr 8).toByte()
-        }
-    }
-    return output
 }

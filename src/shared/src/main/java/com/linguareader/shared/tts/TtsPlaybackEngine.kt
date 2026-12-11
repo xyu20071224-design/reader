@@ -61,7 +61,9 @@ class TtsPlaybackEngine(
     private val voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null },
     private val hasOfflineAudio: (String) -> Boolean = { false },
     private val offlineSynthesizerFactory: ((TtsSynthesizerListener) -> TtsSynthesizer)? = null,
-    private val hasSavedChapter: (String, Int) -> Boolean = { _, _ -> false }
+    private val hasSavedChapter: (String, Int) -> Boolean = { _, _ -> false },
+    initialSpeechRate: Float = 1f,
+    private val onSpeechRateChanged: (Float) -> Unit = {}
 ) {
     /**
      * 注意 [CoroutineExceptionHandler]：`SupervisorJob` 只负责「兄弟协程互不牵连」，
@@ -92,7 +94,7 @@ class TtsPlaybackEngine(
     /** 句内朗读片段序号（发言/旁白分离）：进度/跳句仍以句为单位，片段只是
      *  句内细分——一句话拆成旁白段+引语段时逐段换声。句推进时归零。 */
     private var segmentIndex = 0
-    private var speechRate = 1f
+    private var speechRate = initialSpeechRate.takeIf(Float::isFinite)?.coerceIn(0.5f, 2f) ?: 1f
     private var playing = false
     private var lastLoadedChapter: Int? = null
     private var requestedChapter: Int? = null
@@ -101,7 +103,7 @@ class TtsPlaybackEngine(
     private var progressSaveJob: Job? = null
     private var preparedChapterKey: String? = null
     private var speakAttempt = 0
-    private var state = TtsPlaybackState()
+    private var state = TtsPlaybackState(speechRate = speechRate)
     /** True while playback runs on the BUG-001 fallback engine; guards
      *  re-entering [fallbackToSystemTts]. */
     private var fallbackActive = false
@@ -325,12 +327,14 @@ class TtsPlaybackEngine(
     }
 
     fun setRate(rate: Float) {
+        if (!rate.isFinite()) return
         val clamped = rate.coerceIn(0.5f, 2f)
         if (clamped == speechRate) return
-        navigationVersion++
         speechRate = clamped
+        onSpeechRateChanged(clamped)
         updateState { it.copy(speechRate = clamped) }
         if (playing && book != null && chapter != null && lastLoadedChapter == chapterIndex) {
+            navigationVersion++
             synthesizer?.stop()
             speakCurrent()
         }
