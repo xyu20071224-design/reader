@@ -1,5 +1,20 @@
 package com.linguareader.app
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.text.font.FontWeight
+import com.linguareader.app.components.PrimaryButton
+import com.linguareader.app.components.SecondaryButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -148,38 +163,33 @@ internal fun ProviderSettingsBody(
             }
         }
         if (providers.isEmpty()) {
-            Text(
-                text = stringResource(R.string.aidrawer_provider_empty),
-                style = t.typography.label,
-                color = t.colors.inkSoft
-            )
-            Spacer(Modifier.height(ProviderEmptyGap))
-        }
-        // 官方预设：端点/协议/模型已按官方目录预填，已加过同端点的预设不再重复出现。
-        val openPresets = AiProviderPresets.ALL.filter { preset ->
-            providers.none { it.baseUrl == preset.baseUrl && it.protocol == preset.protocol }
-        }
-        if (openPresets.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.aidrawer_preset_section),
-                style = t.typography.label,
-                color = t.colors.inkSoft
-            )
-            Row {
-                openPresets.forEach { preset ->
-                    LinguaTextButton(
-                        text = stringResource(preset.nameRes),
-                        onClick = { onAddPreset(preset) },
-                        enabled = masterEnabled
-                    )
+            Surface(color = t.colors.paperDeep, shape = RoundedCornerShape(14.dp)) {
+                Row(Modifier.fillMaxWidth().padding(t.spacing.m), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                    Icon(Icons.Default.Dns, null, tint = t.colors.accent)
+                    Column {
+                        Text(stringResource(R.string.ui_provider_empty_title), style = t.typography.body,
+                            fontWeight = FontWeight.SemiBold, color = t.colors.ink)
+                        Text(stringResource(R.string.ui_provider_empty_hint), style = t.typography.caption, color = t.colors.inkSoft)
+                    }
                 }
             }
+            Spacer(Modifier.height(t.spacing.m))
         }
-        LinguaTextButton(
-            text = stringResource(R.string.aidrawer_provider_add),
-            onClick = onAdd,
-            enabled = masterEnabled
-        )
+        AiProviderPresets.ALL.filter { preset ->
+            providers.none { it.baseUrl == preset.baseUrl && it.protocol == preset.protocol }
+        }.forEach { preset ->
+            ProviderChoiceCard(
+                title = stringResource(preset.nameRes), hint = stringResource(R.string.ui_provider_quick_hint),
+                action = stringResource(R.string.ui_provider_quick_action), primary = true,
+                enabled = masterEnabled, onClick = { onAddPreset(preset) }
+            )
+            Spacer(Modifier.height(t.spacing.s))
+        }
+        ProviderChoiceCard(title = stringResource(R.string.ui_provider_custom_title),
+            hint = stringResource(R.string.ui_provider_custom_hint),
+            action = stringResource(R.string.ui_provider_manual_action), primary = false,
+            enabled = masterEnabled, onClick = onAdd)
     }
 }
 
@@ -625,3 +635,47 @@ private val EditorProbeGap = 2.dp
 private val EditorChipGap = 6.dp
 private val ModelPickerMaxHeight = 360.dp
 private val ModelPickerRowHorizontalPadding = 6.dp
+/** Full-screen host preserves draft state in the translation sheet underneath. */
+@Composable
+internal fun ProviderManagementPage(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val t = LocalDesignTokens.current
+    Dialog(onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(Modifier.fillMaxSize(), color = t.colors.paper, contentColor = t.colors.ink) {
+            Column(Modifier.fillMaxSize().systemBarsPadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = t.spacing.s, vertical = t.spacing.s),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.common_cancel))
+                    }
+                    Text(stringResource(R.string.ai_manage_providers), style = t.typography.title)
+                }
+                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                    .padding(t.spacing.l), content = content)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderChoiceCard(title: String, hint: String, action: String, primary: Boolean,
+    enabled: Boolean, onClick: () -> Unit) {
+    val t = LocalDesignTokens.current
+    Surface(color = t.colors.cardSurface, shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(t.hairline, t.colors.outline)) {
+        Column(Modifier.fillMaxWidth().padding(t.spacing.m), verticalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                Surface(color = t.colors.paperDeep, shape = RoundedCornerShape(10.dp)) {
+                    if (primary) Text("D", Modifier.padding(10.dp), style = t.typography.title, color = t.colors.accent)
+                    else Icon(Icons.Default.Dns, null, Modifier.padding(10.dp), tint = t.colors.accent)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = t.typography.body, fontWeight = FontWeight.SemiBold, color = t.colors.ink)
+                    Text(hint, style = t.typography.caption, color = t.colors.inkSoft)
+                }
+            }
+            if (primary) PrimaryButton(action + "  ›", onClick, Modifier.fillMaxWidth(), enabled)
+            else SecondaryButton(action, onClick, Modifier.fillMaxWidth(), enabled, Icons.Default.Add)
+        }
+    }
+}

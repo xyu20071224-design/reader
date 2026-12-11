@@ -1,5 +1,8 @@
 package com.linguareader.app.multivoice
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -115,18 +118,21 @@ internal fun VoiceRow(
     val releaseLabel = stringResource(R.string.multivoice_release, title)
     val editLabel = stringResource(R.string.multivoice_edit_character, title)
     val deleteLabel = stringResource(R.string.multivoice_delete_character, title)
+    Column(Modifier.fillMaxWidth()) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = RowVerticalGap),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
+        Box(Modifier.padding(end = t.spacing.s).size(t.iconSize + t.spacing.m).background(t.colors.paperDeep, t.pillShape), contentAlignment = Alignment.Center) {
+            Text(if (title == stringResource(R.string.multivoice_narrator_en)) stringResource(R.string.ui_book_badge_en) else if (title == stringResource(R.string.multivoice_narrator_zh)) stringResource(R.string.ui_book_badge_zh) else title.take(1), style = t.typography.label, color = t.colors.accent)
+        }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     title,
                     style = t.typography.body,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 if (locked) {
@@ -142,8 +148,6 @@ internal fun VoiceRow(
                 currentVoiceLabel ?: currentVoice.ifBlank { stringResource(R.string.multivoice_auto) },
                 style = t.typography.label,
                 color = if (currentVoice.isBlank()) t.colors.inkFaint else t.colors.inkSoft,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
             subtitle?.let {
                 Text(it, style = t.typography.label, color = t.colors.inkFaint)
@@ -164,6 +168,8 @@ internal fun VoiceRow(
                 modifier = Modifier.size(MediumIconSize)
             )
         }
+    }
+    if (locked || onEdit != null || onDelete != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         if (locked) {
             IconButton(
                 onClick = onRelease,
@@ -203,5 +209,7 @@ internal fun VoiceRow(
                 )
             }
         }
+    }
+    com.linguareader.app.components.SheetDivider()
     }
 }

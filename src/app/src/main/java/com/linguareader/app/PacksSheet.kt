@@ -3,6 +3,16 @@ package com.linguareader.app
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -84,14 +94,17 @@ internal fun PacksSheet(
     onOpenDownloadSource: () -> Unit,
     onDismiss: () -> Unit,
     introduction: @Composable () -> Unit = {},
+    extraActions: @Composable () -> Unit = {},
     onUse: ((PackUiItem) -> Unit)? = null,
     emptyLabel: Int = R.string.packs_empty,
     showBookCompatibility: Boolean = false,
-    allInstalled: List<PackUiItem> = state.items
+    allInstalled: List<PackUiItem> = state.items,
+    browseInitially: Boolean = false
 ) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onInstall(uri)
     }
+    var browsing by remember { mutableStateOf(browseInitially) }
     var uninstallCandidate by remember { mutableStateOf<PackUiItem?>(null) }
 
     LinguaSheet(
@@ -101,6 +114,8 @@ internal fun PacksSheet(
     ) {
         PacksContent(
             state = state,
+            browsing = browsing,
+            onBrowseChange = { browsing = it },
             onInstallClick = { launcher.launch(PACK_MIME_TYPES) },
             onSetActiveDictionary = onSetActiveDictionary,
             onVerify = onVerify,
@@ -112,6 +127,7 @@ internal fun PacksSheet(
             ubuntuMirrorEnabled = ubuntuMirrorEnabled,
             onOpenDownloadSource = onOpenDownloadSource,
             introduction = introduction,
+            extraActions = extraActions,
             emptyLabel = emptyLabel,
             showBookCompatibility = showBookCompatibility,
             allInstalled = allInstalled,
@@ -155,11 +171,16 @@ internal fun PacksContent(
     ubuntuMirrorEnabled: Boolean = false,
     onOpenDownloadSource: () -> Unit = {},
     introduction: @Composable () -> Unit = {},
+    extraActions: @Composable () -> Unit = {},
     onUse: ((PackUiItem) -> Unit)? = null,
     emptyLabel: Int = R.string.packs_empty,
     showBookCompatibility: Boolean = false,
-    allInstalled: List<PackUiItem> = state.items
+    allInstalled: List<PackUiItem> = state.items,
+    browsing: Boolean = false,
+    onBrowseChange: (Boolean) -> Unit = {}
 ) {
+    var moreOptions by remember(browsing) { mutableStateOf(false) }
+    val scrollState = remember(browsing) { ScrollState(0) }
     val installedVersions = remember(allInstalled) { allInstalled.associate { it.packId to it.version } }
     val t = LocalDesignTokens.current
 
@@ -171,31 +192,25 @@ internal fun PacksContent(
     Column(
         Modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = stringResource(R.string.packs_title),
-                style = t.typography.title,
-                color = t.colors.ink
-            )
-            Spacer(Modifier.width(PacksTitleGap))
-            Text(
-                text = stringResource(R.string.packs_count, state.items.size),
-                style = t.typography.label,
-                color = t.colors.inkFaint
-            )
-            Spacer(Modifier.weight(1f))
-            // 6-14/7-13：注明这是**磁盘实测**（与存储页同源），而非各条清单声明之和。
-            Text(
-                text = stringResource(R.string.packs_total_on_disk, formatStorageBytes(state.totalBytes)),
-                style = t.typography.label,
-                color = t.colors.inkFaint
-            )
+        Text(stringResource(if (browsing) R.string.pack_discover else R.string.ui_resources_manage),
+            style = t.typography.title, color = t.colors.ink)
+        Spacer(Modifier.height(t.spacing.m))
+        if (!browsing) {
+            Row(Modifier.fillMaxWidth().background(t.colors.paperDeep, t.cardShape).padding(t.spacing.m),
+                horizontalArrangement = Arrangement.spacedBy(t.spacing.m)) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.ui_pack_installed), style = t.typography.caption, color = t.colors.inkSoft)
+                    Text(stringResource(R.string.ui_pack_count, state.items.size), style = t.typography.title, color = t.colors.ink)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.ui_pack_storage), style = t.typography.caption, color = t.colors.inkSoft)
+                    Text(formatStorageBytes(state.totalBytes), style = t.typography.title, color = t.colors.ink)
+                }
+            }
+            Spacer(Modifier.height(t.spacing.m))
         }
-        Spacer(Modifier.height(PacksHeaderGap))
-
-        introduction()
         state.loadWarning?.let { warning ->
             Text(
                 text = stringResource(
@@ -210,30 +225,13 @@ internal fun PacksContent(
             Spacer(Modifier.height(PacksSectionGap))
         }
 
-        if (state.items.isEmpty()) {
-            Text(
-                text = stringResource(emptyLabel),
-                style = t.typography.body,
-                color = t.colors.inkSoft
-            )
-            Spacer(Modifier.height(PacksHintGap))
-            Text(
-                text = stringResource(R.string.packs_empty_hint),
-                style = t.typography.caption,
-                color = t.colors.inkFaint
-            )
-            Spacer(Modifier.height(PacksEmptyGap))
+        if (!browsing) {
+            PrimaryButton(stringResource(if (state.installing) R.string.packs_installing else R.string.packs_install),
+                onInstallClick, enabled = !state.installing, modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.Download)
+            Text(stringResource(R.string.ui_pack_import_hint), style = t.typography.caption, color = t.colors.inkSoft,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = t.spacing.s))
+            ResourceNavigationRow(stringResource(R.string.pack_discover), { onBrowseChange(true) }, Icons.Outlined.MenuBook)
         }
-
-        PrimaryButton(
-            text = stringResource(
-                if (state.installing) R.string.packs_installing else R.string.packs_install
-            ),
-            onClick = onInstallClick,
-            enabled = !state.installing
-        )
-        Spacer(Modifier.height(PacksBigGap))
-
         // 7-9：未登记目录 / .tmp 残留 —— 它们已计入上方「磁盘实测」占用，
         // 但不在包列表里，用户看得到占用却找不到可删的东西。这里显式列出 + 给清理入口。
         if (state.residuals.isNotEmpty() && state.loadWarning != LoadWarning.REGISTRY_DAMAGED) {
@@ -260,153 +258,139 @@ internal fun PacksContent(
             Spacer(Modifier.height(PacksSectionGap))
         }
 
-        // Q2-c03：从 GitHub Releases 获取资源包。离线优先不破 —— 不点这个按钮
-        // 就不会联网；下载完成后复用同一条安装管线。
-        SectionHeader(text = stringResource(R.string.packs_remote_title))
-        DownloadSourceLink(ubuntuMirrorEnabled, onOpenDownloadSource)
-        Text(
-            text = stringResource(R.string.packs_remote_hint),
-            style = t.typography.caption,
-            color = t.colors.inkFaint
-        )
-        Spacer(Modifier.height(t.spacing.s))
-        PrimaryButton(
-            text = stringResource(
-                if (state.remote.loading) R.string.packs_remote_loading else R.string.packs_remote_load
-            ),
-            onClick = { onLoadRemotePacks(false) },
-            enabled = !state.remote.loading && state.remote.downloading == null && !state.installing
-        )
-        LinguaTextButton(
-            text = stringResource(R.string.packs_remote_server),
-            onClick = { onLoadRemotePacks(true) },
-            enabled = !state.remote.loading && state.remote.downloading == null && !state.installing
-        )
-        if (state.remote.loading || state.remote.downloading != null) {
-            LinguaTextButton(text = stringResource(R.string.common_cancel), onClick = onCancelRemotePacks)
-        }
-        if (state.remote.fetched) {
-            Text(text = stringResource(if (state.remote.origin == RemotePackOrigin.GITHUB)
-                R.string.packs_remote_source_github else R.string.packs_remote_source_server),
-                style = t.typography.caption, color = t.colors.inkFaint)
-        }
-        state.remote.error?.let { error ->
-            Spacer(Modifier.height(PacksHintGap))
-            Text(
-                text = stringResource(R.string.packs_remote_failed, error),
-                style = t.typography.caption,
-                color = t.colors.danger
-            )
-        }
-        if (!state.remote.loading && state.remote.error == null && state.remote.assets.isEmpty()) {
-            Spacer(Modifier.height(PacksHintGap))
-            Text(
-                text = stringResource(
-                    if (state.remote.fetched) R.string.packs_remote_empty else R.string.packs_remote_none_yet
-                ),
-                style = t.typography.caption,
-                color = t.colors.inkFaint
-            )
-        }
-        state.remote.assets.forEach { asset ->
-            val localVersion = asset.packId?.let(installedVersions::get)
-            val installed = localVersion != null && localVersion == asset.version
-            Spacer(Modifier.height(t.spacing.s))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(text = asset.packId?.let { id -> "$id · ${asset.version}" } ?: asset.name,
-                        style = t.typography.body, color = t.colors.ink)
-                    if (installed) {
-                        StatusChip(text = stringResource(R.string.pack_remote_installed_version), tone = StatusChipTone.SUCCESS)
-                    }
-                    if (onUse != null) {
-                        if (asset.packId != null) Text(asset.name, style = t.typography.label)
-                        asset.type?.let { Text(stringResource(packTypeLabel(it)), style = t.typography.label) }
-                        if (showBookCompatibility) {
-                            Text(stringResource(if (asset.bookId == null) R.string.pack_check_book_preview else R.string.pack_matches_book),
-                                style = t.typography.caption)
+        if (browsing) {
+            Column(Modifier.fillMaxWidth().background(t.colors.paperDeep, t.cardShape).padding(t.spacing.m),
+                verticalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                if (!state.remote.fetched && !state.remote.loading && state.remote.error == null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                        Box(Modifier.background(t.colors.outline.copy(alpha = 0.45f), CircleShape).padding(t.spacing.s)) {
+                            Icon(Icons.Outlined.MenuBook, null, tint = t.colors.accent, modifier = Modifier.size(t.iconSize))
                         }
-                        if (asset.packId == "ecdict") {
-                            Text(stringResource(R.string.pack_ecdict_about), style = t.typography.caption)
-                        }
+                        Text(stringResource(R.string.ui_resources_unloaded), style = t.typography.body, fontWeight = FontWeight.SemiBold, color = t.colors.ink)
                     }
-                    if (asset.bytes > 0) {
-                        Text(
-                            text = formatStorageBytes(asset.bytes),
-                            style = t.typography.label,
-                            color = t.colors.inkFaint
-                        )
-                    }
-                    if (state.remote.downloading == asset.name) {
-                        state.remote.downloadPercent?.let { percent ->
-                            Text(text = stringResource(R.string.packs_remote_progress, percent),
-                                style = t.typography.caption, color = t.colors.inkFaint)
-                        }
-                    }
+                    Text(stringResource(R.string.ui_resources_hint), style = t.typography.caption, color = t.colors.inkSoft)
                 }
-                LinguaTextButton(
-                    text = stringResource(
-                        when {
-                            state.remote.downloading == asset.name -> R.string.packs_remote_downloading
-                            installed -> R.string.pack_remote_redownload
-                            onUse != null -> R.string.pack_download_preview
-                            else -> R.string.packs_remote_download
-                        }
-                    ),
-                    onClick = { onInstallRemotePack(asset) },
-                    enabled = state.remote.downloading == null && !state.installing
+                PrimaryButton(stringResource(if (state.remote.loading) R.string.packs_remote_loading else R.string.ui_resources_fetch),
+                    onClick = { onLoadRemotePacks(false) }, enabled = !state.remote.loading && state.remote.downloading == null && !state.installing,
+                    modifier = Modifier.fillMaxWidth())
+            }
+            if (state.remote.loading || state.remote.downloading != null) {
+                LinguaTextButton(text = stringResource(R.string.common_cancel), onClick = onCancelRemotePacks)
+            }
+            if (state.remote.fetched) {
+                Text(text = stringResource(if (state.remote.origin == RemotePackOrigin.GITHUB)
+                    R.string.packs_remote_source_github else R.string.packs_remote_source_server),
+                    style = t.typography.caption, color = t.colors.inkFaint)
+            }
+            state.remote.error?.let { error ->
+                Spacer(Modifier.height(PacksHintGap))
+                Text(
+                    text = stringResource(R.string.packs_remote_failed, error),
+                    style = t.typography.caption,
+                    color = t.colors.danger
                 )
             }
+            if (state.remote.fetched && !state.remote.loading && state.remote.error == null && state.remote.assets.isEmpty()) {
+                Spacer(Modifier.height(PacksHintGap))
+                Text(
+                    text = stringResource(
+                        if (state.remote.fetched) R.string.packs_remote_empty else R.string.packs_remote_none_yet
+                    ),
+                    style = t.typography.caption,
+                    color = t.colors.inkFaint
+                )
+            }
+            state.remote.assets.forEach { asset ->
+                val localVersion = asset.packId?.let(installedVersions::get)
+                val installed = localVersion != null && localVersion == asset.version
+                Spacer(Modifier.height(t.spacing.s))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(text = asset.packId?.let { id -> "$id · ${asset.version}" } ?: asset.name,
+                            style = t.typography.body, color = t.colors.ink)
+                        if (installed) {
+                            StatusChip(text = stringResource(R.string.pack_remote_installed_version), tone = StatusChipTone.SUCCESS)
+                        }
+                        if (onUse != null) {
+                            if (asset.packId != null) Text(asset.name, style = t.typography.label)
+                            asset.type?.let { Text(stringResource(packTypeLabel(it)), style = t.typography.label) }
+                            if (showBookCompatibility) {
+                                Text(stringResource(if (asset.bookId == null) R.string.pack_check_book_preview else R.string.pack_matches_book),
+                                    style = t.typography.caption)
+                            }
+                            if (asset.packId == "ecdict") {
+                                Text(stringResource(R.string.pack_ecdict_about), style = t.typography.caption)
+                            }
+                        }
+                        if (asset.bytes > 0) {
+                            Text(
+                                text = formatStorageBytes(asset.bytes),
+                                style = t.typography.label,
+                                color = t.colors.inkFaint
+                            )
+                        }
+                        if (state.remote.downloading == asset.name) {
+                            state.remote.downloadPercent?.let { percent ->
+                                Text(text = stringResource(R.string.packs_remote_progress, percent),
+                                    style = t.typography.caption, color = t.colors.inkFaint)
+                            }
+                        }
+                    }
+                    LinguaTextButton(
+                        text = stringResource(
+                            when {
+                                state.remote.downloading == asset.name -> R.string.packs_remote_downloading
+                                installed -> R.string.pack_remote_redownload
+                                onUse != null -> R.string.pack_download_preview
+                                else -> R.string.packs_remote_download
+                            }
+                        ),
+                        onClick = { onInstallRemotePack(asset) },
+                        enabled = state.remote.downloading == null && !state.installing
+                    )
+                }
+            }
+            Spacer(Modifier.height(t.spacing.m))
+            ResourceNavigationRow(stringResource(R.string.ui_resources_import), onInstallClick, Icons.Outlined.Download, enabled = !state.installing)
         }
-        Spacer(Modifier.height(PacksBigGap))
+        ResourceNavigationRow(stringResource(R.string.download_sources_title), onOpenDownloadSource)
+        ResourceNavigationRow(stringResource(if (moreOptions) R.string.ui_resources_less else R.string.ui_resources_more), { moreOptions = !moreOptions })
+        if (moreOptions) {
+            Text(stringResource(if (ubuntuMirrorEnabled) R.string.download_fallback_on else R.string.download_fallback_off), style = t.typography.caption, color = t.colors.inkSoft)
+            LinguaTextButton(stringResource(R.string.packs_remote_server), onClick = {
+                onBrowseChange(true)
+                onLoadRemotePacks(true)
+            },
+                enabled = !state.remote.loading && state.remote.downloading == null && !state.installing)
+            extraActions()
+            if (browsing) ResourceNavigationRow(stringResource(R.string.ui_resources_manage), { onBrowseChange(false) })
+        }
+        if (!browsing) {
+            introduction()
+            if (state.items.isEmpty() && emptyLabel != R.string.packs_empty) {
+                Text(stringResource(emptyLabel), style = t.typography.caption, color = t.colors.inkSoft)
+            }
+            val dictionary = state.items.filter { it.type == PackType.DICTIONARY }
+            val audio = state.items.filter { it.type == PackType.AUDIO }
+            val voice = state.items.filter { it.type == PackType.VOICE }
+            val bundle = state.items.filter { it.type == PackType.BUNDLE }
 
-        val dictionary = state.items.filter { it.type == PackType.DICTIONARY }
-        val audio = state.items.filter { it.type == PackType.AUDIO }
-        val voice = state.items.filter { it.type == PackType.VOICE }
-        val bundle = state.items.filter { it.type == PackType.BUNDLE }
-
-        if (dictionary.isNotEmpty()) {
-            SectionHeader(text = stringResource(R.string.packs_section_dictionary))
-            dictionary.forEach { item ->
-                PackRow(item, state.verifying, onUse) {
-                    DictionaryActions(
-                        item = item,
-                        onSetActiveDictionary = onSetActiveDictionary,
-                        onVerify = onVerify,
-                        onUninstall = { onUninstallRequest(item) }
-                    )
+            if (dictionary.isNotEmpty()) {
+                SectionHeader(text = stringResource(R.string.packs_section_dictionary))
+                dictionary.forEach { item ->
+                    PackRow(item, state.verifying, onUse) {
+                        DictionaryActions(
+                            item = item,
+                            onSetActiveDictionary = onSetActiveDictionary,
+                            onVerify = onVerify,
+                            onUninstall = { onUninstallRequest(item) }
+                        )
+                    }
                 }
             }
-        }
-        if (audio.isNotEmpty()) {
-            SectionHeader(text = stringResource(R.string.packs_section_audio))
-            audio.forEach { item ->
-                PackRow(item, state.verifying, onUse) {
-                    PackActions(
-                        item = item,
-                        onVerify = onVerify,
-                        onUninstall = { onUninstallRequest(item) }
-                    )
-                }
-            }
-        }
-        if (voice.isNotEmpty()) {
-            SectionHeader(text = stringResource(R.string.packs_section_voice))
-            voice.forEach { item ->
-                PackRow(item, state.verifying, onUse) {
-                    PackActions(
-                        item = item,
-                        onVerify = onVerify,
-                        onUninstall = { onUninstallRequest(item) }
-                    )
-                }
-            }
-        }
-        // Q2-c02：集合包 —— 一个包捆绑多个成员包，安装时逐个装好。
-        if (bundle.isNotEmpty()) {
-            SectionHeader(text = stringResource(R.string.packs_section_bundle))
-            bundle.forEach { item ->
-                Column(Modifier.fillMaxWidth()) {
+            if (audio.isNotEmpty()) {
+                SectionHeader(text = stringResource(R.string.packs_section_audio))
+                audio.forEach { item ->
                     PackRow(item, state.verifying, onUse) {
                         PackActions(
                             item = item,
@@ -414,13 +398,40 @@ internal fun PacksContent(
                             onUninstall = { onUninstallRequest(item) }
                         )
                     }
-                    item.bundleMembers?.let { count ->
-                        Text(
-                            text = stringResource(R.string.packs_bundle_members, count),
-                            style = t.typography.label,
-                            color = t.colors.inkFaint,
-                            modifier = Modifier.padding(bottom = PacksHintGap)
+                }
+            }
+            if (voice.isNotEmpty()) {
+                SectionHeader(text = stringResource(R.string.packs_section_voice))
+                voice.forEach { item ->
+                    PackRow(item, state.verifying, onUse) {
+                        PackActions(
+                            item = item,
+                            onVerify = onVerify,
+                            onUninstall = { onUninstallRequest(item) }
                         )
+                    }
+                }
+            }
+            // Q2-c02：集合包 —— 一个包捆绑多个成员包，安装时逐个装好。
+            if (bundle.isNotEmpty()) {
+                SectionHeader(text = stringResource(R.string.packs_section_bundle))
+                bundle.forEach { item ->
+                    Column(Modifier.fillMaxWidth()) {
+                        PackRow(item, state.verifying, onUse) {
+                            PackActions(
+                                item = item,
+                                onVerify = onVerify,
+                                onUninstall = { onUninstallRequest(item) }
+                            )
+                        }
+                        item.bundleMembers?.let { count ->
+                            Text(
+                                text = stringResource(R.string.packs_bundle_members, count),
+                                style = t.typography.label,
+                                color = t.colors.inkFaint,
+                                modifier = Modifier.padding(bottom = PacksHintGap)
+                            )
+                        }
                     }
                 }
             }

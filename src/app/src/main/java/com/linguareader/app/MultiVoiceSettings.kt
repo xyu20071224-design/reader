@@ -30,6 +30,11 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.Surface
+import androidx.compose.material.icons.filled.PersonOutline
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -421,8 +426,10 @@ internal fun MultiVoiceSection(
         }
     }
 
-    Spacer(Modifier.height(SectionRuleGap))
-    HorizontalDivider(color = t.colors.outline)
+    if (preselectedBook == null) {
+        Spacer(Modifier.height(SectionRuleGap))
+        HorizontalDivider(color = t.colors.outline)
+    }
     Spacer(Modifier.height(SectionGap))
     inlineNotice?.let {
         Spacer(Modifier.height(LabelGap))
@@ -504,7 +511,7 @@ internal fun MultiVoiceSection(
         return
     }
 
-    status?.let {
+    status?.takeIf { it.kind == MultiVoiceStatusKind.NO_LIBRARY || it.kind == MultiVoiceStatusKind.NO_MAP }?.let {
         Spacer(Modifier.height(LabelGap))
         Text(statusText(it), style = t.typography.label, color = t.colors.inkSoft)
     }
@@ -518,71 +525,26 @@ internal fun MultiVoiceSection(
     val map = voiceMap
     if (map == null) return
 
-    // MiMo 专属音色（多角色服务）：预置音色之外的「设计/复刻」音色；
-    // 建好后会进音色库，可直接分给下方任意角色（M3 分配器无感知差异）。
-    if (settings.mode == TtsEngineMode.MIMO) {
-        MiMoCustomVoicesPanel(
-            context = context,
-            scope = scope,
-            onChanged = { reloadToken++ },
-            notify = { notify(it) },
-            playingVoice = playingVoice,
-            onAudition = { voice -> audition(voice.name, voice.id) }
-        )
-    }
-
-    // 分区标题换成 SectionHeader：它的上下留白就是这一屏原本「区块间 12dp + 标题」的
-    // token 版（spacing.l / spacing.s），不再另外叠 Spacer。
-    SectionHeader(text = stringResource(R.string.multivoice_narrator_section))
-    MultiVoiceSupport.NARRATOR_LANGUAGES.forEach { language ->
-        val target = VoicePickerTarget(
-            speaker = "narrator",
-            title = if (language == TtsLanguage.CHINESE) {
-                stringResource(R.string.multivoice_narrator_zh)
-            } else {
-                stringResource(R.string.multivoice_narrator_en)
-            },
-            language = language,
-            gender = null,
-            narratorLanguage = language
-        )
-        VoiceRow(
-            title = target.title,
-            currentVoice = map.narratorFor(language).orEmpty(),
-            currentVoiceLabel = preservedVoiceLabel(map.narratorFor(language).orEmpty()),
-            locked = map.isLocked(BookVoiceMap.narratorKey(language)),
-            playing = playingVoice != null && playingVoice == map.narratorFor(language),
-            onOpenPicker = { picker = target },
-            onAudition = { audition("narrator", map.narratorFor(language).orEmpty()) },
-            onRelease = { releaseVoice(target) }
-        )
-    }
-
-    // 「角色」分区标题 + 尾部「添加角色」入口：SectionHeader 的 trailing 槽正是为此存在，
-    // 直接吃掉了原来手写的「标题 + weight(1f) + 按钮」三件套。
-    SectionHeader(
-        text = stringResource(R.string.multivoice_characters_section),
-        trailing = {
-            // 刻意保留 Material TextButton：这个槽位需要 accent 色的「图标 + 文字」小按钮，
-            // 且要贴着 SectionHeader 的 trailing 边缘。
-            // `LinguaIconTextButton` 已存在（`01461c0`），但它默认 `PAGE` 几何（48dp 最小高），
-            // 放进 trailing 会把 SectionHeader 整行撑高；若改用 `layout = INLINE` 则可行。
-            // 当前保留本地写法是因为改动未验证视觉基线——**不是组件缺能力**。
-            TextButton(
-                onClick = { addingCharacter = true },
-                colors = ButtonDefaults.textButtonColors(contentColor = t.colors.accent)
-            ) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = null,
-                    tint = t.colors.accent,
-                    modifier = Modifier.size(SmallIconSize)
-                )
-                Spacer(Modifier.width(InlineIconGap))
-                Text(stringResource(R.string.multivoice_add_character), style = t.typography.body)
+    Spacer(Modifier.height(t.spacing.l))
+    Text(stringResource(R.string.ui_book_roles), style = t.typography.body, fontWeight = FontWeight.Bold, color = t.colors.ink)
+    Spacer(Modifier.height(t.spacing.s))
+    if (characters.isEmpty()) {
+        Surface(color = t.colors.paperDeep, contentColor = t.colors.ink, shape = t.cardShape, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(t.spacing.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                Icon(Icons.Default.PersonOutline, null, tint = t.colors.accent)
+                Column {
+                    Text(stringResource(R.string.ui_book_characters_empty), style = t.typography.body, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.ui_book_characters_body), style = t.typography.caption, color = t.colors.inkSoft)
+                }
             }
         }
-    )
+    }
+    Button(onClick = { addingCharacter = true }, modifier = Modifier.fillMaxWidth().padding(top = t.spacing.s), shape = t.pillShape,
+        colors = ButtonDefaults.buttonColors(containerColor = t.colors.accent, contentColor = t.colors.onAccent)) {
+        Icon(Icons.Default.Add, null)
+        Spacer(Modifier.width(t.spacing.s))
+        Text(stringResource(R.string.multivoice_add_character))
+    }
     if (addingCharacter) {
         AddCharacterDialog(
             onConfirm = { name, gender ->
@@ -590,16 +552,6 @@ internal fun MultiVoiceSection(
             },
             onDismiss = { addingCharacter = false }
         )
-    }
-    if (characters.isEmpty()) {
-        if (settings.mode != TtsEngineMode.MIMO) {
-            Text(
-                stringResource(R.string.multivoice_no_characters),
-                style = t.typography.label,
-                color = t.colors.inkSoft
-            )
-        }
-        return
     }
     characters
         .sortedWith(compareByDescending<VoiceCharacter> { it.importanceRank }.thenBy { it.key })
@@ -634,6 +586,50 @@ internal fun MultiVoiceSection(
                 }
             )
         }
+    // 分区标题换成 SectionHeader：它的上下留白就是这一屏原本「区块间 12dp + 标题」的
+    // token 版（spacing.l / spacing.s），不再另外叠 Spacer。
+    Spacer(Modifier.height(t.spacing.l))
+    Text(stringResource(R.string.multivoice_narrator_section), style = t.typography.body, fontWeight = FontWeight.Bold, color = t.colors.ink)
+    MultiVoiceSupport.NARRATOR_LANGUAGES.forEach { language ->
+        val target = VoicePickerTarget(
+            speaker = "narrator",
+            title = if (language == TtsLanguage.CHINESE) {
+                stringResource(R.string.multivoice_narrator_zh)
+            } else {
+                stringResource(R.string.multivoice_narrator_en)
+            },
+            language = language,
+            gender = null,
+            narratorLanguage = language
+        )
+        VoiceRow(
+            title = target.title,
+            currentVoice = map.narratorFor(language).orEmpty(),
+            currentVoiceLabel = preservedVoiceLabel(map.narratorFor(language).orEmpty()),
+            locked = map.isLocked(BookVoiceMap.narratorKey(language)),
+            playing = playingVoice != null && playingVoice == map.narratorFor(language),
+            onOpenPicker = { picker = target },
+            onAudition = { audition("narrator", map.narratorFor(language).orEmpty()) },
+            onRelease = { releaseVoice(target) }
+        )
+    }
+
+    if (settings.mode == TtsEngineMode.MIMO) {
+        var customExpanded by remember { mutableStateOf(false) }
+        HorizontalDivider(color = t.colors.outline)
+        Row(Modifier.fillMaxWidth().clickable { customExpanded = !customExpanded }.padding(vertical = t.spacing.m), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.GraphicEq, null, tint = t.colors.accent)
+            Column(Modifier.weight(1f).padding(horizontal = t.spacing.s)) {
+                Text(stringResource(R.string.ui_book_custom), style = t.typography.body)
+                Text(stringResource(R.string.ui_book_custom_body), style = t.typography.caption, color = t.colors.inkSoft)
+            }
+            Icon(Icons.Default.ChevronRight, null, tint = t.colors.inkSoft)
+        }
+        if (customExpanded) {
+            MiMoCustomVoicesPanel(context, scope, { reloadToken++ }, { notify(it) }, playingVoice, { voice -> audition(voice.name, voice.id) })
+        }
+    }
+    if (characters.isNotEmpty()) {
     Spacer(Modifier.height(LabelGap))
     Text(
         stringResource(R.string.multivoice_lock_hint),
@@ -647,6 +643,8 @@ internal fun MultiVoiceSection(
         style = t.typography.label,
         color = t.colors.inkFaint
     )
+
+    }
 
     picker?.let { target ->
         val current = target.narratorLanguage?.let { map.narratorFor(it) }

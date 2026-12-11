@@ -1,5 +1,12 @@
 package com.linguareader.app.shelf
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -110,48 +117,24 @@ internal fun ShelfAiTranslationManageDialog(
  */
 @Composable
 internal fun ShelfTranslationChoiceDialog(
+    book: Book,
     onImportFile: () -> Unit,
     onAiGenerate: () -> Unit,
     onManualAi: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val t = LocalDesignTokens.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(onClick = onImportFile) {
-                Text(stringResource(R.string.shelf_translation_choice_import))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onAiGenerate) {
-                Text(stringResource(R.string.shelf_translation_choice_ai))
-            }
-        },
-        title = {
-            Text(
-                stringResource(R.string.shelf_translation_choice_title),
-                style = t.typography.title,
-                color = t.colors.ink
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(t.spacing.xs)) {
-                Text(
-                    stringResource(R.string.shelf_translation_choice_body),
-                    style = t.typography.body,
-                    color = t.colors.ink
-                )
-                // 第三条路：手动 AI 翻译——导出任务文件交给外部 agent，再把
-                // 结果文件导回来。不要求应用内配置 API Key。
-                TextButton(onClick = onManualAi) {
-                    Text(stringResource(R.string.shelf_translation_choice_manual))
-                }
-            }
-        },
-        containerColor = t.colors.cardSurface,
-        shape = t.cardShape
-    )
+    com.linguareader.app.components.LinguaSheet(onDismiss, contentArrangement = Arrangement.Top) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+            com.linguareader.app.BookPanelHeader(stringResource(R.string.ui_book_translation), onDismiss, Icons.Default.MenuBook)
+            Text(stringResource(R.string.ui_book_translation_add), style = t.typography.display)
+            Text(book.title, style = t.typography.title.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontWeight = androidx.compose.ui.text.font.FontWeight.Normal), color = t.colors.accent)
+            Text(stringResource(R.string.ui_book_translation_hint), style = t.typography.caption, color = t.colors.inkSoft)
+            com.linguareader.app.BookActionCard(Icons.Default.FolderOpen, R.string.ui_book_import, R.string.ui_book_import_body, R.string.ui_book_import_action, true, onImportFile)
+            com.linguareader.app.BookActionCard(Icons.Default.Language, R.string.ui_book_generate, R.string.ui_book_generate_body, R.string.ui_book_generate_action, false, onAiGenerate, R.string.ui_book_generate_notice)
+            com.linguareader.app.BookActionCard(Icons.Default.OpenInNew, R.string.ui_book_external, R.string.ui_book_external_body, R.string.ui_book_external_action, false, onManualAi)
+        }
+    }
 }
 
 /**

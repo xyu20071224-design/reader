@@ -1,6 +1,8 @@
 package com.linguareader.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.foundation.shape.CircleShape
+import com.linguareader.app.components.PrimaryButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,7 +71,8 @@ internal fun SyncDetailScreen(
     busy: Boolean,
     onRefresh: () -> Unit,
     onSyncNow: () -> Unit,
-    onDownloadCloudBook: (CloudBook) -> Unit
+    onDownloadCloudBook: (CloudBook) -> Unit,
+    onConfigureSync: () -> Unit = {}
 ) {
     val t = LocalDesignTokens.current
     val books = detail?.books.orEmpty()
@@ -76,16 +87,16 @@ internal fun SyncDetailScreen(
     ) {
         LazyColumn(
             Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(SyncRowGap),
+            verticalArrangement = Arrangement.Top,
             contentPadding = PaddingValues(top = t.spacing.s, bottom = t.spacing.xl)
         ) {
             // 1) 概览：三态计数 + 账号 + 服务器 + 上次同步；未登录/未启用时给引导文案。
             item("overview") {
-                SyncOverviewCard(detail = detail, settings = settings, lastSyncAt = lastSyncAt)
+                SyncOverviewCard(detail = detail, settings = settings, lastSyncAt = lastSyncAt, onConfigureSync = onConfigureSync)
             }
 
             // 2) 动作行：刷新（本地重建 + 拉云端列表）与立即同步；busy/loading 时禁用。
-            item("actions") {
+            if (settings.enabled || loading) item("actions") {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(t.spacing.s),
@@ -99,7 +110,7 @@ internal fun SyncDetailScreen(
                     SecondaryButton(
                         text = stringResource(R.string.sync_detail_sync_now),
                         onClick = onSyncNow,
-                        enabled = !busy
+                        enabled = !busy && settings.enabled
                     )
                     if (loading) {
                         CircularProgressIndicator(
@@ -119,7 +130,7 @@ internal fun SyncDetailScreen(
 
             // 3) 书籍段：阅读进度 + 书籍正文两个状态标记。
             item("books_header") {
-                SyncSectionTitle(stringResource(R.string.sync_detail_section_books))
+                SyncCountTitle(stringResource(R.string.sync_detail_section_books), stringResource(R.string.ui_resources_book_count, books.size))
             }
             if (books.isEmpty()) {
                 item("books_empty") {
@@ -133,23 +144,28 @@ internal fun SyncDetailScreen(
 
             // 4) 生词段：生词可能很多，走 LazyColumn items，不一次性铺开。
             item("words_header") {
-                SyncSectionTitle(stringResource(R.string.sync_detail_section_words))
+                SyncCountTitle(stringResource(R.string.sync_detail_section_words), stringResource(R.string.ui_resources_word_count, words.size))
             }
             if (words.isEmpty()) {
                 item("words_empty") {
                     SyncEmptyLine(stringResource(R.string.sync_detail_empty_words))
                 }
             } else {
-                items(words, key = { "word_" + it.wordId }) { word ->
-                    SyncWordRow(word)
+                itemsIndexed(words, key = { _, word -> "word_" + word.wordId }) { index, word ->
+                    SyncWordRow(word, index == 0, index == words.lastIndex)
                 }
             }
 
             // 5) 云端独有书籍：远端有完整正文、本机没有，点「下载」落到本地书库。
             item("remote_header") {
-                SyncSectionTitle(stringResource(R.string.sync_detail_section_remote_books))
+                Row(Modifier.fillMaxWidth().padding(top = t.spacing.m, bottom = t.spacing.s), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.sync_detail_section_remote_books), style = t.typography.body, color = t.colors.ink, modifier = Modifier.weight(1f))
+                    if (!settings.enabled) Text(stringResource(R.string.ui_sync_login_cloud), style = t.typography.caption, color = t.colors.inkSoft)
+                }
             }
-            if (remoteOnlyBooks.isEmpty()) {
+            if (!settings.enabled) {
+                // Login is required to inspect remote content.
+            } else if (remoteOnlyBooks.isEmpty()) {
                 item("remote_empty") {
                     SyncEmptyLine(stringResource(R.string.sync_cloud_empty))
                 }
@@ -173,24 +189,29 @@ internal fun SyncDetailScreen(
  * [R.string.sync_detail_not_logged_in] 引导——用户反馈「登录后没有界面」正是这一页要解决的。
  */
 @Composable
-private fun SyncOverviewCard(detail: SyncDetail?, settings: SyncSettings, lastSyncAt: Long) {
+private fun SyncOverviewCard(detail: SyncDetail?, settings: SyncSettings, lastSyncAt: Long, onConfigureSync: () -> Unit) {
     val t = LocalDesignTokens.current
     val lastSyncText = lastSyncText(lastSyncAt)
-    LinguaCard(modifier = Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().background(t.colors.paperDeep, t.cardShape).padding(t.spacing.m)) {
         Column(verticalArrangement = Arrangement.spacedBy(SyncCardInnerGap)) {
-            if (!settings.enabled || detail == null) {
-                Text(
-                    text = stringResource(R.string.sync_detail_not_logged_in),
-                    style = t.typography.body,
-                    color = t.colors.inkSoft
-                )
+            if (!settings.enabled) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                    Box(Modifier.background(t.colors.outline.copy(alpha = 0.45f), CircleShape).padding(t.spacing.s)) {
+                        Icon(Icons.Outlined.CloudUpload, null, tint = t.colors.accent, modifier = Modifier.size(24.dp))
+                    }
+                    Column {
+                        Text(stringResource(R.string.ui_sync_detail_signed_out), style = t.typography.body, fontWeight = FontWeight.SemiBold, color = t.colors.ink)
+                        Text(stringResource(R.string.ui_sync_local_hint), style = t.typography.caption, color = t.colors.inkSoft)
+                    }
+                }
+                PrimaryButton(stringResource(R.string.ui_sync_configure), onConfigureSync, modifier = Modifier.fillMaxWidth())
             } else {
                 Text(
                     text = stringResource(
                         R.string.sync_detail_summary,
-                        detail.summary.syncedCount,
-                        detail.summary.pendingCount,
-                        detail.summary.localOnlyCount
+                        detail?.summary?.syncedCount ?: 0,
+                        detail?.summary?.pendingCount ?: 0,
+                        detail?.summary?.localOnlyCount ?: 0
                     ),
                     style = t.typography.title,
                     fontWeight = FontWeight.SemiBold,
@@ -261,58 +282,39 @@ private fun SyncEmptyLine(text: String) {
 @Composable
 private fun SyncBookRow(book: SyncBookItem) {
     val t = LocalDesignTokens.current
-    LinguaCard(modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(SyncCardInnerGap)) {
-            Text(
-                text = book.title,
-                style = t.typography.body,
-                color = t.colors.ink,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(t.spacing.s),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SyncStateChip(
-                    label = stringResource(R.string.sync_detail_progress_label),
-                    state = book.progressState
-                )
-                SyncStateChip(
-                    label = stringResource(R.string.sync_detail_source_label),
-                    state = book.sourceState
-                )
+    LinguaCard(modifier = Modifier.fillMaxWidth().padding(bottom = SyncRowGap)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+            Box(Modifier.background(t.colors.paperDeep, t.smallShape).padding(t.spacing.s)) {
+                Icon(Icons.Outlined.MenuBook, null, tint = t.colors.accent)
             }
-            if (book.sourceState == SyncItemState.SYNCED && book.sourceSizeBytes > 0L) {
-                Text(
-                    text = formatStorageBytes(book.sourceSizeBytes),
-                    style = t.typography.label,
-                    color = t.colors.inkSoft
-                )
+            Column(Modifier.weight(1f)) {
+                Text(book.title, style = t.typography.title, color = t.colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.sync_detail_progress_label) + " · " + syncStateLabel(book.progressState),
+                    style = t.typography.caption, color = syncStateColor(book.progressState))
             }
         }
+        HorizontalDivider(color = t.colors.outline, modifier = Modifier.padding(vertical = t.spacing.s))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.sync_detail_source_label), style = t.typography.caption, color = t.colors.inkSoft, modifier = Modifier.weight(1f))
+            SyncStateChip(null, book.sourceState)
+        }
+        if (book.sourceState == SyncItemState.SYNCED && book.sourceSizeBytes > 0L)
+            Text(formatStorageBytes(book.sourceSizeBytes), style = t.typography.label, color = t.colors.inkSoft)
     }
 }
 
 /** 生词条目：headword + 状态标记。 */
 @Composable
-private fun SyncWordRow(word: SyncWordItem) {
+private fun SyncWordRow(word: SyncWordItem, first: Boolean, last: Boolean) {
     val t = LocalDesignTokens.current
-    LinguaCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SyncRowGap)
-        ) {
-            Text(
-                text = word.headword,
-                style = t.typography.body,
-                color = t.colors.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            SyncStateChip(label = null, state = word.state)
-        }
+    val shape = RoundedCornerShape(topStart = if (first) 12.dp else 0.dp, topEnd = if (first) 12.dp else 0.dp,
+        bottomStart = if (last) 12.dp else 0.dp, bottomEnd = if (last) 12.dp else 0.dp)
+    Row(Modifier.fillMaxWidth().background(t.colors.cardSurface, shape).border(t.hairline, t.colors.outline, shape)
+        .padding(horizontal = t.spacing.m, vertical = t.spacing.m),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+        Text(word.headword, style = t.typography.body, color = t.colors.ink, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        SyncStateChip(label = null, state = word.state)
     }
 }
 
@@ -404,3 +406,12 @@ private val SyncChipVPadding = 3.dp
 // 这两个是「元素尺寸」而不是间距，同理不进间距梯：
 // spinner 18dp（原 18；token 没有 spinner 尺寸档）、
 private val SyncSpinnerSize = 18.dp
+
+@Composable
+private fun SyncCountTitle(title: String, count: String) {
+    val t = LocalDesignTokens.current
+    Row(Modifier.fillMaxWidth().padding(top = t.spacing.m), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = t.typography.body, fontWeight = FontWeight.SemiBold, color = t.colors.ink, modifier = Modifier.weight(1f))
+        Text(count, style = t.typography.caption, color = t.colors.inkSoft)
+    }
+}

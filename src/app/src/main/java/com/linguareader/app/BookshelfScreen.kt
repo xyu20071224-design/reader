@@ -501,6 +501,14 @@ internal fun BookshelfScreen(
                             status = state.syncStatus,
                             lastSyncAt = state.lastSyncAt,
                             busy = state.syncBusy,
+                            onConfigureSync = {
+                                val syncIndex = settingsPath.indexOf(ShelfSettingsPage.Sync)
+                                if (syncIndex >= 0) {
+                                    settingsPath = ArrayList(settingsPath.take(syncIndex + 1))
+                                } else {
+                                    openSettingsPage(ShelfSettingsPage.Sync)
+                                }
+                            },
                             onRefresh = refreshDetailAndCloud,
                             onSyncNow = onSyncNow,
                             onDownloadCloudBook = onDownloadCloudBook
@@ -621,6 +629,7 @@ internal fun BookshelfScreen(
 
     translationChoiceCandidate?.let { book ->
         ShelfTranslationChoiceDialog(
+            book = book,
             onImportFile = {
                 translationChoiceCandidate = null
                 pendingTranslationBook = book

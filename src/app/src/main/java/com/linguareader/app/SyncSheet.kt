@@ -6,6 +6,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.linguareader.app.components.LinguaScaffold
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -97,7 +112,7 @@ internal fun SyncSheet(
         mutableStateOf(false)
     }
     // 无已保存值也无默认值 → 展开高级区提示手填；否则收起，日常只填用户名+密码。
-    var advanced by remember { mutableStateOf(initial.needsManualAddress) }
+    var advanced by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<ServerAddressError?>(null) }
 
     // 协议推导（task-6）：证书指纹非空 → 推 https（自签部署只需填指纹，不必手写完整 URL）；
@@ -132,15 +147,14 @@ internal fun SyncSheet(
         }
     }
 
-    LinguaSheet(
-        onDismiss = onDismiss,
-        title = stringResource(R.string.sync_title),
-        // 内容体自带显式 spacedBy（既有排布），关掉容器默认块间距，避免双倍叠加。
-        contentArrangement = Arrangement.Top
-    ) {
+    Dialog(onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+      LinguaScaffold(title = stringResource(R.string.sync_title), onBack = onDismiss) {
+        Column(Modifier.padding(horizontal = LocalDesignTokens.current.spacing.gutter).imePadding()) {
         SyncSheetContent(
             form = SyncSheetForm(
                 username = username,
+                enabled = settings.enabled,
                 password = password,
                 address = address,
                 fullUrl = fullUrl,
@@ -186,6 +200,8 @@ internal fun SyncSheet(
             onRefreshCloudBooks = onRefreshCloudBooks,
             onDownloadCloudBook = onDownloadCloudBook
         )
+        }
+      }
     }
 }
 
@@ -204,7 +220,8 @@ internal data class SyncSheetForm(
     val advanced: Boolean = false,
     val needsManualAddress: Boolean = false,
     val errorText: String? = null,
-    val claimLegacyData: Boolean? = null
+    val claimLegacyData: Boolean? = null,
+    val enabled: Boolean = false
 ) {
     /** 高级区非空时 compose 只认完整 URL，行内报错要落在真正出错的那个框上。 */
     val addressInvalid: Boolean get() = errorText != null && fullUrl.isBlank()
@@ -265,75 +282,43 @@ internal fun SyncSheetContent(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(SyncContentGap)
     ) {
+        Text(stringResource(if (form.enabled) R.string.ui_sync_enabled else R.string.ui_sync_signed_out),
+            style = t.typography.caption, color = t.colors.accent)
+        Text(stringResource(R.string.ui_sync_server), style = t.typography.body, fontWeight = FontWeight.SemiBold, color = t.colors.ink)
         OutlinedTextField(
-            value = form.username,
-            onValueChange = onUsernameChange,
-            label = { Text(stringResource(R.string.sync_username_label)) },
-            singleLine = true,
-            shape = t.smallShape,
-            colors = fieldColors,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = form.password,
-            onValueChange = onPasswordChange,
-            label = { Text(stringResource(R.string.sync_password_label)) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            shape = t.smallShape,
-            colors = fieldColors,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // 高级设置：服务器地址 + 完整 URL（HTTPS/反代）+ 证书指纹，默认收起并已预填。
-        LinguaTextButton(
-            text = stringResource(R.string.sync_advanced_toggle),
-            onClick = onToggleAdvanced
-        )
+            value = form.fullUrl.ifBlank { form.address },
+            onValueChange = { value ->
+                if (value.contains("://") || value.any { it.isLetter() }) {
+                    onFullUrlChange(value); onAddressChange("")
+                } else { onAddressChange(value); onFullUrlChange("") }
+            }, enabled = !busy,
+            label = { Text(stringResource(R.string.ui_sync_server_required)) },
+            placeholder = { Text(stringResource(R.string.ui_sync_server_placeholder)) },
+            singleLine = true, isError = form.errorText != null,
+            shape = t.smallShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+        if (form.needsManualAddress) Text(stringResource(R.string.ui_sync_no_default),
+            style = t.typography.caption, color = t.colors.inkSoft)
+        ResourceNavigationRow(stringResource(R.string.sync_advanced_toggle), onToggleAdvanced, Icons.Outlined.Security, subtitle = stringResource(R.string.ui_sync_advanced_hint))
         if (form.advanced) {
-            OutlinedTextField(
-                value = form.address,
-                onValueChange = onAddressChange,
-                label = { Text(stringResource(R.string.sync_server_label)) },
-                singleLine = true,
-                isError = form.addressInvalid,
-                shape = t.smallShape,
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = form.fullUrl,
-                onValueChange = onFullUrlChange,
-                label = { Text(stringResource(R.string.sync_full_url_label)) },
-                singleLine = true,
-                isError = form.fullUrlInvalid,
-                shape = t.smallShape,
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = form.fingerprint,
-                onValueChange = onFingerprintChange,
-                label = { Text(stringResource(R.string.sync_fingerprint_label)) },
-                shape = t.smallShape,
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth()
-            )
-            // task-6：填了指纹就自动按 https 推导，不必再去上面手写完整 URL。
-            Text(
-                text = stringResource(R.string.sync_https_fingerprint_hint),
-                style = t.typography.caption,
-                color = t.colors.inkSoft
-            )
-            if (form.needsManualAddress) {
-                // 没有内置默认服务器：明确告诉用户要在这里填地址（保留手填能力）。
-                Text(
-                    text = stringResource(R.string.sync_manual_server_hint),
-                    style = t.typography.caption,
-                    color = t.colors.inkSoft
-                )
-            }
+            OutlinedTextField(value = form.fingerprint, onValueChange = onFingerprintChange,
+                enabled = !busy, label = { Text(stringResource(R.string.sync_fingerprint_label)) },
+                shape = t.smallShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+            Text(stringResource(R.string.sync_https_fingerprint_hint), style = t.typography.caption,
+                color = t.colors.inkSoft)
         }
+        HorizontalDivider(color = t.colors.outline, modifier = Modifier.padding(vertical = t.spacing.s))
+        Text(stringResource(R.string.ui_sync_account), style = t.typography.body, fontWeight = FontWeight.SemiBold, color = t.colors.ink)
+        OutlinedTextField(value = form.username, onValueChange = onUsernameChange,
+            enabled = !busy, label = { Text(stringResource(R.string.sync_username_label)) },
+            singleLine = true, shape = t.smallShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+        var passwordVisible by remember { mutableStateOf(false) }
+        OutlinedTextField(value = form.password, onValueChange = onPasswordChange,
+            enabled = !busy, label = { Text(stringResource(R.string.sync_password_label)) }, singleLine = true,
+            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = { IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                Icon(if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    stringResource(if (passwordVisible) R.string.ui_sync_hide_password else R.string.ui_sync_show_password))
+            } }, shape = t.smallShape, colors = fieldColors, modifier = Modifier.fillMaxWidth())
 
         form.errorText?.let { message ->
             Text(
@@ -356,36 +341,24 @@ internal fun SyncSheetContent(
             }
         }
 
-        // 四个按钮排一行会在手机宽度下溢出（实机 dump 时「登出」跑到屏幕外），
-        // 因此拆成两行。两行内各自 spacedBy(spacing.s)。
-        Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
-            PrimaryButton(text = stringResource(R.string.sync_save), onClick = onSave, enabled = !busy)
-            PrimaryButton(text = stringResource(R.string.sync_login), onClick = onLogin, enabled = !busy)
+        PrimaryButton(stringResource(if (busy) R.string.ui_sync_working else R.string.ui_sync_login_enable),
+            onClick = onLogin, enabled = !busy && form.username.isNotBlank() && form.password.isNotBlank(),
+            modifier = Modifier.fillMaxWidth())
+        if (form.enabled) {
+            Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                SecondaryButton(stringResource(R.string.sync_now), onSyncNow, enabled = !busy)
+                LinguaTextButton(stringResource(R.string.sync_logout), onLogout, enabled = !busy)
+            }
         }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(t.spacing.s),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            PrimaryButton(text = stringResource(R.string.sync_now), onClick = onSyncNow, enabled = !busy)
-            LinguaTextButton(
-                text = stringResource(R.string.sync_logout),
-                onClick = onLogout,
-                enabled = !busy
-            )
-        }
-
-        // 二级界面入口：登录后一眼能看清「到底同步了什么」，不必只靠一行状态文案。
-        LinguaTextButton(
-            text = stringResource(R.string.sync_detail_entry),
-            onClick = onOpenDetail,
-            enabled = !busy
-        )
+        if (form.advanced) LinguaTextButton(stringResource(R.string.sync_save), onSave, enabled = !busy)
+        ResourceNavigationRow(stringResource(R.string.sync_detail_entry), onOpenDetail, Icons.Outlined.CloudUpload, enabled = !busy, subtitle = stringResource(R.string.ui_sync_detail_hint))
 
         if (status != null) {
             Spacer(Modifier.height(SyncTightGap))
             Text(text = status, style = t.typography.caption, color = t.colors.inkSoft)
         }
 
+        if (form.enabled) {
         // 云端书单：书籍正文（blob）按内容寻址存在服务端，这里列「远端有、本机没有」的书，
         // 点「下载」重跑导入器落到本地书库。没登录/没拉过显示引导文案。
         SectionHeader(text = stringResource(R.string.sync_cloud_books_title))
@@ -432,6 +405,7 @@ internal fun SyncSheetContent(
                     )
                 }
             }
+        }
         }
     }
 }

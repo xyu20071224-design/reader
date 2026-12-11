@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.linguareader.app.R
@@ -42,6 +43,7 @@ class ReaderLookupVocabularyTest {
         sentence: com.linguareader.app.ai.SentenceTranslationResult? = null,
         sentenceError: String? = null,
         changingVocabulary: Boolean = false,
+        onManageDictionary: (() -> Unit)? = null,
         onToggleSave: () -> Unit
     ) {
         compose.setContent {
@@ -51,6 +53,7 @@ class ReaderLookupVocabularyTest {
                 MaterialTheme {
                     ReaderLookupSheet(
                         lookup = lookup,
+                        onManageDictionary = onManageDictionary,
                         entry = entry,
                         relatedPhrase = null,
                         loading = loading,
@@ -85,6 +88,19 @@ class ReaderLookupVocabularyTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun moreOpensManagementWithoutChangingTheSelectedWord() {
+        var managed = 0
+        showLookup(onManageDictionary = { managed++ }) {}
+        val manage = context.getString(R.string.pack_manage_dictionary)
+        compose.onNodeWithText(manage).assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.review_more_options)).performClick()
+        compose.onNodeWithText(manage).assertIsDisplayed().performClick()
+        assertEquals(1, managed)
+        compose.onNodeWithText(manage).assertDoesNotExist()
+        compose.onNodeWithText(lookup.word).assertExists()
     }
 
     @Test fun dictionaryMeaningIsVisibleWithLongContextAndTranslation() {

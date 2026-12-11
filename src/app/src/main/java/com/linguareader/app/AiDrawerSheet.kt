@@ -1,5 +1,14 @@
 package com.linguareader.app
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.Eco
+import androidx.compose.ui.text.font.FontWeight
+import com.linguareader.app.components.SheetDivider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -64,7 +73,7 @@ internal fun TranslationSettingsSheet(
     onOpenOnlineAi: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    LinguaSheet(onDismiss = onDismiss, title = stringResource(R.string.settings_translation)) {
+    LinguaSheet(onDismiss = onDismiss, contentArrangement = Arrangement.Top) {
         AiTranslationSettingsBody(settings, onChange, settings.powerEnabled, onOpenOnlineAi)
     }
 }
@@ -88,6 +97,7 @@ internal fun AiTranslationSettingsBody(
     var activeId by remember(settings.activeProviderId) { mutableStateOf(settings.activeProviderId) }
     var editorDraft by remember { mutableStateOf<AiProviderProfile?>(null) }
     var editorIsNew by remember { mutableStateOf(false) }
+    var showProviders by remember { mutableStateOf(false) }
 
     // 保存后必须有明确反馈：此前点「保存」界面毫无变化，用户会以为没响应。
     // 抽屉是独立窗口（全局 Snackbar 会被它遮住），所以确认信息放在行内。
@@ -108,11 +118,7 @@ internal fun AiTranslationSettingsBody(
     // 用当前草稿（开关状态 + 服务商列表 + 生效项）构造完整 AiSettings 并写盘。
     // 编辑卡「保存」与底部「保存」都走这一处，保证退出重进后 Key 不丢。
     fun persistCurrent() {
-        val updated = settings.copy(
-            enabled = remoteEnabled,
-            providers = providers,
-            activeProviderId = activeId
-        ).withActiveMirrored()
+        val updated = translationSettingsForSave(settings, remoteEnabled, providers, activeId)
         onSave(updated)
         savedNotice = when {
             !enabled -> savedPowerOffText
@@ -122,116 +128,84 @@ internal fun AiTranslationSettingsBody(
         }
     }
 
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+    val active = providers.firstOrNull { it.id == activeId } ?: providers.firstOrNull()
+    val ready = enabled && remoteEnabled && active?.let {
+        it.baseUrl.isNotBlank() && it.apiKey.isNotBlank() && it.model.isNotBlank()
+    } == true
+    Column(Modifier.fillMaxWidth().heightIn(min = LocalConfiguration.current.screenHeightDp.dp * .60f).verticalScroll(rememberScrollState())) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.settings_translation), style = t.typography.title,
+                color = t.colors.ink, modifier = Modifier.weight(1f))
+            TextButton(onClick = { persistCurrent() }) { Text(stringResource(R.string.common_save), color = t.colors.accent) }
+        }
+        Spacer(Modifier.height(t.spacing.m))
+        Row(Modifier.fillMaxWidth().background(t.colors.paperDeep, RoundedCornerShape(14.dp))
+            .padding(t.spacing.m), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+            Icon(Icons.Default.Eco, contentDescription = null, tint = t.colors.accent,
+                modifier = Modifier.size(28.dp))
+            Column {
+                Text(stringResource(if (ready) R.string.ui_provider_online_status else R.string.ui_provider_local_status),
+                    style = t.typography.body, fontWeight = FontWeight.SemiBold, color = t.colors.ink)
+                Text(stringResource(when {
+                    !enabled -> R.string.ai_status_power_off
+                    ready -> R.string.ai_status_configured
+                    active != null -> R.string.ai_status_needs_setup
+                    else -> R.string.ui_provider_unconfigured
+                }),
+                    style = t.typography.caption, color = t.colors.inkSoft)
+            }
+        }
+        Spacer(Modifier.height(t.spacing.s))
         OnlineAiLink(enabled, onOpenOnlineAi)
-        // 「联网语境翻译」开关行。总开关关闭时这一行必须置灰不可点（迁移前是
-        // Switch(enabled = enabled)）；SettingRow 的 checked 槽不接受 enabled，
-        // 因此走 trailing 槽自己画 —— 行高与配色仍由 SettingRow 统一。
+        SheetDivider()
         SettingRow(
             title = stringResource(R.string.aidrawer_remote_title),
+            subtitle = stringResource(R.string.ui_provider_translation_hint),
             trailing = {
-                Switch(
-                    checked = remoteEnabled,
-                    onCheckedChange = { remoteEnabled = it },
-                    enabled = enabled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = t.colors.onAccent,
-                        checkedTrackColor = t.colors.accent,
-                        checkedBorderColor = t.colors.accent,
-                        uncheckedThumbColor = t.colors.inkSoft,
-                        uncheckedTrackColor = t.colors.paperDeep,
-                        uncheckedBorderColor = t.colors.outline
-                    )
-                )
+                Switch(checked = remoteEnabled, onCheckedChange = { remoteEnabled = it }, enabled = enabled,
+                    colors = SwitchDefaults.colors(checkedThumbColor = t.colors.onAccent,
+                        checkedTrackColor = t.colors.accent, checkedBorderColor = t.colors.accent,
+                        uncheckedThumbColor = t.colors.inkSoft, uncheckedTrackColor = t.colors.paperDeep,
+                        uncheckedBorderColor = t.colors.outline))
             }
         )
-        if (remoteEnabled) {
-            Spacer(Modifier.height(t.spacing.s))
-            val active = providers.firstOrNull { it.id == activeId } ?: providers.firstOrNull()
-            val summary = active?.let {
-                "${it.displayLabel.ifBlank { stringResource(R.string.aidrawer_provider_none_name) }} · ${it.model}"
-            } ?: stringResource(R.string.aidrawer_provider_empty)
-            Text(
-                text = stringResource(when {
-                    !enabled -> R.string.ai_status_power_off
-                    active != null && active.baseUrl.isNotBlank() &&
-                        active.apiKey.isNotBlank() && active.model.isNotBlank() -> R.string.ai_status_configured
-                    else -> R.string.ai_status_needs_setup
-                }),
-                style = t.typography.caption,
-                color = t.colors.inkSoft
-            )
-            ExpandableSettingsSection(
-                title = stringResource(R.string.ai_manage_providers),
-                summary = summary,
-                initiallyExpanded = providers.isEmpty()
-            ) {
-                ProviderSettingsBody(
-                    providers = providers,
-                    activeId = activeId,
-                    masterEnabled = enabled,
-                    onSelectActive = { activeId = it },
-                    onEdit = {
-                        editorDraft = it
-                        editorIsNew = false
-                    },
-                    onAdd = {
-                        editorDraft = AiProviderProfile(id = "")
-                        editorIsNew = true
-                    },
-                    onAddPreset = { preset ->
-                        // 官方预设：端点/协议/模型按目录预填，用户只需补 Key。
-                        editorDraft = AiProviderProfile(
-                            id = "",
-                            name = context.getString(preset.nameRes),
-                            baseUrl = preset.baseUrl,
-                            protocol = preset.protocol,
-                            model = preset.defaultModel
-                        )
-                        editorIsNew = true
-                    }
-                )
-            }
-            Spacer(Modifier.height(t.spacing.s))
-            Text(
-                text = stringResource(R.string.aidrawer_remote_on_hint),
-                style = t.typography.label,
-                color = t.colors.inkSoft
-            )
-        } else {
-            Spacer(Modifier.height(t.spacing.s))
-            Text(
-                text = stringResource(R.string.aidrawer_remote_off_hint),
-                style = t.typography.label,
-                color = t.colors.inkSoft
-            )
-        }
+        Spacer(Modifier.height(t.spacing.m))
+        PrimaryButton(
+            text = stringResource(if (providers.isEmpty()) R.string.aidrawer_provider_add else R.string.ai_manage_providers) + "  ›",
+            onClick = { showProviders = true }, modifier = Modifier.fillMaxWidth(), enabled = enabled
+        )
+        Spacer(Modifier.height(t.spacing.s))
+        Text(stringResource(R.string.aidrawer_remote_on_hint), style = t.typography.caption, color = t.colors.inkSoft)
+        Spacer(Modifier.height(t.spacing.m))
+        SheetDivider()
         ExpandableSettingsSection(title = stringResource(R.string.ai_translation_help)) {
-            Text(stringResource(R.string.ai_translation_help_body),
-                style = t.typography.caption, color = t.colors.inkSoft)
+            Text(stringResource(R.string.ai_translation_help_body), style = t.typography.caption, color = t.colors.inkSoft)
         }
-        Spacer(Modifier.height(t.spacing.l))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            savedNotice?.let {
-                Row(
-                    Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SavedNoticeIconGap)
-                ) {
-                    Icon(
-                        Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = t.colors.success,
-                        modifier = Modifier.size(SavedNoticeIconSize)
-                    )
-                    Text(
-                        text = it,
-                        style = t.typography.caption,
-                        color = t.colors.success
-                    )
+        savedNotice?.let {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SavedNoticeIconGap)) {
+                Icon(Icons.Default.CheckCircle, null, tint = t.colors.success, modifier = Modifier.size(SavedNoticeIconSize))
+                Text(it, style = t.typography.caption, color = t.colors.success)
+            }
+        }
+    }
+    if (showProviders) {
+        ProviderManagementPage(onDismiss = { showProviders = false }) {
+            ProviderSettingsBody(
+                providers = providers, activeId = activeId, masterEnabled = enabled,
+                onSelectActive = { activeId = it },
+                onEdit = { editorDraft = it; editorIsNew = false },
+                onAdd = { editorDraft = AiProviderProfile(id = ""); editorIsNew = true },
+                onAddPreset = { preset ->
+                    editorDraft = AiProviderProfile(id = "", name = context.getString(preset.nameRes),
+                        baseUrl = preset.baseUrl, protocol = preset.protocol, model = preset.defaultModel)
+                    editorIsNew = true
                 }
-            } ?: Spacer(Modifier.weight(1f))
-            PrimaryButton(text = stringResource(R.string.common_save), onClick = { persistCurrent() })
+            )
+            savedNotice?.let {
+                Spacer(Modifier.height(t.spacing.s))
+                Text(it, style = t.typography.caption, color = t.colors.success)
+            }
         }
     }
     editorDraft?.let { draft ->
@@ -259,12 +233,26 @@ internal fun AiTranslationSettingsBody(
                     providers = providers.filterNot { it.id == target.id }
                     if (activeId == target.id) activeId = providers.firstOrNull()?.id.orEmpty()
                     editorDraft = null
+                    persistCurrent()
                 }
             },
             onDismiss = { editorDraft = null }
         )
     }
 }
+
+internal fun translationSettingsForSave(
+    settings: AiSettings,
+    enabled: Boolean,
+    providers: List<AiProviderProfile>,
+    activeProviderId: String
+): AiSettings = settings.copy(
+    enabled = enabled,
+    providers = providers,
+    // Clearing the last profile must also clear the legacy secret, or load() migrates it back.
+    apiKey = if (providers.isEmpty()) "" else settings.apiKey,
+    activeProviderId = if (providers.isEmpty()) "" else activeProviderId
+).withActiveMirrored()
 
 // 「已保存」行内提示的图标尺寸与其与文字的间隙：16/6 都不是间距梯的档位
 // （4/8/16/24/32/48）。16 硬套到 24 会把整行行高撑起来，6 硬套到 8 会让图标与文字松脱。

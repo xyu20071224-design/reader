@@ -74,7 +74,7 @@ class ReaderAlternateDictionaryAcceptanceTest {
         }
         launch { scenario, vm ->
             scenario.onActivity { vm.closeBook() }
-            compose.onNodeWithText(context.getString(R.string.pack_discover)).performClick()
+            openInstalledPacks()
             clickTextVisible(context.getString(R.string.packs_set_active))
             compose.waitUntil(15_000) { repo.registry().activeDictionary == packId }
             screenshot("resource-center-koreader-active")
@@ -93,7 +93,7 @@ class ReaderAlternateDictionaryAcceptanceTest {
         check(repo.registry().byId(packId)?.version == "1.0.0")
         launch { scenario, vm ->
             scenario.onActivity { vm.closeBook() }
-            compose.onNodeWithText(context.getString(R.string.pack_discover)).performClick()
+            openInstalledPacks()
             clickTextVisible(context.getString(R.string.packs_uninstall))
             clickTextVisible(context.getString(R.string.packs_uninstall), last = true)
             compose.waitUntil(15_000) { repo.registry().byId(packId) == null }
@@ -130,7 +130,7 @@ class ReaderAlternateDictionaryAcceptanceTest {
                     val expectedSha = requireNotNull(arguments.getString("dictionaryExpectedSha256"))
                     val expectedBytes = requireNotNull(arguments.getString("dictionaryExpectedBytes")).toLong()
                     require(expectedSha.matches(Regex("[0-9a-f]{64}")) && expectedBytes > 0)
-                    clickTextVisible(context.getString(R.string.packs_remote_load))
+                    clickTextVisible(context.getString(R.string.ui_resources_fetch))
                     compose.waitUntil(60_000) { !vm.state.value.packs.remote.loading }
                     val remote = vm.state.value.packs.remote
                     assertNull("The real application catalog failed", remote.error)
@@ -373,6 +373,12 @@ class ReaderAlternateDictionaryAcceptanceTest {
         val roots = compose.onAllNodes(isRoot(), useUnmergedTree = true)
         roots.fetchSemanticsNodes().indices.joinToString("\n") { roots[it].printToString(maxDepth = 15) }
     }.getOrElse { "Diagnostic unavailable: ${it.message}" }
+
+    private fun openInstalledPacks() {
+        compose.onNodeWithText(context.getString(R.string.pack_discover)).performClick()
+        clickTextVisible(context.getString(R.string.ui_resources_more))
+        clickTextVisible(context.getString(R.string.ui_resources_manage))
+    }
 
     private fun clickVisibleTag(tag: String) {
         clickVisibleMatch(hasTestTag(tag), tag)

@@ -1,6 +1,10 @@
 package com.linguareader.app.shelf
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
@@ -46,12 +50,18 @@ internal fun ShelfRosterSheet(
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     // 外壳换成统一弹层 LinguaSheet（纸色 / 圆角 / 拖柄 / 底部留白一并统一）。
-    LinguaSheet(onDismiss = onDismiss, title = book.title, contentArrangement = Arrangement.Top) {
+    LinguaSheet(onDismiss = onDismiss, contentArrangement = Arrangement.Top) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .fillMaxHeight(0.7f)
                 .verticalScroll(rememberScrollState())
         ) {
+            val t = com.linguareader.app.skin.LocalDesignTokens.current
+            com.linguareader.app.BookPanelHeader(androidx.compose.ui.res.stringResource(com.linguareader.app.R.string.book_voice_settings), onDismiss, androidx.compose.material.icons.Icons.Default.Group)
+            androidx.compose.material3.Text(book.title, style = t.typography.title.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontWeight = androidx.compose.ui.text.font.FontWeight.Normal))
+            androidx.compose.foundation.layout.Spacer(Modifier.height(t.spacing.s))
+            androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(com.linguareader.app.R.string.ui_book_voices_hint), style = t.typography.caption, color = t.colors.inkSoft)
             MultiVoiceSection(
                 settings = voiceSettings,
                 preselectedBook = book,

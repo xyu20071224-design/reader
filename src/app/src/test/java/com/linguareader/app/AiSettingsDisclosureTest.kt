@@ -32,6 +32,43 @@ class AiSettingsDisclosureTest {
     private val first = AiProviderProfile("p1", "First provider", "https://first.example", "fixture-key", model = "model-one")
     private val second = AiProviderProfile("p2", "Second provider", "https://second.example", "second-key", model = "model-two")
 
+    @Test fun deletingLastProviderClearsLegacyKeyAndStaysDeletedAfterReload() {
+        val prefs = context.getSharedPreferences("ai_settings", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("api_key", "legacy-key")
+            .putString("base_url", first.baseUrl).putString("model", first.model).commit()
+        val store = AiSettingsStore(context)
+        val migrated = store.load()
+        assertEquals(AiProviderProfile.DEFAULT_ID, migrated.providers.single().id)
+        assertEquals("legacy-key", migrated.providers.single().apiKey)
+
+        val deleted = translationSettingsForSave(migrated, true, emptyList(), migrated.activeProviderId)
+        // Check before Keystore encryption: Robolectric cannot encrypt nonblank keys.
+        assertEquals("", deleted.apiKey)
+        assertEquals("", deleted.activeProviderId)
+        assertTrue(deleted.providers.isEmpty())
+        store.save(deleted)
+        repeat(2) {
+            val loaded = store.load()
+            assertTrue(loaded.providers.isEmpty())
+            assertEquals("", loaded.apiKey)
+            assertEquals("", loaded.activeProviderId)
+            assertFalse(loaded.remoteReady)
+            store.save(loaded)
+        }
+        assertFalse(prefs.contains("api_key"))
+        assertEquals("[]", prefs.getString("providers_v1", null))
+    }
+
+    @Test fun deletingActiveProviderMirrorsRemainingProviderInsteadOfLegacyKey() {
+        val original = AiSettings(enabled = true, providers = listOf(first, second),
+            activeProviderId = first.id).withActiveMirrored()
+        val remaining = translationSettingsForSave(original, true, listOf(second), second.id)
+        assertEquals(second.id, remaining.activeProviderId)
+        assertEquals(second.apiKey, remaining.apiKey)
+        assertEquals(second.baseUrl, remaining.baseUrl)
+        assertEquals(second.model, remaining.model)
+    }
+
     // Host the production form/state/actions in a bounded page; AlertDialog windows cannot idle in Robolectric.
     @Composable private fun Editor(initial: AiProviderProfile, isNew: Boolean,
         onSave: (AiProviderProfile) -> Unit) {
@@ -44,7 +81,7 @@ class AiSettingsDisclosureTest {
         }
     }
 
-    @Test fun providerSelectionSurvivesCollapseAndIsPersisted() {
+    @Test fun providerSelectionSurvivesFullScreenNavigationAndIsPersisted() {
         var settings by mutableStateOf(AiSettings(enabled = true, providers = listOf(first, second),
             activeProviderId = first.id).withActiveMirrored())
         val store = AiSettingsStore(context)
@@ -62,9 +99,10 @@ class AiSettingsDisclosureTest {
         toggle(R.string.ai_translation_help)
         node(R.string.ai_translation_help_body).assertExists()
         toggle(R.string.ai_translation_help)
-        toggle(R.string.ai_manage_providers)
+        compose.onNodeWithText(text(R.string.ai_manage_providers), substring = true)
+            .performScrollTo().performClick()
         compose.onNodeWithText(second.name).performScrollTo().performClick()
-        toggle(R.string.ai_manage_providers)
+        compose.onNodeWithContentDescription(text(R.string.common_cancel)).performClick()
         node(R.string.aidrawer_provider_add).assertDoesNotExist()
         node(R.string.common_save).performScrollTo().performClick()
         compose.runOnIdle {
@@ -134,7 +172,7 @@ class AiSettingsDisclosureTest {
         node(R.string.aidrawer_provider_local_key_hint).assertDoesNotExist()
     }
 
-    @Test fun firstSetupIsOpenButPowerOffKeepsOnlineControlsDisabled() {
+    @Test fun firstSetupKeepsOnlineControlsDisabledWhenPowerIsOff() {
         compose.setContent {
             provideLinguaTheme(SkinBuiltIns.light) {
                 Box(Modifier.fillMaxSize()) {
@@ -143,7 +181,7 @@ class AiSettingsDisclosureTest {
             }
         }
         node(R.string.ai_status_power_off).assertExists()
-        node(R.string.aidrawer_provider_add).assertIsNotEnabled()
+        compose.onNodeWithText(text(R.string.aidrawer_provider_add), substring = true).assertIsNotEnabled()
         compose.onNode(isToggleable()).assertIsNotEnabled()
     }
 }

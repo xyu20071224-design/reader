@@ -1,6 +1,29 @@
 package com.linguareader.app.reader
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +33,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import com.linguareader.app.components.ExpandableSettingsSection
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -22,11 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.linguareader.app.R
-import com.linguareader.app.ReaderThemePicker
 import com.linguareader.app.UiTags
 import com.linguareader.app.components.LinguaSheet
-import com.linguareader.app.components.LinguaTextButton
-import com.linguareader.app.components.SectionHeader
 import com.linguareader.app.components.SettingRow
 import com.linguareader.app.components.SheetDivider
 import com.linguareader.app.data.ReaderFont
@@ -82,9 +104,16 @@ internal fun ReaderSettingsSheet(
 ) {
     LinguaSheet(
         onDismiss = onDismiss,
-        title = stringResource(R.string.reader_settings_title),
         contentArrangement = Arrangement.Top
     ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.ui_reader_typography_title), modifier = Modifier.weight(1f),
+                style = LocalDesignTokens.current.typography.title, fontWeight = FontWeight.Bold)
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Default.Close, stringResource(R.string.common_cancel), tint = LocalDesignTokens.current.colors.inkSoft)
+            }
+        }
+        Spacer(Modifier.height(LocalDesignTokens.current.spacing.s))
         ReaderSettingsBody(
             preferences = preferences,
             reviewPace = reviewPace,
@@ -122,31 +151,33 @@ internal fun ReaderSettingsBody(
             .testTag(UiTags.READER_SETTINGS_SHEET)
     ) {
         ReaderTypographyControls(preferences, onChange, onSelectTheme)
+        ExpandableSettingsSection(title = stringResource(R.string.ui_reader_more_settings)) {
 
-        Spacer(Modifier.height(t.spacing.s))
-        SheetDivider()
-        // 整行（文字 + 右侧值/箭头）都是命中区：此前只有箭头按钮可点，
-        // 真机两次点文字均无反应。
-        SettingRow(
-            title = stringResource(R.string.review_pace_section),
-            onClick = onOpenReviewSettings,
-            trailing = {
-                Text(
-                    text = "${stringResource(reviewPace.labelRes.resolve())} ›",
-                    style = t.typography.caption,
-                    color = t.colors.accent
-                )
+            Spacer(Modifier.height(t.spacing.s))
+            SheetDivider()
+            // 整行（文字 + 右侧值/箭头）都是命中区：此前只有箭头按钮可点，
+            // 真机两次点文字均无反应。
+            SettingRow(
+                title = stringResource(R.string.review_pace_section),
+                onClick = onOpenReviewSettings,
+                trailing = {
+                    Text(
+                        text = "${stringResource(reviewPace.labelRes.resolve())} ›",
+                        style = t.typography.caption,
+                        color = t.colors.accent
+                    )
+                }
+            )
+            SettingRow(
+                title = stringResource(R.string.tts_settings_title),
+                onClick = onOpenListeningSettings,
+                trailing = {
+                    Text(text = "›", style = t.typography.caption, color = t.colors.accent)
+                }
+            )
+            if (onOpenBookVoices != null) {
+                SettingRow(title = stringResource(R.string.book_voice_settings), onClick = onOpenBookVoices)
             }
-        )
-        SettingRow(
-            title = stringResource(R.string.tts_settings_title),
-            onClick = onOpenListeningSettings,
-            trailing = {
-                Text(text = "›", style = t.typography.caption, color = t.colors.accent)
-            }
-        )
-        if (onOpenBookVoices != null) {
-            SettingRow(title = stringResource(R.string.book_voice_settings), onClick = onOpenBookVoices)
         }
     }
 }
@@ -164,78 +195,129 @@ internal fun ReaderTypographyControls(
     }
     var lineHeight by remember(preferences.lineHeight) { mutableFloatStateOf(preferences.lineHeight) }
 
-    Text(
-        text = stringResource(R.string.reader_font_size, fontSize.roundToInt()),
-        style = t.typography.caption,
-        color = t.colors.inkSoft
-    )
-    Spacer(Modifier.height(t.spacing.xs))
-    Slider(
-        value = fontSize,
-        onValueChange = {
-            fontSize = it
-            onChange(preferences.copy(fontPercent = it.roundToInt()))
-        },
-        valueRange = 80f..150f,
-        steps = 6,
-        colors = SliderDefaults.colors(
-            thumbColor = t.colors.accent,
-            activeTrackColor = t.colors.accent,
-            inactiveTrackColor = t.colors.paperDeep
-        )
-    )
-    Text(
-        text = stringResource(R.string.reader_line_height, "%.1f".format(lineHeight)),
-        style = t.typography.caption,
-        color = t.colors.inkSoft
-    )
-    Spacer(Modifier.height(t.spacing.xs))
-    Slider(
-        value = lineHeight,
-        onValueChange = {
-            lineHeight = it
-            onChange(preferences.copy(lineHeight = it))
-        },
-        valueRange = 1.2f..2.2f,
-        steps = 4,
-        colors = SliderDefaults.colors(
-            thumbColor = t.colors.accent,
-            activeTrackColor = t.colors.accent,
-            inactiveTrackColor = t.colors.paperDeep
-        )
-    )
-
-    SectionHeader(text = stringResource(R.string.reader_theme_label))
-    if (lantern?.appearance?.mode != null) {
-        SettingRow(
-            title = stringResource(R.string.appearance_lantern_reader_artwork),
-            subtitle = stringResource(R.string.appearance_lantern_library),
-            checked = lantern.appearance.readerArtwork,
-            onCheckedChange = lantern::showReaderArtwork
-        )
-    } else {
-        ReaderThemePicker(preferences.theme, onSelectTheme)
+    val previewColor = Color(android.graphics.Color.parseColor(preferences.theme.foreground))
+    val previewBackground = if (preferences.theme == ReaderTheme.PAPER) t.colors.paperDeep else Color(android.graphics.Color.parseColor(preferences.theme.background))
+    val nativeFamily = when (preferences.fontFamily) {
+        ReaderFont.SERIF -> "serif"
+        ReaderFont.SANS -> "sans-serif"
+        ReaderFont.MONO -> "monospace"
+        ReaderFont.CONDENSED -> "sans-serif-condensed"
+        ReaderFont.CURSIVE -> "cursive"
     }
-
-    SectionHeader(text = stringResource(R.string.reader_font_label))
-    // 五款字体横向可滚：窄屏放不下，滚动容器是内容体自己带的（不依赖外壳）。
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(t.spacing.xs)
-    ) {
-        ReaderFont.entries.forEach { font ->
-            val fontLabel = stringResource(font.labelRes.resolve())
-            val selected = font == preferences.fontFamily
-            // 选中标记「●」本来就在 reader_font_selected 这条文案里，
-            // 所以这里**不能**再加图标（会变成「● ✓ 字体」双标记）。
-            LinguaTextButton(
-                text = if (selected) {
-                    stringResource(R.string.reader_font_selected, fontLabel)
-                } else {
-                    fontLabel
-                },
-                onClick = { onChange(preferences.copy(fontFamily = font)) }
-            )
+    val previewFont = remember(nativeFamily) { FontFamily(android.graphics.Typeface.create(nativeFamily, android.graphics.Typeface.NORMAL)) }
+    Column(Modifier.fillMaxWidth().background(previewBackground, RoundedCornerShape(14.dp))
+        .padding(t.spacing.m)) {
+        Text(stringResource(R.string.ui_reader_preview_label), style = t.typography.label,
+            color = previewColor.copy(alpha = .65f))
+        Text(stringResource(R.string.ui_reader_preview_text), color = previewColor,
+            fontFamily = previewFont, fontSize = (16 * fontSize / 100).sp,
+            lineHeight = (16 * fontSize / 100 * lineHeight).sp)
+    }
+    Spacer(Modifier.height(t.spacing.m))
+    TypographyValueRow(stringResource(R.string.ui_reader_size_label), "${fontSize.roundToInt()}%")
+    ReaderTypographySlider(value = fontSize, onValueChange = {
+        fontSize = it
+        onChange(preferences.copy(fontPercent = it.roundToInt()))
+    }, valueRange = 80f..150f, steps = 6)
+    TypographyEndpoints("Aa", "Aa")
+    Spacer(Modifier.height(t.spacing.s))
+    TypographyValueRow(stringResource(R.string.ui_reader_line_label), "%.1f".format(lineHeight))
+    ReaderTypographySlider(value = lineHeight, onValueChange = {
+        lineHeight = it
+        onChange(preferences.copy(lineHeight = it))
+    }, valueRange = 1.2f..2.2f, steps = 4)
+    TypographyEndpoints(stringResource(R.string.ui_reader_tight), stringResource(R.string.ui_reader_loose))
+    Spacer(Modifier.height(t.spacing.s))
+    SheetDivider()
+    Spacer(Modifier.height(t.spacing.s))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.ui_reader_theme_label), style = t.typography.body,
+            fontWeight = FontWeight.SemiBold, color = t.colors.ink, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.ui_reader_all_books), style = t.typography.label, color = t.colors.inkSoft)
+    }
+    Spacer(Modifier.height(t.spacing.s))
+    if (lantern?.appearance?.mode != null) {
+        SettingRow(title = stringResource(R.string.appearance_lantern_reader_artwork),
+            subtitle = stringResource(R.string.appearance_lantern_library),
+            checked = lantern.appearance.readerArtwork, onCheckedChange = lantern::showReaderArtwork)
+    } else {
+        ReaderTheme.entries.chunked(5).forEach { themes ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                themes.forEach { theme ->
+                    val selected = theme == preferences.theme
+                    Column(Modifier.weight(1f).heightIn(min = 56.dp)
+                        .selectable(selected, role = Role.RadioButton, onClick = { onSelectTheme(theme) }),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(32.dp).background(Color(android.graphics.Color.parseColor(theme.background)), CircleShape)
+                            .border(if (selected) 2.dp else 1.dp,
+                                if (selected) t.colors.accent else t.colors.outline, CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            if (selected) Icon(Icons.Default.Check, null, Modifier.size(18.dp),
+                                tint = Color(android.graphics.Color.parseColor(theme.foreground)))
+                        }
+                        Text(stringResource(theme.labelRes.resolve()), style = t.typography.label,
+                            color = if (selected) t.colors.accent else t.colors.inkSoft,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
+                repeat(5 - themes.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
+    Spacer(Modifier.height(t.spacing.s))
+    Text(stringResource(R.string.reader_font_label), style = t.typography.body, fontWeight = FontWeight.SemiBold, color = t.colors.ink)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ReaderFont.entries.forEach { font ->
+            FilterChip(selected = font == preferences.fontFamily,
+                onClick = { onChange(preferences.copy(fontFamily = font)) },
+                label = { Text(stringResource(font.labelRes.resolve()), style = t.typography.caption) },
+                leadingIcon = if (font == preferences.fontFamily) {
+                    { Icon(Icons.Default.Check, null, Modifier.size(14.dp)) }
+                } else null,
+                shape = t.pillShape,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = t.colors.paper, labelColor = t.colors.accent,
+                    selectedContainerColor = t.colors.accentSoft, selectedLabelColor = t.colors.accentDeep,
+                    selectedLeadingIconColor = t.colors.accentDeep))
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = t.spacing.s), horizontalArrangement = Arrangement.Center) {
+        Text(stringResource(R.string.ui_reader_immediate), style = t.typography.caption, color = t.colors.inkSoft)
+    }
+}
+
+@Composable
+private fun TypographyValueRow(label: String, value: String) {
+    val t = LocalDesignTokens.current
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = t.typography.body, color = t.colors.ink)
+        Text(value, style = t.typography.body, fontWeight = FontWeight.SemiBold, color = t.colors.accent)
+    }
+}
+
+@Composable
+private fun TypographyEndpoints(start: String, end: String) {
+    val t = LocalDesignTokens.current
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(start, style = t.typography.label, color = t.colors.inkSoft)
+        Text(end, style = t.typography.label, color = t.colors.inkSoft)
+    }
+}
+/** Keep Material slider gestures, keyboard and TalkBack semantics with a quiet paper-style track. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReaderTypographySlider(value: Float, onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>, steps: Int) {
+    val t = LocalDesignTokens.current
+    Slider(value = value, onValueChange = onValueChange, valueRange = valueRange, steps = steps,
+        thumb = {
+            Box(Modifier.size(16.dp).background(t.colors.paper, CircleShape)
+                .border(2.dp, t.colors.accent, CircleShape))
+        },
+        track = { state ->
+            val fraction = ((state.value - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f)
+            Box(Modifier.fillMaxWidth().height(3.dp).background(t.colors.outline, CircleShape)) {
+                Box(Modifier.fillMaxWidth(fraction).height(3.dp).background(t.colors.accent, CircleShape))
+            }
+        })
 }

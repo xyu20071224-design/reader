@@ -332,7 +332,7 @@ private fun LinguaReaderApp(
     }
 
     packFocus?.let { focus ->
-        PackCenter(viewModel, state, focus, packBookId) {
+        PackCenter(viewModel, state, focus, packBookId, browseInitially = focus == PackFocus.ALL) {
             viewModel.dismissPackCenter()
             packFocus = null
         }

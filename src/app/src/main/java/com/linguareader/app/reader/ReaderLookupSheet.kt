@@ -1,5 +1,12 @@
 package com.linguareader.app.reader
 
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.linguareader.app.components.PrimaryButton
+import com.linguareader.app.components.SecondaryButton
+import com.linguareader.app.components.SheetDragHandle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -255,6 +262,9 @@ internal fun ReaderLookupSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = t.colors.paper,
+        contentColor = t.colors.ink,
+        shape = t.sheetShape,
+        dragHandle = { SheetDragHandle() },
         modifier = Modifier.testTag(UiTags.READER_LOOKUP_SHEET)
     ) {
         Column(
@@ -263,23 +273,34 @@ internal fun ReaderLookupSheet(
                 .padding(horizontal = t.spacing.l)
                 .padding(bottom = t.spacing.xl)
         ) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    lookup.word,
-                    style = t.typography.display,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (!entry?.phonetic.isNullOrBlank()) {
-                    Spacer(Modifier.width(t.spacing.s))
-                    Text(
-                        "/${entry?.phonetic}/",
-                        // 5-6：音标属次级文字，原 .58 在浅色最弱表面 3.91:1
-                        color = t.colors.inkSoft,
-                        modifier = Modifier.padding(bottom = t.spacing.xs)
-                    )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                    Text(lookup.word, fontFamily = FontFamily.Serif, style = t.typography.display,
+                        fontWeight = FontWeight.Bold, color = t.colors.ink)
+                    if (!entry?.phonetic.isNullOrBlank()) {
+                        Text("/${entry?.phonetic}/", style = t.typography.body, color = t.colors.inkSoft,
+                            modifier = Modifier.align(Alignment.Bottom))
+                    }
+                }
+                if (onManageDictionary != null) {
+                    var menuOpen by remember(lookup) { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Filled.MoreHoriz, stringResource(R.string.review_more_options),
+                                modifier = Modifier.background(t.colors.paperDeep, CircleShape).padding(t.spacing.xs),
+                                tint = t.colors.accent)
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
+                            containerColor = t.colors.cardSurface) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.pack_manage_dictionary)) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, null) },
+                                onClick = { menuOpen = false; onManageDictionary() }
+                            )
+                        }
+                    }
                 }
             }
-            onManageDictionary?.let { com.linguareader.app.components.LinguaTextButton(stringResource(R.string.pack_manage_dictionary), onClick = it) }
             // matchedPhrase 现在是跨模块（:shared）属性，Kotlin 不对其做智能转换，
             // 先捕获到局部量（语义与原来的 entry.matchedPhrase 完全一致）。
             val matchedPhrase = entry?.matchedPhrase
@@ -320,40 +341,43 @@ internal fun ReaderLookupSheet(
             if (isPhraseView || canShowWord) {
                 TextButton(onClick = onShowWord) { Text(stringResource(R.string.reader_back_to_word)) }
             }
-            if (entry != null && entry.inferredPartOfSpeech != PartOfSpeech.UNKNOWN) {
-                Text(
-                    stringResource(entry.inferredPartOfSpeech.labelRes.resolve()),
-                    style = t.typography.label,
-                    // 5-6：原 .56 在浅色最弱表面（cardSurface）仅 3.70:1，不足 4.5:1
-                    color = t.colors.inkSoft
-                )
-            }
-            // 收藏入口独立于词典结果；窄屏或大字体时按钮换行，避免被挤出面板。
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
-                TextButton(onClick = onSpeak) {
-                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(t.iconSize))
-                    Spacer(Modifier.width(t.spacing.xs))
-                    Text(stringResource(R.string.common_speak))
-                }
-                if (isSaved && showReviewEntry) {
-                    TextButton(onClick = onReviewSaved) {
-                        Icon(Icons.Filled.School, contentDescription = null, modifier = Modifier.size(t.iconSize))
-                        Spacer(Modifier.width(t.spacing.xs))
-                        Text(stringResource(R.string.common_review))
+            val senses = TranslationSensePresentation.rows(entry, translation?.wordAlignment)
+            val lead = senses.firstOrNull()
+            val definitions = entry?.definitions.orEmpty()
+            val leadPos = lead?.sense?.partOfSpeech?.takeUnless { it == PartOfSpeech.UNKNOWN }
+                ?: entry?.inferredPartOfSpeech?.takeUnless { it == PartOfSpeech.UNKNOWN }
+            Spacer(Modifier.height(t.spacing.s))
+            val senseLabel = stringResource(if (lead?.sense?.contextPreferred == true)
+                R.string.reader_current_context else R.string.lookup_dictionary_meaning)
+            Text(if (leadPos == null) senseLabel else stringResource(R.string.lookup_sense_with_pos,
+                senseLabel, stringResource(leadPos.labelRes.resolve())),
+                style = t.typography.label, color = t.colors.accent)
+            when {
+                loading -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = t.colors.accent)
+                lead != null -> {
+                    if (lead.supplemental) {
+                        Text(stringResource(R.string.reader_alignment_sense_source, lead.headword),
+                            style = t.typography.label, color = t.colors.accent)
                     }
+                    Text(lead.sense.text, style = t.typography.title, fontWeight = FontWeight.Bold,
+                        color = if (lead.aligned) t.colors.accent else t.colors.ink)
                 }
-                TextButton(onClick = onToggleSave, enabled = !loading && !changingVocabulary && lookup.word.isNotBlank()) {
-                    Icon(
-                        Icons.Filled.BookmarkAdd,
-                        contentDescription = null,
-                        modifier = Modifier.size(t.iconSize),
-                        tint = if (isSaved) t.colors.accent else t.colors.inkSoft
-                    )
-                    Spacer(Modifier.width(t.spacing.xs))
-                    Text(
-                        if (isSaved) stringResource(R.string.reader_remove_from_vocab)
-                        else stringResource(R.string.reader_add_to_vocab)
-                    )
+                definitions.isEmpty() -> Text(stringResource(
+                    if (entry == null) R.string.reader_word_not_found else R.string.reader_no_senses),
+                    style = t.typography.body, color = t.colors.inkSoft)
+            }
+            if (!loading && lead == null && definitions.isNotEmpty()) {
+                Text(definitions.take(2).joinToString("\n"), style = t.typography.body, color = t.colors.inkSoft)
+            }
+            Spacer(Modifier.height(t.spacing.m))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(t.spacing.s),
+                verticalArrangement = Arrangement.spacedBy(t.spacing.xs)) {
+                PrimaryButton(stringResource(R.string.common_speak), onSpeak, icon = Icons.AutoMirrored.Filled.VolumeUp)
+                SecondaryButton(stringResource(if (isSaved) R.string.reader_remove_from_vocab else R.string.reader_add_to_vocab),
+                    onToggleSave, enabled = !loading && !changingVocabulary && lookup.word.isNotBlank(),
+                    icon = if (isSaved) Icons.Filled.Check else Icons.Filled.BookmarkAdd)
+                if (isSaved && showReviewEntry) {
+                    TextButton(onClick = onReviewSaved) { Text(stringResource(R.string.common_review)) }
                 }
             }
             // 收藏/移出生词的行内反馈：弹层开着时全局 Snackbar 被盖住，只能画在面板里。
@@ -361,17 +385,52 @@ internal fun ReaderLookupSheet(
                 Spacer(Modifier.height(t.spacing.xs))
                 SettingsStatusText(saveStatus)
             }
-            // 点词先给出本地词典释义；AI 长解释和整句译文不能把基本释义挤出首屏。
-            Spacer(Modifier.height(t.spacing.m))
-            if (!loading) {
-                ReaderDictionarySourceLabel(dictionarySource ?: ReaderDictionarySource(
-                    null, stringResource(R.string.packs_dictionary_builtin_name),
-                    provenance = "ECDICT", license = "MIT License"
-                ))
+            val example = lookup.sentence.ifBlank { lookup.paragraph }
+            if (example.isNotBlank()) {
+                Spacer(Modifier.height(t.spacing.m))
+                SheetDivider()
+                Spacer(Modifier.height(t.spacing.m))
+                Text(stringResource(R.string.lookup_source_sentence), style = t.typography.label, color = t.colors.accent)
+                val excerpt = buildAnnotatedString {
+                    append(example)
+                    val start = lookup.sentenceOffset
+                    if (lookup.word.isNotBlank() && start >= 0 &&
+                        example.regionMatches(start, lookup.word, 0, lookup.word.length, ignoreCase = true)) {
+                        addStyle(SpanStyle(color = t.colors.accent, fontWeight = FontWeight.Bold,
+                            background = t.colors.accent.copy(alpha = .12f)), start, start + lookup.word.length)
+                    }
+                }
                 Spacer(Modifier.height(t.spacing.xs))
+                Text(excerpt, Modifier.fillMaxWidth().background(t.colors.paperDeep, t.cardShape).padding(t.spacing.m),
+                    style = t.typography.body, fontFamily = FontFamily.Serif)
+                if (onExplainSentence != null && lookup.sentence.isNotBlank()) {
+                    TextButton(onClick = onExplainSentence) { Text(stringResource(R.string.reader_explain_selection)) }
+                }
             }
-            ReaderDictionaryMeanings(entry, loading, translation)
+            if (!loading && senses.size > 1) {
+                Spacer(Modifier.height(t.spacing.m))
+                Text(stringResource(R.string.lookup_other_senses), style = t.typography.label, color = t.colors.inkSoft)
+                senses.drop(1).forEach { row ->
+                    if (row.supplemental) {
+                        Text(stringResource(R.string.reader_alignment_sense_source, row.headword),
+                            style = t.typography.label, color = t.colors.accent)
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = t.spacing.xs),
+                        horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                        if (row.sense.partOfSpeech != PartOfSpeech.UNKNOWN) {
+                            Text(stringResource(row.sense.partOfSpeech.labelRes.resolve()), style = t.typography.label,
+                                color = t.colors.inkSoft)
+                        }
+                        Text(row.sense.text, Modifier.weight(1f), style = t.typography.body,
+                            color = if (row.aligned) t.colors.accent else t.colors.ink,
+                            fontWeight = if (row.aligned) FontWeight.Bold else null)
+                    }
+                }
+            }
             if (!loading) {
+                if (lead != null && definitions.isNotEmpty()) {
+                    Text(definitions.take(2).joinToString("\n"), style = t.typography.body, color = t.colors.inkSoft)
+                }
                 TextButton(
                     onClick = onToggleAlternate,
                     modifier = Modifier.testTag("reader.lookup.alternate.toggle")
@@ -524,11 +583,6 @@ internal fun ReaderLookupSheet(
                     color = t.colors.inkSoft
                 )
             }
-            if (onExplainSentence != null && lookup.sentence.isNotBlank()) {
-                TextButton(onClick = onExplainSentence) {
-                    Text(stringResource(R.string.reader_explain_selection))
-                }
-            }
             if (sentenceTranslationReady || translation != null) {
                 Spacer(Modifier.height(t.spacing.m))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -664,18 +718,12 @@ internal fun ReaderLookupSheet(
                     color = t.colors.ink
                 )
             }
-            Spacer(Modifier.height(t.spacing.m))
-            Text(
-                stringResource(R.string.reader_current_context),
-                style = t.typography.label,
-                color = t.colors.accent
-            )
-            Spacer(Modifier.height(t.spacing.xs))
-            Text(
-                lookup.sentence.ifBlank { lookup.paragraph },
-                fontFamily = FontFamily.Serif,
-                lineHeight = t.typography.body.lineHeight
-            )
+            if (!loading) {
+                ReaderDictionarySourceLabel(dictionarySource ?: ReaderDictionarySource(
+                    null, stringResource(R.string.packs_dictionary_builtin_name),
+                    provenance = "ECDICT", license = "MIT License"
+                ))
+            }
 
         }
     }
