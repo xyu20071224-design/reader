@@ -4294,3 +4294,9 @@ Windows 完整 Android JVM 共 973 项，956 通过、15 失败、2 跳过。同
 - `:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 构建成功。已核对 Lint 报告，0 错误、126 警告。
 - 重启后系统无活动网络。从目录播放第 5 章，Android 音频流活跃，暂停、继续和跳句均有效。进入未缓存的第 6 章时播放器暂停，界面显示缺少离线音频。第 9 章三段音频自然连续播放，实测 6.938 秒，首句、第二句、末句和播毕状态均有记录。两项离线播放测试到合成端点的请求数均为 0。删除第 5 章后，第 8、9 章仍保留。
 - Windows 全量 `:shared:test` 共 1,093 项，1,070 通过、7 失败、16 跳过。4 项与符号链接权限及仓库内临时目录有关，另 3 项在启动 `python3` 时出错。相同环境下复查基线文件树，复现了前 4 项和 Python 启动错误；触发 Python 错误的用例随运行变化。功能提交的 [Linux 全量 JVM 检查](https://github.com/xyu20071224-design/reader/pull/15/checks) 通过。设备使用受控音频服务，本次未调用付费语音供应商。
+
+## 2026-12-11 词典 evening 查词排序
+
+共享查词层按句中词性对独立词头及词形候选排序。名词语境或无上下文时保留 evening。有进行时和动词搭配线索时，evening out the surface 的单词释义指向 even（使平坦）。保留短语优先及单词备选入口。
+
+Windows、JDK 17 下运行 ContextAnalyzerTest 和 DictionaryRepositoryTest，共 19 项全部通过。另使用 v2.3.5 发布的 koreader-en-zh@1.0.0 原包，通过桌面 SQLite 驱动和本次共享查词代码验证 5 次实际查询。F19 原句 the evening、Good evening 和空上下文均命中 evening；They are evening out the surface 命中 even，首义为动词；Bennet made no answer 命中 make。本次未执行 Android 真机界面验收。
