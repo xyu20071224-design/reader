@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,7 +34,11 @@ internal fun SavedChaptersPanel(
     cacheable: Boolean,
     play: (Int) -> Unit
 ) {
-    var selected by remember(book.id) { mutableStateOf(emptySet<Int>()) }
+    var selected by remember(book.id, book.addedAt) { mutableStateOf(emptySet<Int>()) }
+    val estimate by produceState<Long?>(null, listOf(downloads, book, selected, items, cacheable)) {
+        value = null
+        if (cacheable && selected.isNotEmpty()) value = downloads.estimate(book, selected)
+    }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -43,6 +48,7 @@ internal fun SavedChaptersPanel(
                 }) { Text("下载选中章节（${selected.size}）") }
                 Text("已占用 ${formatStorageBytes(items.values.sumOf { it.bytes })}")
             }
+            estimate?.takeIf { it > 0 }?.let { Text("预计新增约 ${formatStorageBytes(it)}") }
             if (!cacheable) Text("下载与重建需要已启用的在线语音服务。")
             book.chapters.forEachIndexed { index, chapter ->
                 val item = items[index]
@@ -59,6 +65,7 @@ internal fun SavedChaptersPanel(
                             SavedChapterStatus.QUEUED -> "排队中"
                             SavedChapterStatus.RUNNING -> "生成中"
                             SavedChapterStatus.PARTIAL -> "未完成"
+                            SavedChapterStatus.PAUSED_STORAGE -> "空间不足，已暂停"
                             SavedChapterStatus.READY -> "可离线播放"
                             SavedChapterStatus.FAILED -> "生成失败"
                             null -> "未下载"

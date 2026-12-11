@@ -4,6 +4,7 @@ import com.linguareader.shared.app.AppContext
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.tts.TtsCacheKey
+import com.linguareader.shared.tts.TtsChapter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -32,6 +33,7 @@ internal class DesktopChapterDownloads(
 ) {
     private val owner = library.profiles.dataDir
     private val prefs = context.prefs("cloud_tts")
+    private val storagePrefs = context.prefs("desktop_saved_tts")
     private val characters = DesktopCharacterVoices(owner)
     private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
     private val worker = workers.computeIfAbsent(owner.path) { Mutex() }
@@ -40,32 +42,83 @@ internal class DesktopChapterDownloads(
     val items = mutableItems.asStateFlow()
     private val mutableError = MutableStateFlow<String?>(null)
     val error = mutableError.asStateFlow()
+    private val mutableStorageError = MutableStateFlow<String?>(null)
+    val storageError = mutableStorageError.asStateFlow()
     private val jobs = linkedMapOf<SavedChapterKey, Job>()
     private val changing = mutableSetOf<SavedChapterKey>()
     private val retiring = mutableSetOf<Pair<String, Long>>()
+    private var recovered = false
+    private var storageBlocked = false
+    private var resumeFirst: SavedChapterKey? = null
 
     init {
+        store.limitBytes = storagePrefs.getString(StorageLimitKey)?.toLongOrNull()?.takeIf { it > 0 }
         scope.launch {
             try {
-                val recovered = worker.withLock { withContext(Dispatchers.IO) { store.inventory() } }
-                mutableItems.value = recovered.associateBy { it.key } + mutableItems.value
-                resumePending()
+                val inventory = worker.withLock { withContext(Dispatchers.IO) { store.recover() } }
+                mutableItems.value = inventory.associateBy { it.key } + mutableItems.value
+                storageBlocked = items.value.values.any { it.status == SavedChapterStatus.PAUSED_STORAGE }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 mutableError.value = "无法读取离线音频列表。"
+            }
+            recovered = true
+            resumePending()
+        }
+    }
+
+    suspend fun storage() = withContext(Dispatchers.IO) { store.storage() }
+
+    fun setStorageLimit(bytes: Long?) {
+        require(bytes == null || bytes > 0)
+        scope.launch {
+            mutableStorageError.value = null
+            try {
+                mutations.withLock {
+                    withContext(Dispatchers.IO) {
+                        storagePrefs.putString(StorageLimitKey, bytes?.toString().orEmpty())
+                        store.limitBytes = bytes
+                    }
+                }
+            } catch (failure: java.io.IOException) {
+                mutableStorageError.value = "无法保存容量上限。请检查磁盘空间。"
+            }
+        }
+    }
+
+    suspend fun estimate(book: Book, indices: Set<Int>): Long? {
+        val settings = DesktopCloudTtsSettings.fromPrefs(prefs)
+        if (indices.isEmpty() || !settings.cacheable || library.profiles.dataDir != owner) return null
+        val snapshot = items.value
+        return withContext(Dispatchers.IO) {
+            try {
+                store.estimate(indices.sorted().map { index ->
+                    val key = SavedChapterKey(book.id, index)
+                    val chapter = loadDesktopTtsChapter(book, index)
+                    ChapterEstimateSelection(
+                        key, chapter, book.addedAt, configuration(settings, voices(book, chapter, settings)),
+                        snapshot[key]?.rebuildId
+                    )
+                })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
             }
         }
     }
 
     fun resumePending() {
         val settings = DesktopCloudTtsSettings.fromPrefs(prefs)
-        if (!settings.cacheable || library.profiles.dataDir != owner) return
-        for (item in items.value.values) {
-            if (item.status == SavedChapterStatus.QUEUED && item.key !in changing && item.key !in jobs &&
-                (item.key.bookId to item.addedAt) !in retiring) {
-                start(item, settings)
-            }
+        if (!recovered || storageBlocked || jobs.isNotEmpty() || !settings.cacheable ||
+            library.profiles.dataDir != owner) return
+        val next = items.value.values.asSequence().filter {
+            it.status == SavedChapterStatus.QUEUED && it.key !in changing && (it.key.bookId to it.addedAt) !in retiring
+        }.minWithOrNull(compareBy<SavedChapterItem> { it.key != resumeFirst }.thenBy { it.key.index })
+        if (next != null) {
+            if (next.key == resumeFirst) resumeFirst = null
+            start(next, settings)
         }
     }
 
@@ -89,8 +142,14 @@ internal class DesktopChapterDownloads(
                             store.writeRequest(item)
                         }
                         put(item)
+                        if (old?.status == SavedChapterStatus.PAUSED_STORAGE) {
+                            resumeFirst = key
+                            storageBlocked = false
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
+                    } catch (paused: SavedChapterStoragePause) {
+                        mutableError.value = paused.message
                     } catch (_: Exception) {
                         mutableError.value = "无法保存本章的下载任务。"
                     } finally {
@@ -115,6 +174,7 @@ internal class DesktopChapterDownloads(
     fun delete(key: SavedChapterKey) = change(key) {
         withContext(Dispatchers.IO) { store.delete(key) }
         mutableItems.value -= key
+        resumeAfterClearingPause()
     }
 
     private fun change(key: SavedChapterKey, action: suspend () -> Unit) {
@@ -146,32 +206,31 @@ internal class DesktopChapterDownloads(
         queued.forEach { it.cancel() }
         queued.forEach { it.join() }
         mutableItems.value = items.value.filterValues { !belongsToBook(it) }
+        resumeAfterClearingPause()
     }
 
     fun close() = scope.cancel()
+
+    private fun resumeAfterClearingPause() {
+        if (storageBlocked && items.value.values.none { it.status == SavedChapterStatus.PAUSED_STORAGE }) {
+            storageBlocked = false
+            resumePending()
+        }
+    }
 
     private fun start(item: SavedChapterItem, settings: DesktopCloudTtsSettings) {
         val key = item.key
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 worker.withLock {
-                    if (owner != library.profiles.dataDir) return@withLock
+                    if (storageBlocked || owner != library.profiles.dataDir) return@withLock
                     put(item.copy(status = SavedChapterStatus.RUNNING))
                     try {
                         val book = library.loadBooks().firstOrNull { it.id == key.bookId && it.addedAt == item.addedAt }
                             ?: throw SavedChapterFailure("书籍已经移除或重新导入。")
                         val chapter = loadDesktopTtsChapter(book, key.index)
-                        val voices = chapter.utterances.map { it.speaker }.distinct().associateWith {
-                            characters.voiceForSpeaker(book.id, it, settings.provider)
-                        }
-                        val configuration = TtsCacheKey.sha256Hex(buildString {
-                            append(settings.profileIdentity())
-                            voices.toSortedMap().forEach { (speaker, value) ->
-                                val voice = value.orEmpty()
-                                append(':').append(speaker.length).append(':').append(speaker)
-                                append(':').append(voice.length).append(':').append(voice)
-                            }
-                        })
+                        val voices = voices(book, chapter, settings)
+                        val configuration = configuration(settings, voices)
                         val ready = store.generate(book, chapter, configuration, item.rebuildId,
                             synthesize = { part ->
                                 if (library.profiles.dataDir != owner) throw CancellationException("Library profile changed")
@@ -188,10 +247,16 @@ internal class DesktopChapterDownloads(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
-                        val reason = (failure as? SavedChapterFailure)?.message ?: "生成未完成，可重试本章。"
+                        val paused = failure is SavedChapterStoragePause
+                        if (paused) storageBlocked = true
+                        val status = if (paused) SavedChapterStatus.PAUSED_STORAGE else SavedChapterStatus.FAILED
+                        val reason = when (failure) {
+                            is SavedChapterFailure, is SavedChapterStoragePause -> failure.message
+                            else -> "生成未完成，可重试本章。"
+                        }
                         val failed = withContext(Dispatchers.IO) {
                             val previous = runCatching { store.item(key) }.getOrNull() ?: item
-                            val failedItem = previous.copy(status = SavedChapterStatus.FAILED, error = reason)
+                            val failedItem = previous.copy(status = status, error = reason)
                             try {
                                 store.writeRequest(failedItem)
                             } catch (_: java.io.IOException) {
@@ -204,6 +269,7 @@ internal class DesktopChapterDownloads(
                 }
             } finally {
                 jobs.remove(key)
+                resumePending()
             }
         }
         jobs[key] = job
@@ -213,6 +279,24 @@ internal class DesktopChapterDownloads(
     private fun put(item: SavedChapterItem) {
         mutableItems.value += item.key to item
     }
+
+    private fun voices(
+        book: Book,
+        chapter: TtsChapter,
+        settings: DesktopCloudTtsSettings
+    ) = chapter.utterances.map { it.speaker }.distinct().associateWith {
+        characters.voiceForSpeaker(book.id, it, settings.provider)
+    }
+
+    private fun configuration(settings: DesktopCloudTtsSettings, voices: Map<String, String?>) =
+        TtsCacheKey.sha256Hex(buildString {
+            append(settings.profileIdentity())
+            voices.toSortedMap().forEach { (speaker, value) ->
+                val voice = value.orEmpty()
+                append(':').append(speaker.length).append(':').append(speaker)
+                append(':').append(voice.length).append(':').append(voice)
+            }
+        })
 
     private suspend fun render(settings: DesktopCloudTtsSettings, text: String, voice: String?): ByteArray =
         suspendCancellableCoroutine { result ->
@@ -229,6 +313,7 @@ internal class DesktopChapterDownloads(
         }
 
     private companion object {
+        const val StorageLimitKey = "limit_bytes"
         val workers = ConcurrentHashMap<String, Mutex>()
     }
 }

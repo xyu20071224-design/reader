@@ -20,7 +20,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import javax.sound.sampled.AudioSystem
 
-internal enum class SavedChapterStatus { QUEUED, RUNNING, PARTIAL, READY, FAILED }
+internal enum class SavedChapterStatus { QUEUED, RUNNING, PARTIAL, PAUSED_STORAGE, READY, FAILED }
 
 internal data class SavedChapterKey(val bookId: String, val index: Int)
 
@@ -37,8 +37,69 @@ internal data class SavedChapterItem(
 )
 
 /** A pending plan is resumable. The completed plan remains available during a rebuild. */
-internal class DesktopSavedChapters(profileDirectory: File) : BookScopedStore {
+internal class DesktopSavedChapters(
+    profileDirectory: File,
+    private val usableBytes: (File) -> Long = { Files.getFileStore(it.toPath()).usableSpace },
+    private val writeBytes: (File, ByteArray) -> Unit = { file, bytes -> file.writeBytes(bytes) }
+) : BookScopedStore {
     private val root = File(profileDirectory.canonicalFile, "desktop-saved-tts")
+    private val writes = Any()
+    @Volatile var limitBytes: Long? = null
+
+    fun storage() = synchronized(writes) {
+        var saved = 0L
+        var unfinished = 0L
+        var temporary = 0L
+        for (chapter in chapterDirectories()) {
+            val active = readPlan(chapter, ACTIVE)
+            for (entry in chapterFiles(chapter)) {
+                val bytes = entry.length()
+                when {
+                    isTemporary(entry) -> temporary += bytes
+                    entry.name == ACTIVE || (entry.extension == "audio" && active != null &&
+                        entry.name.startsWith("${active.id}-")) -> saved += bytes
+                    else -> unfinished += bytes
+                }
+            }
+        }
+        ChapterStorage(saved, unfinished, temporary, limitBytes, availableBytes())
+    }
+
+    fun recover() = synchronized(writes) {
+        for (chapter in chapterDirectories()) {
+            val live = setOfNotNull(readPlan(chapter, ACTIVE)?.id, readPlan(chapter, DRAFT)?.id)
+            if (live.isEmpty()) children(chapter).filter(::isTemporary).forEach { it.delete() }
+            else prune(chapter, live)
+        }
+        inventory()
+    }
+
+    fun estimate(selections: List<ChapterEstimateSelection>): Long? {
+        if (selections.isEmpty()) return null
+        val samples = mutableMapOf<String, Pair<Long, Int>>()
+        for (directory in chapterDirectories()) {
+            val plans = listOfNotNull(readPlan(directory, ACTIVE), readPlan(directory, DRAFT)).distinctBy { it.id }
+            for (plan in plans) {
+                val configuration = plan.voice
+                if (selections.none { it.configuration == configuration }) continue
+                val (bytes, count) = samples[configuration] ?: (0L to 0)
+                val files = children(directory).filter { it.extension == "audio" &&
+                    it.name.startsWith("${plan.id}-") && audioExists(it) }
+                samples[configuration] = (bytes + files.sumOf { it.length() }) to (count + files.size)
+            }
+        }
+        return selections.sumOf { (key, chapter, addedAt, configuration, rebuildId) ->
+            val directory = directory(key)
+            val plan = (readPlan(directory, DRAFT) ?: readPlan(directory, ACTIVE))?.takeIf {
+                (rebuildId == null || rebuildId == it.id) && it.voice == configuration &&
+                    it.addedAt == addedAt && it.content == contentKey(chapter) && it.total == chapter.utterances.size
+            }
+            val remaining = chapter.utterances.size - (plan?.let { completedParts(directory, it, verify = false) } ?: 0)
+            if (remaining == 0) return@sumOf 0L
+            val (bytes, count) = samples[configuration]?.takeIf { it.second > 0 } ?: return null
+            (bytes.toDouble() / count * remaining).toLong()
+        }
+    }
 
     private data class Plan(val id: String, val addedAt: Long, val content: String, val voice: String, val total: Int) {
         fun json() = JSONObject().put("pipeline", TtsPipelineContract.VERSION).put("id", id)
@@ -81,7 +142,7 @@ internal class DesktopSavedChapters(profileDirectory: File) : BookScopedStore {
         val requested = SavedChapterStatus.entries.firstOrNull { it.name == request?.optString("status") }
         val rebuildId = request?.optString("rebuildId")?.takeIf(::isPlanId)
         val status = when {
-            playable && draft == null && rebuildId == null -> SavedChapterStatus.READY
+            playable && draft == null && (rebuildId == null || rebuildId == active?.id) -> SavedChapterStatus.READY
             requested == SavedChapterStatus.RUNNING -> SavedChapterStatus.QUEUED
             requested != null && requested != SavedChapterStatus.READY -> requested
             else -> SavedChapterStatus.PARTIAL
@@ -91,12 +152,13 @@ internal class DesktopSavedChapters(profileDirectory: File) : BookScopedStore {
             rebuildId, request?.optString("error")?.takeIf(String::isNotBlank))
     }
 
-    fun writeRequest(item: SavedChapterItem) {
-        val dir = createDirectory(directory(item.key))
+    fun writeRequest(item: SavedChapterItem) = synchronized(writes) {
+        val dir = storageWrite { createDirectory(directory(item.key)) }
         val json = JSONObject().put("addedAt", item.addedAt).put("status", item.status.name)
         item.rebuildId?.let { json.put("rebuildId", it) }
         item.error?.let { json.put("error", it) }
-        atomicWrite(File(dir, REQUEST), json.toString().toByteArray())
+        // Request state must remain writable when the user budget prevents new audio.
+        atomicWrite(File(dir, REQUEST), json.toString().toByteArray(), checkLimit = item.status == SavedChapterStatus.QUEUED)
     }
 
     suspend fun generate(
@@ -108,7 +170,7 @@ internal class DesktopSavedChapters(profileDirectory: File) : BookScopedStore {
         onDraft: (SavedChapterItem) -> Unit
     ): SavedChapterItem = withContext(Dispatchers.IO) {
         val key = SavedChapterKey(book.id, chapter.chapterIndex)
-        val directory = createDirectory(directory(key))
+        val directory = synchronized(writes) { storageWrite { createDirectory(directory(key)) } }
         val parts = chapter.utterances
         if (parts.isEmpty()) throw SavedChapterFailure("本章没有可朗读的文字。")
         val content = contentKey(chapter)
@@ -125,9 +187,11 @@ internal class DesktopSavedChapters(profileDirectory: File) : BookScopedStore {
             ?: Plan(freshId ?: UUID.randomUUID().toString(), book.addedAt, content, configuration, parts.size)
 
         currentCoroutineContext().ensureActive()
-        atomicWrite(File(directory, DRAFT), plan.json().toString().toByteArray())
-        writeRequest(SavedChapterItem(key, book.addedAt, SavedChapterStatus.RUNNING))
-        prune(directory, setOfNotNull(plan.id, active?.id))
+        synchronized(writes) {
+            if (plan != draft) atomicWrite(File(directory, DRAFT), plan.json().toString().toByteArray())
+            writeRequest(SavedChapterItem(key, book.addedAt, SavedChapterStatus.RUNNING, rebuildId = rebuildId))
+            prune(directory, setOfNotNull(plan.id, active?.id))
+        }
         var done = (0 until plan.total).count { readAudio(plan.part(directory, it)) != null }
         val info = requireNotNull(item(key)).copy(status = SavedChapterStatus.RUNNING, done = done)
         onDraft(info)
@@ -147,12 +211,14 @@ internal class DesktopSavedChapters(profileDirectory: File) : BookScopedStore {
             }
         }
         currentCoroutineContext().ensureActive()
-        replaceFileAtomically(File(directory, DRAFT), File(directory, ACTIVE))
-        prune(directory, setOf(plan.id))
+        synchronized(writes) {
+            storageWrite { replaceFileAtomically(File(directory, DRAFT), File(directory, ACTIVE)) }
+            prune(directory, setOf(plan.id))
+        }
         requireNotNull(item(key)).copy(status = SavedChapterStatus.READY, error = null)
     }
 
-    fun delete(key: SavedChapterKey) {
+    fun delete(key: SavedChapterKey): Unit = synchronized(writes) {
         val dir = existing(directory(key)) ?: return
         for (entry in children(dir)) {
             if (!entry.isFile) throw IOException("Unexpected entry in saved chapter")
@@ -227,7 +293,7 @@ internal class DesktopSavedChapters(profileDirectory: File) : BookScopedStore {
     private fun prune(directory: File, keep: Set<String>) {
         children(directory).filter {
             (it.extension == "audio" && it.name.substringBeforeLast('-') !in keep) ||
-                (it.extension == "tmp" && it.name.startsWith(".saving-"))
+                isTemporary(it)
         }
             .forEach { it.delete() }
     }
@@ -250,14 +316,50 @@ internal class DesktopSavedChapters(profileDirectory: File) : BookScopedStore {
         return directory
     }
 
-    private fun atomicWrite(target: File, contents: ByteArray) {
-        val temp = File.createTempFile(".saving-", ".tmp", target.parentFile)
-        try {
-            temp.writeBytes(contents)
-            replaceFileAtomically(temp, target)
-        } finally {
-            temp.delete()
+    private fun isTemporary(file: File) = file.extension == "tmp" && file.name.startsWith(".saving-")
+
+    private fun chapterDirectories() = children(root).flatMap { children(it) }.filter { it.isDirectory }
+
+    private fun chapterFiles(directory: File) = children(directory).filter {
+        Files.isRegularFile(it.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    }
+
+    private fun availableBytes(): Long {
+        var path = root
+        while (existing(path) == null) path = path.parentFile
+        return usableBytes(path)
+    }
+
+    private fun atomicWrite(target: File, contents: ByteArray, checkLimit: Boolean = true) = synchronized(writes) {
+        storageWrite {
+            val limit = limitBytes
+            if (checkLimit && limit != null) {
+                val used = chapterDirectories().sumOf { chapter ->
+                    chapterFiles(chapter).sumOf { it.length() }
+                }
+                if (contents.size > limit - used) {
+                    throw SavedChapterStoragePause("离线音频已达到容量上限。请提高上限或删除离线音频后续传。")
+                }
+            }
+            if (contents.size > availableBytes()) {
+                throw SavedChapterStoragePause("磁盘空间不足。请释放空间后续传。")
+            }
+            val temp = File.createTempFile(".saving-", ".tmp", target.parentFile)
+            try {
+                writeBytes(temp, contents)
+                replaceFileAtomically(temp, target)
+            } finally {
+                temp.delete()
+            }
         }
+    }
+
+    private inline fun <T> storageWrite(write: () -> T): T = try {
+        write()
+    } catch (paused: SavedChapterStoragePause) {
+        throw paused
+    } catch (failure: IOException) {
+        throw SavedChapterStoragePause("无法写入离线音频。请释放空间并检查磁盘可写后续传。", failure)
     }
 
     private companion object {
@@ -269,6 +371,25 @@ internal class DesktopSavedChapters(profileDirectory: File) : BookScopedStore {
 }
 
 internal class SavedChapterFailure(message: String) : IOException(message)
+internal class SavedChapterStoragePause(message: String, cause: IOException? = null) : IOException(message, cause)
+
+internal data class ChapterStorage(
+    val savedBytes: Long,
+    val unfinishedBytes: Long,
+    val temporaryBytes: Long,
+    val limitBytes: Long?,
+    val availableBytes: Long
+) {
+    val usedBytes get() = savedBytes + unfinishedBytes + temporaryBytes
+}
+
+internal data class ChapterEstimateSelection(
+    val key: SavedChapterKey,
+    val chapter: TtsChapter,
+    val addedAt: Long,
+    val configuration: String,
+    val rebuildId: String?
+)
 
 private fun hasReadableAudio(bytes: ByteArray) = runCatching {
     AudioSystem.getAudioInputStream(ByteArrayInputStream(bytes)).use { input ->
