@@ -96,4 +96,3 @@ object ReviewedCorpusArchive {
         it in 'a'..'z' || it in '0'..'9' || it in '\u4E00'..'\u9FFF'
     }
 }
-

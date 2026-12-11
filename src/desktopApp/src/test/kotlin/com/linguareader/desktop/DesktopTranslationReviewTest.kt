@@ -97,4 +97,3 @@ class DesktopTranslationReviewTest {
         fun restart() = DesktopTranslationService(context, library, InMemorySecretStore())
     }
 }
-

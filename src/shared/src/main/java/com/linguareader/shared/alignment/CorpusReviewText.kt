@@ -74,4 +74,3 @@ fun corpusTextDigest(chapters: List<AlignmentChapter>): String {
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
-
