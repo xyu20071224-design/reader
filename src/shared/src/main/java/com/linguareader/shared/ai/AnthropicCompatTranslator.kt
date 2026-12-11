@@ -1,10 +1,7 @@
 package com.linguareader.shared.ai
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.net.URL
 
 /**
@@ -28,23 +25,22 @@ class AnthropicCompatTranslator(
         jsonMode: Boolean,
         readTimeoutMs: Int,
         maxTokens: Int?
-    ): JSONObject = withContext(Dispatchers.IO) {
+    ): JSONObject {
         val first = runCatching { request(system, user, readTimeoutMs, maxTokens) }
-        first.getOrElse { error ->
+        return first.getOrElse { error ->
             if (!jsonMode || !JsonChatTranslator.shouldRetryKeepingJsonMode(error)) throw error
             request(system, user, readTimeoutMs, maxTokens)
         }
     }
 
-    private fun request(
+    private suspend fun request(
         system: String,
         user: String,
         readTimeoutMs: Int,
         maxTokens: Int?
     ): JSONObject {
         val url = URL(buildEndpointUrl(endpointBaseUrl))
-        val connection = url.openConnection() as HttpURLConnection
-        try {
+        return withAiConnection(url) { connection ->
             connection.requestMethod = "POST"
             connection.connectTimeout = 20_000
             connection.readTimeout = readTimeoutMs
@@ -65,9 +61,7 @@ class AnthropicCompatTranslator(
                 throw AiRequestException("AI 接口返回 HTTP $code：${text.take(300)}")
             }
             val content = extractReplyText(JSONObject(text))
-            return parseJsonObject(content)
-        } finally {
-            connection.disconnect()
+            parseJsonObject(content)
         }
     }
 

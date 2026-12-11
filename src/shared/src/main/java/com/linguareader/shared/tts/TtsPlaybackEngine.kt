@@ -78,6 +78,8 @@ class TtsPlaybackEngine(
     private enum class Source { CONFIGURED, PACK, SYSTEM }
     private var source = Source.CONFIGURED
     private var offlineBookId: String? = null
+    var singleChapterPlayback: Boolean = false
+        private set
     private data class ChapterAlternative(val bookId: String, val chapter: Int, val source: Source)
     private var chapterAlternative: ChapterAlternative? = null
     val playingOfflinePack: Boolean get() = source == Source.PACK
@@ -152,10 +154,12 @@ class TtsPlaybackEngine(
         requestedChapter: Int,
         requestedSentence: Int,
         requestedSegment: Int = 0,
-        offlineOnly: Boolean = false
+        offlineOnly: Boolean = false,
+        singleChapter: Boolean = false
     ) {
         val switchedBook = book?.id != newBook.id
-        if (switchedBook) offlineBookId = null
+        if (switchedBook || singleChapterPlayback) offlineBookId = null
+        singleChapterPlayback = singleChapter
         if (offlineOnly) {
             offlineBookId = newBook.id
             chapterAlternative = null
@@ -194,7 +198,8 @@ class TtsPlaybackEngine(
 
     fun startStandby(newBook: Book, requestedChapter: Int) {
         val switchedBook = book?.id != newBook.id
-        if (switchedBook) offlineBookId = null
+        if (switchedBook || singleChapterPlayback) offlineBookId = null
+        singleChapterPlayback = false
         if (switchedBook) clearPackRegenerationPermission()
         navigationVersion++
         clearFallbackState()
@@ -278,7 +283,7 @@ class TtsPlaybackEngine(
             sentenceIndex--
             segmentIndex = 0
             loadAndSpeakCurrent()
-        } else if (chapterIndex > 0) {
+        } else if (chapterIndex > 0 && !singleChapterPlayback) {
             // BUG-007/015: walk backwards to the previous non-blank sentence.
             // Landing on a blank tail sentence used to bounce playback back to
             // the chapter the user just left, and calling speakCurrent() here
@@ -388,6 +393,7 @@ class TtsPlaybackEngine(
     fun stop() {
         chapterAlternative = null
         offlineBookId = null
+        singleChapterPlayback = false
         navigationVersion++
         clearPackRegenerationPermission()
         clearFallbackState()
@@ -515,6 +521,10 @@ class TtsPlaybackEngine(
 
     fun onReaderChapterSelected(bookId: String, selectedChapter: Int) {
         if (book?.id != bookId) return
+        if (singleChapterPlayback && selectedChapter != chapterIndex) {
+            stop()
+            return
+        }
         navigationVersion++
         // BUG-014: a pending chapter handshake for the old chapter must not
         // linger — waitingForChapter() would drop speaker-tag upgrades and
@@ -625,7 +635,7 @@ class TtsPlaybackEngine(
             if (version != navigationVersion) return@launch
             chapter = loadedChapter
             if (sentenceIndex >= loadedChapter.sentenceCount) {
-                if (chapterIndex >= currentBook.chapters.lastIndex) {
+                if (singleChapterPlayback || chapterIndex >= currentBook.chapters.lastIndex) {
                     finishPlayback()
                     return@launch
                 }

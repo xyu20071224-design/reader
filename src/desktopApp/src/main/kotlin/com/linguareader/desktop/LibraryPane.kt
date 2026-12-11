@@ -28,25 +28,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.LibraryRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.withContext
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 
 /**
- * 书架屏（M2 桌面）：导入 TXT/EPUB/FB2/DOCX（JFileChooser 原生对话框）+ 列表 +
- * 打开阅读。导入真相是 :shared 的 BookImporter/LibraryRepository（刀7）。
+ * 桌面书架：选择电子书、打开阅读或管理译本。
  */
 @Composable
 fun LibraryPane(
     library: LibraryRepository,
     deletion: DesktopBookDeletionController,
+    translation: DesktopTranslationService,
     onOpenBook: (Book) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var books by remember { mutableStateOf<List<Book>>(emptyList()) }
     var status by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
+    var translating by remember { mutableStateOf<Book?>(null) }
     val deletionState by deletion.state.collectAsState()
 
     suspend fun reload() { books = library.loadBooks() }
@@ -59,17 +61,22 @@ fun LibraryPane(
                 enabled = !importing && !deletionState.busy,
                 onClick = {
                     val chooser = JFileChooser()
-                    chooser.dialogTitle = "导入电子书（TXT / EPUB / FB2 / DOCX）"
-                    chooser.fileFilter = FileNameExtensionFilter("电子书 (txt, epub, fb2, docx)", "txt", "epub", "fb2", "docx")
+                    chooser.dialogTitle = "导入电子书（TXT / EPUB / FB2 / DOCX / PDF）"
+                    chooser.fileFilter = FileNameExtensionFilter(
+                        "电子书 (txt, epub, fb2, docx, pdf)", "txt", "epub", "fb2", "docx", "pdf"
+                    )
                     if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
                         importing = true
                         status = ""
+                        val ownerDir = library.profiles.dataDir
                         scope.launch {
                             runCatching {
                                 val file = chooser.selectedFile
-                                val imported = com.linguareader.shared.importer.BookImporter(library.booksDir)
-                                    .import(file, file.name)
-                                library.registerImportedBook(imported)
+                                withContext(Dispatchers.IO) {
+                                    library.profiles.withSelectedLibrary(ownerDir) {
+                                        library.registerImportedBook(importDesktopBook(library.booksDir, file))
+                                    }
+                                }
                             }.onSuccess {
                                 status = "导入成功"
                                 reload()
@@ -110,7 +117,7 @@ fun LibraryPane(
             )
         }
 
-        if (books.isEmpty()) Text("书架为空。点「导入电子书」选择 TXT / EPUB / FB2 / DOCX 文件。")
+        if (books.isEmpty()) Text("书架为空。点「导入电子书」选择 TXT / EPUB / FB2 / DOCX / PDF 文件。")
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(books, key = { it.id }) { book ->
                 Card(Modifier.fillMaxWidth()) {
@@ -121,13 +128,17 @@ fun LibraryPane(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(book.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            val chapterUnit = if (book.sourceFormat.equals("pdf", ignoreCase = true)) "页" else "章"
                             Text(
-                                "${book.author} · ${book.chapters.size} 章 · " +
+                                "${book.author} · ${book.chapters.size} $chapterUnit · " +
                                     (book.sourceFormat.ifBlank { "?" }),
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
                         TextButton(enabled = !deletionState.busy, onClick = { onOpenBook(book) }) { Text("阅读") }
+                        TextButton(enabled = !deletionState.busy && !importing, onClick = {
+                            translating = book
+                        }) { Text("译本") }
                         TextButton(enabled = !deletionState.busy && !importing, onClick = {
                             scope.launch { deletion.request(book) }
                         }) { Text("删除") }
@@ -136,6 +147,7 @@ fun LibraryPane(
             }
         }
     }
+    translating?.let { TranslationDesk(it, translation, onClose = { translating = null }) }
     deletionState.pending?.let { pending ->
         AlertDialog(
             onDismissRequest = { deletion.cancel() },

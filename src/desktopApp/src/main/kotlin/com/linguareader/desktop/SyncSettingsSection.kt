@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.linguareader.shared.sync.SyncSettings
+import com.linguareader.shared.sync.SyncItemState
 
 /**
  * 设置页里的「云同步」区块。只负责收集输入并把动作转发给 [DesktopSyncController]；
@@ -98,6 +99,30 @@ fun SyncSettingsSection(sync: DesktopSyncController) {
             OutlinedButton(onClick = { sync.logout() }, enabled = !sync.busy && savedTarget) { Text("登出") }
         }
 
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { sync.refreshRemoteBooks() }, enabled = !sync.busy && savedTarget) { Text("查看云端书籍") }
+            sync.syncDetail?.let { detail ->
+                Text("同步项目：已同步 ${detail.summary.syncedCount} · 待同步 ${detail.summary.pendingCount} · 仅本地 ${detail.summary.localOnlyCount}")
+            }
+        }
+        if (sync.remoteBooks.isNotEmpty()) {
+            Text("云端书籍", style = MaterialTheme.typography.titleMedium)
+            sync.remoteBooks.forEach { book ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("${book.displayName} · ${book.sizeBytes / 1024} KB")
+                    OutlinedButton(onClick = { sync.downloadRemoteBook(book) }, enabled = !sync.busy) { Text("下载") }
+                }
+            }
+        }
+        sync.syncDetail?.books?.forEach { book ->
+            val sourceState = book.sourceState
+            val sourceDetail = if (sourceState == null) "未检查" else "${sourceState.label()} · ${book.sourceSizeBytes} 字节"
+            Text("${book.title}：阅读进度 ${book.progressState.label()} · 原书文件 $sourceDetail", style = MaterialTheme.typography.labelSmall)
+        }
+        sync.syncDetail?.words?.forEach { word ->
+            Text("${word.headword}：${word.state.label()}", style = MaterialTheme.typography.labelSmall)
+        }
+
         if (!sync.secureStorage) {
             Text(
                 "注意：未检测到系统凭据管理器，令牌将以 0600 文件保存，安全性较弱。",
@@ -109,4 +134,10 @@ fun SyncSettingsSection(sync: DesktopSyncController) {
             Text(sync.status, style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+private fun SyncItemState.label(): String = when (this) {
+    SyncItemState.SYNCED -> "已同步"
+    SyncItemState.PENDING -> "待同步"
+    SyncItemState.LOCAL_ONLY -> "仅本地"
 }

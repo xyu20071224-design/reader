@@ -17,6 +17,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,16 +25,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.linguareader.shared.app.AppContext
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.tts.DegradedReason
-import com.linguareader.shared.tts.TtsChapter
 import com.linguareader.shared.tts.TtsPlaybackEngine
 import com.linguareader.shared.tts.TtsPlaybackState
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import java.io.IOException
 
 internal data class ListeningControls(
     val pause: Boolean,
@@ -64,14 +60,25 @@ internal fun ListeningPane(
     playback: TtsPlaybackState,
     configured: Boolean,
     progressSaveFailureBookId: String?,
+    downloads: DesktopChapterDownloads,
+    cacheable: Boolean,
+    hasOfflineAudio: (Book, Int) -> Boolean,
     onVoiceSettings: () -> Unit,
     onOpenLibrary: () -> Unit
 ) {
     var books by remember(library) { mutableStateOf<List<Book>?>(null) }
     LaunchedEffect(library) { books = library.loadBooks() }
+    val saved by downloads.items.collectAsState()
+    val downloadError by downloads.error.collectAsState()
+    var expandedBook by remember { mutableStateOf<String?>(null) }
 
     val activeBook = books?.firstOrNull { it.id == playback.bookId }
-    val controls = ListeningControls.forSession(playback, activeBook?.chapters?.size ?: 0, configured)
+    val singleChapter = engine.singleChapterPlayback
+    val controls = ListeningControls.forSession(
+        if (singleChapter) playback.copy(chapterIndex = 0) else playback,
+        if (singleChapter) 1 else activeBook?.chapters?.size ?: 0,
+        configured || engine.usesOfflineVoices
+    )
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -85,6 +92,7 @@ internal fun ListeningPane(
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val status = when {
+                        playback.offlineAudioMissing -> "离线音频缺失或无法播放"
                         !playback.isPlaying && playback.degradedReason == DegradedReason.PAUSED_AFTER_ERRORS -> "合成失败，已暂停"
                         !playback.isPlaying -> "已暂停"
                         playback.sentenceCount == 0 -> "正在准备"
@@ -95,6 +103,9 @@ internal fun ListeningPane(
                     val chapter = "第 ${playback.chapterIndex + 1} 章"
                     Text(if (playback.sentenceCount > 0) "$chapter · 第 ${playback.sentenceIndex + 1} / ${playback.sentenceCount} 句" else chapter)
                     if (playback.currentSentence.isNotBlank()) Text(playback.currentSentence)
+                    if (playback.offlineAudioMissing && activeBook != null) {
+                        OutlinedButton(onClick = { expandedBook = activeBook.id }) { Text("查看本书离线章节") }
+                    }
                 }
             }
         }
@@ -102,15 +113,23 @@ internal fun ListeningPane(
             OutlinedButton(
                 onClick = { if (controls.pause) engine.pause() else engine.resume() },
                 enabled = controls.pause || controls.resume
-            ) { Text(if (playback.isActive && !playback.isPlaying) "继续播放" else "暂停") }
+            ) {
+                Text(when {
+                    playback.offlineAudioMissing -> "重试当前句"
+                    playback.isActive && !playback.isPlaying -> "继续播放"
+                    else -> "暂停"
+                })
+            }
             OutlinedButton(onClick = engine::previous, enabled = controls.previous) { Text("上一句") }
             OutlinedButton(onClick = engine::next, enabled = controls.next) { Text("下一句") }
             OutlinedButton(onClick = engine::stop, enabled = controls.stop) { Text("停止") }
         }
+        DesktopPlaybackRateControls(playback.speechRate, engine::setRate)
         if (progressSaveFailureBookId != null && progressSaveFailureBookId == playback.bookId) {
             Text("听书进度未保存，请稍后重试。", color = MaterialTheme.colorScheme.error)
         }
 
+        downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text("选书播放", style = MaterialTheme.typography.titleMedium)
         val availableBooks = books
         when {
@@ -120,72 +139,33 @@ internal fun ListeningPane(
                 Button(onClick = onOpenLibrary) { Text("去书架") }
             }
             else -> {
-                if (!configured) Text("先在语音设置中填写朗读服务器地址，即可播放。")
+                if (!configured) Text("可以直接播放已保存的章节。在线朗读和下载需要配置语音服务。")
                 for (book in availableBooks) {
                     val current = playback.bookId == book.id
+                    val savedItems = saved.values.filter { it.key.bookId == book.id && it.addedAt == book.addedAt }
+                        .associateBy { it.key.index }
+                    val offline = savedItems[book.chapterIndex]?.playable == true || hasOfflineAudio(book, book.chapterIndex)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("${book.title}（${book.chapters.size} 章）", Modifier.weight(1f))
                         OutlinedButton(
-                            enabled = configured && !current && book.chapters.isNotEmpty(),
-                            onClick = { engine.startPlayback(book, book.chapterIndex, 0) }
+                            enabled = (configured || offline) && !current && book.chapters.isNotEmpty(),
+                            onClick = {
+                                engine.startPlayback(book, book.chapterIndex, 0, offlineOnly = !configured, singleChapter = !configured)
+                            }
                         ) { Text(if (current) "当前书籍" else "播放") }
+                        OutlinedButton(
+                            enabled = book.chapters.isNotEmpty(),
+                            onClick = { expandedBook = if (expandedBook == book.id) null else book.id }
+                        ) { Text(if (expandedBook == book.id) "收起" else "离线章节") }
+                    }
+                    if (expandedBook == book.id) {
+                        SavedChaptersPanel(book, savedItems, downloads, cacheable) { index ->
+                            engine.startPlayback(book, index, 0, offlineOnly = true, singleChapter = true)
+                        }
                     }
                 }
             }
         }
     }
-}
-
-/** 组装桌面播放引擎（在 AppScaffold 层创建一次；引擎内部自带协程异常兜底）。 */
-fun createDesktopTtsEngine(
-    context: AppContext,
-    library: LibraryRepository,
-    onState: (TtsPlaybackState) -> Unit
-): TtsPlaybackEngine = createDesktopTtsEngine(context, library, { _, _ -> }, onState)
-
-fun createDesktopTtsEngine(
-    context: AppContext,
-    library: LibraryRepository,
-    onProgressSaveResult: (bookId: String, failed: Boolean) -> Unit,
-    onState: (TtsPlaybackState) -> Unit
-): TtsPlaybackEngine {
-    val ttsPrefs = context.prefs("cloud_tts")
-    return TtsPlaybackEngine(
-        synthesizerFactory = { listener ->
-            DesktopCloudTtsSynthesizer(DesktopCloudTtsSettings.fromPrefs(ttsPrefs), listener)
-        },
-        chapterLoader = { book, chapterIndex ->
-            val chapters = com.linguareader.shared.ai.ChapterTextExtractor().extract(book)
-            val text = chapters.firstOrNull { it.index == chapterIndex }?.text
-                ?: chapters.getOrNull(chapterIndex)?.text.orEmpty()
-            val title = book.chapters.getOrNull(chapterIndex)?.title ?: "第 ${chapterIndex + 1} 章"
-            // 桌面无 DOM 块序契约：整章一个块，句切分交给 TtsChapter/SentenceSplitter。
-            TtsChapter(
-                chapterIndex = chapterIndex,
-                title = title,
-                blocks = listOf(text.ifBlank { "（本章无文本内容）" })
-            )
-        },
-        isSystemEngine = { false },
-        onChapterRequest = { /* 桌面无 WebView 阅读器需要同步章节 */ },
-        onBookSwitched = { },
-        onProgressSave = { book, chapterIndex, sentenceIndex ->
-            val failed = try {
-                kotlinx.coroutines.runBlocking {
-                    kotlinx.coroutines.withContext(Dispatchers.IO) {
-                        library.saveListeningProgress(book, chapterIndex, sentenceIndex)
-                    }
-                }
-                false
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: IOException) {
-                true
-            }
-            onProgressSaveResult(book.id, failed)
-        },
-        onState = onState,
-        dispatcher = Dispatchers.Default
-    )
 }

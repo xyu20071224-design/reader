@@ -1,0 +1,178 @@
+package com.linguareader.desktop
+
+import com.linguareader.shared.data.Book
+import com.linguareader.shared.data.Chapter
+import com.linguareader.shared.data.LibraryRepository
+import com.linguareader.shared.tts.TtsPlaybackState
+import com.linguareader.shared.tts.TtsSynthesizer
+import com.linguareader.shared.tts.TtsUtterance
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.awt.EventQueue
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import javax.sound.sampled.AudioFileFormat
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.AudioInputStream
+import javax.sound.sampled.AudioSystem
+
+class DesktopSavedChaptersTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun selectedChaptersResumeAfterRestartAndPlayOfflineWithZeroRequests() = runBlocking {
+        val initial = DesktopAppContext(temporary.root)
+        val library = LibraryRepository(initial)
+        val book = seed(library)
+        val wav = wave(160)
+        val serverRequests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/audio/speech") { exchange ->
+            exchange.use { request ->
+                request.requestBody.use { it.readBytes() }
+                if (serverRequests.incrementAndGet() == 2) {
+                    request.sendResponseHeaders(500, -1)
+                } else {
+                    request.sendResponseHeaders(200, wav.size.toLong())
+                    request.responseBody.use { it.write(wav) }
+                }
+            }
+        }
+        server.start()
+        try {
+            val endpoint = "http://127.0.0.1:${server.address.port}"
+            DesktopCloudTtsSettings.write(initial.prefs("cloud_tts"), DesktopCloudTtsSettings(serverUrl = endpoint))
+            val first = SavedChapterKey(book.id, 0)
+            val skipped = SavedChapterKey(book.id, 1)
+            val third = SavedChapterKey(book.id, 2)
+            val firstRun = DesktopChapterDownloads(DesktopSavedChapters(temporary.root), library, initial, this)
+            try {
+                firstRun.enqueue(book, listOf(2, 0))
+                val items = withTimeout(10_000) { firstRun.items.first {
+                    it[first]?.status == SavedChapterStatus.FAILED && it[third]?.status == SavedChapterStatus.READY
+                } }
+                assertEquals(1, items[first]?.done)
+                assertFalse(items.containsKey(skipped))
+                assertEquals(3, serverRequests.get())
+            } finally {
+                firstRun.close()
+            }
+
+            val restarted = DesktopAppContext(temporary.root)
+            val restartedLibrary = LibraryRepository(restarted)
+            val restartedStore = DesktopSavedChapters(temporary.root)
+            val secondRun = DesktopChapterDownloads(restartedStore, restartedLibrary, restarted, this)
+            try {
+                withTimeout(10_000) { secondRun.items.first { it[first]?.status == SavedChapterStatus.FAILED } }
+                secondRun.enqueue(book, listOf(0))
+                withTimeout(10_000) { secondRun.items.first { it[first]?.status == SavedChapterStatus.READY } }
+                assertEquals("The completed part was reused", 4, serverRequests.get())
+            } finally {
+                secondRun.close()
+            }
+
+            val playbackApp = DesktopAppContext(temporary.root)
+            val playbackLibrary = LibraryRepository(playbackApp)
+            val playbackBook = playbackLibrary.loadBooks().single()
+            assertFalse(DesktopCloudTtsSettings().configured)
+            DesktopCloudTtsSettings.write(playbackApp.prefs("cloud_tts"), DesktopCloudTtsSettings())
+            val heard = CopyOnWriteArrayList<String>()
+            val state = Channel<TtsPlaybackState>(Channel.UNLIMITED)
+            val engine = createDesktopTtsEngine(playbackApp, playbackLibrary, offlinePlayer = { listener, lookup ->
+                object : TtsSynthesizer {
+                    override val isReady = true
+                    override fun speak(text: String, rate: Float, utteranceId: String, voice: String?) = error("Missing source coordinates")
+                    override fun speakUtterance(utterance: TtsUtterance, rate: Float, utteranceId: String, voice: String?) {
+                        val audio = requireNotNull(lookup(utterance, utteranceId, voice))
+                        AudioSystem.getAudioInputStream(ByteArrayInputStream(audio)).use { input ->
+                            assertEquals(160L, input.frameLength)
+                        }
+                        heard += utterance.text
+                        listener.onStart(utteranceId)
+                        listener.onDone(utteranceId)
+                    }
+                    override fun stop() = Unit
+                    override fun shutdown() = Unit
+                }
+            }, onState = { state.trySend(it) })
+            try {
+                EventQueue.invokeAndWait { engine.startPlayback(playbackBook, 0, 0, offlineOnly = true, singleChapter = true) }
+                withTimeout(10_000) { while (state.receive().isActive) Unit }
+                assertEquals(listOf("The first sentence.", "Here is the second."), heard.toList())
+                assertEquals("No synthesis after restarting the offline player", 4, serverRequests.get())
+            } finally {
+                EventQueue.invokeAndWait(engine::shutdown)
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test fun failedRebuildPreservesThePublishedRecordingAndDeleteAffectsOnlyOneChapter() = runBlocking {
+        val library = LibraryRepository(DesktopAppContext(temporary.root))
+        val book = seed(library)
+        val initial = DesktopSavedChapters(temporary.root)
+        val chapter = loadDesktopTtsChapter(book, 0)
+        val other = loadDesktopTtsChapter(book, 2)
+        val original = wave(160)
+        val rebuilt = wave(320)
+        initial.generate(book, chapter, "voice-one", null, { original }, {})
+        initial.generate(book, other, "voice-one", null, { original }, {})
+        var attempted = 0
+        try {
+            initial.generate(book, chapter, "voice-two", UUID.randomUUID().toString(), {
+                if (++attempted == 2) throw IOException("Injected failure")
+                rebuilt
+            }, {})
+            error("Expected the second part to fail")
+        } catch (_: IOException) {
+            assertEquals(2, attempted)
+        }
+        val reopened = DesktopSavedChapters(temporary.root)
+        val key = SavedChapterKey(book.id, 0)
+        assertEquals(1, reopened.item(key)?.done)
+        assertArrayEquals(original, reopened.open(book, chapter)?.invoke(chapter.utterances.first()))
+        var resumed = 0
+        reopened.generate(book, chapter, "voice-two", null, { resumed++; rebuilt }, {})
+        assertEquals(1, resumed)
+        assertArrayEquals(rebuilt, reopened.open(book, chapter)?.invoke(chapter.utterances.first()))
+        reopened.delete(key)
+        assertNull(reopened.open(book, chapter))
+        assertNotNull(reopened.open(book, other))
+        assertTrue(File(book.extractedDir, "0.xhtml").isFile)
+    }
+
+    private suspend fun seed(library: LibraryRepository): Book {
+        val root = File(library.booksDir, "book").apply { mkdirs() }
+        File(root, "0.xhtml").writeText("<p>The first sentence. Here is the second.</p>")
+        File(root, "1.xhtml").writeText("<p>The next chapter is not selected.</p>")
+        File(root, "2.xhtml").writeText("<p>The third chapter is selected.</p>")
+        val chapters = (0..2).map { Chapter("Chapter $it", "$it.xhtml") }
+        return library.registerImportedBook(Book("book", "Fixture", "", root.path, null, chapters, 1L))
+    }
+
+    private fun wave(frames: Int): ByteArray {
+        val format = AudioFormat(16_000f, 16, 1, true, false)
+        val out = ByteArrayOutputStream()
+        val input = AudioInputStream(ByteArrayInputStream(ByteArray(frames * 2)), format, frames.toLong())
+        input.use { AudioSystem.write(it, AudioFileFormat.Type.WAVE, out) }
+        return out.toByteArray()
+    }
+}
