@@ -170,6 +170,30 @@ data class WordLookup(
     val y: Float
 )
 
+/** Position of the selected occurrence on the crop- and rotation-adjusted original PDF page. */
+data class PdfWordLocation(val pageIndex: Int, val x: Float, val y: Float, val surface: String) {
+    init {
+        require(pageIndex >= 0 && x in 0f..1f && y in 0f..1f && surface.isNotBlank())
+    }
+
+    internal fun toJson(): JSONObject = JSONObject()
+        .put("pageIndex", pageIndex)
+        .put("x", x.toDouble())
+        .put("y", y.toDouble())
+        .put("surface", surface)
+
+    companion object {
+        internal fun fromJson(json: JSONObject): PdfWordLocation? {
+            val page = json.optInt("pageIndex", -1)
+            val x = json.optDouble("x").toFloat()
+            val y = json.optDouble("y").toFloat()
+            val surface = json.optString("surface")
+            if (page < 0 || x !in 0f..1f || y !in 0f..1f || surface.isBlank()) return null
+            return PdfWordLocation(page, x, y, surface)
+        }
+    }
+}
+
 data class SavedWord(
     val id: String,
     val headword: String,
@@ -197,7 +221,8 @@ data class SavedWord(
      * 该记录最后一次修改的墙钟时间（毫秒）。同步冲突裁决用，见
      * `com.linguareader.shared.sync.ConflictResolver`。0 = 从未记录（老数据）。
      */
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val pdfLocation: PdfWordLocation? = null
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -217,6 +242,7 @@ data class SavedWord(
         .put("reviewCount", reviewCount)
         .put("surfaceForms", JSONArray().apply { surfaceForms.forEach { put(it) } })
         .put("updatedAt", updatedAt)
+        .put("pdfLocation", pdfLocation?.toJson())
 
     companion object {
         fun fromJson(json: JSONObject) = SavedWord(
@@ -241,7 +267,8 @@ data class SavedWord(
                     .filter { it.isNotBlank() }
             }.orEmpty(),
             // 老 vocabulary.json 没有这个键：0 = 无版本信息。
-            updatedAt = json.optLong("updatedAt")
+            updatedAt = json.optLong("updatedAt"),
+            pdfLocation = json.optJSONObject("pdfLocation")?.let(PdfWordLocation::fromJson)
         )
     }
 }

@@ -1,6 +1,7 @@
 package com.linguareader.desktop
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -32,19 +33,26 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.LibraryRepository
+import com.linguareader.shared.data.PdfWordLocation
+import com.linguareader.shared.data.WordLookup
 import com.linguareader.shared.sync.BookSourceFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -57,8 +65,14 @@ import org.apache.pdfbox.rendering.PDFRenderer
 import java.awt.image.BufferedImage
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 
-internal data class DesktopPdfPage(val index: Int, val count: Int, val image: BufferedImage)
+internal data class DesktopPdfPage(
+    val index: Int,
+    val count: Int,
+    val image: BufferedImage,
+    val text: DesktopPdfText
+)
 
 internal fun renderDesktopPdfPage(source: File, requestedPage: Int): DesktopPdfPage =
     Loader.loadPDF(source, IOUtils.createTempFileOnlyStreamCache()).use { document ->
@@ -69,7 +83,13 @@ internal fun renderDesktopPdfPage(source: File, requestedPage: Int): DesktopPdfP
         val edge = maxOf(crop.width, crop.height)
         require(edge.isFinite() && minOf(crop.width, crop.height) > 0f) { "PDF 页面尺寸无效。" }
         val renderer = PDFRenderer(document).apply { isSubsamplingAllowed = true }
-        DesktopPdfPage(index, count, renderer.renderImage(index, minOf(3f, 2304f / edge)))
+        val image = renderer.renderImage(index, minOf(3f, 2304f / edge))
+        val text = try {
+            extractDesktopPdfText(document, index)
+        } catch (_: IOException) {
+            DesktopPdfText(emptyList(), "无法读取本页文字。")
+        }
+        DesktopPdfPage(index, count, image, text)
     }
 
 @Composable
@@ -77,15 +97,24 @@ internal fun DesktopPdfPane(
     book: Book,
     library: LibraryRepository,
     progressScope: CoroutineScope,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    initialLocation: PdfWordLocation? = null,
+    lookup: (@Composable (Int, WordLookup, PdfWordLocation, () -> Unit, (String) -> Unit) -> Unit)? = null
 ) = key(book.id, book.addedAt, book.extractedDir) {
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
-    var page by remember { mutableIntStateOf(book.chapterIndex.coerceIn(0, book.chapters.lastIndex.coerceAtLeast(0))) }
+    var page by remember {
+        mutableIntStateOf(initialLocation?.pageIndex ?: book.chapterIndex.coerceIn(0, book.chapters.lastIndex.coerceAtLeast(0)))
+    }
     var pageCount by remember { mutableIntStateOf(0) }
     var pageField by remember { mutableStateOf((page + 1).toString()) }
     var zoom by remember { mutableIntStateOf(1) }
     var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var pageText by remember { mutableStateOf<DesktopPdfText?>(null) }
+    var selection by remember { mutableStateOf<PdfTextWord?>(null) }
+    var openLookup by remember { mutableStateOf(false) }
+    var bookmark by remember { mutableStateOf(initialLocation) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var renderError by remember { mutableStateOf<String?>(null) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var leaving by remember { mutableStateOf(false) }
@@ -118,13 +147,17 @@ internal fun DesktopPdfPane(
         if (page == target) return
         page = target
         bitmap = null
+        pageText = null
+        selection = null
+        openLookup = false
+        notice = null
         renderError = null
     }
 
     LaunchedEffect(page) {
         val requestedPage = page
         try {
-            val (actual, count, raster) = withContext(Dispatchers.IO) {
+            val (actual, count, raster, text) = withContext(Dispatchers.IO) {
                 val source = BookSourceFile.locate(book) ?: throw FileNotFoundException("找不到保留的原版 PDF。")
                 renderDesktopPdfPage(source, requestedPage)
             }
@@ -133,6 +166,12 @@ internal fun DesktopPdfPane(
             if (page != actual) {
                 page = actual
                 return@LaunchedEffect
+            }
+            pageText = text
+            bookmark?.let { location ->
+                selection = if (location.pageIndex == actual) text.resolve(location) else null
+                if (selection == null) notice = "无法定位该词的原文位置。"
+                bookmark = null
             }
             bitmap = raster.toComposeImageBitmap()
             if (actual != book.chapterIndex || latestPosition != null) {
@@ -205,6 +244,7 @@ internal fun DesktopPdfPane(
             TextButton(enabled = bitmap != null && zoom < 3, onClick = { zoom++ }) { Text("放大") }
         }
         saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        (notice ?: pageText?.unavailable)?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             val image = bitmap
             val error = renderError
@@ -215,15 +255,53 @@ internal fun DesktopPdfPane(
                     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         val aspect = image.width.toFloat() / image.height
                         val width = minOf(maxWidth, maxHeight * aspect) * zoom
-                        Box(Modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
+                        val vertical = rememberScrollState()
+                        val horizontal = rememberScrollState()
+                        val bounds = selection?.bounds
+                        LaunchedEffect(zoom) {
+                            if (zoom > 1 && bounds != null) {
+                                // Content width and height are both scaled about the page origin.
+                                horizontal.scrollTo((horizontal.maxValue * bounds.x).toInt())
+                                vertical.scrollTo((vertical.maxValue * bounds.y).toInt())
+                            }
+                        }
+                        Box(Modifier.verticalScroll(vertical).horizontalScroll(horizontal)) {
+                            val text = pageText
                             Image(
                                 bitmap = image,
                                 contentDescription = "原版 PDF 第 ${page + 1} 页，共 $pageCount 页",
                                 modifier = Modifier.size(width, width / aspect)
+                                    .drawWithContent {
+                                        drawContent()
+                                        bounds?.let { box ->
+                                            drawRect(
+                                                color = Color(0x8864A5FF),
+                                                topLeft = Offset(box.left * size.width, box.top * size.height),
+                                                size = Size((box.right - box.left) * size.width, (box.bottom - box.top) * size.height)
+                                            )
+                                        }
+                                    }
+                                    .then(if (lookup != null && text?.words?.isNotEmpty() == true) {
+                                        Modifier.pointerInput(text) {
+                                            detectTapGestures { position ->
+                                                selection = text.at(position.x / size.width, position.y / size.height)
+                                                openLookup = selection != null
+                                                notice = null
+                                            }
+                                        }
+                                    } else Modifier)
                             )
                         }
                     }
                 }
+            }
+        }
+        val selected = selection
+        if (openLookup && selected != null && lookup != null) {
+            key(selected) {
+                lookup(page, selected.request, selected.location(page),
+                    { openLookup = false },
+                    { headword -> notice = "已收藏 $headword" })
             }
         }
     }

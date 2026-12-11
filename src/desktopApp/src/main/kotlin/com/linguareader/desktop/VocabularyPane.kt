@@ -11,6 +11,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.linguareader.shared.app.PreferencesStore
 import com.linguareader.shared.data.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -98,7 +99,11 @@ private fun ReviewCard(word: SavedWord, revealed: Boolean, answerPending: Boolea
 }
 
 @Composable
-fun VocabularyPane(vocabulary: VocabularyRepository, onSpeakWord: (String) -> Unit = {}) {
+fun VocabularyPane(
+    vocabulary: VocabularyRepository,
+    onSpeakWord: (String) -> Unit = {},
+    onOpenPdf: (suspend (SavedWord) -> Boolean)? = null
+) {
     val scope = rememberCoroutineScope()
     var words by remember { mutableStateOf<List<SavedWord>>(emptyList()) }
     var query by remember { mutableStateOf("") }
@@ -135,6 +140,19 @@ fun VocabularyPane(vocabulary: VocabularyRepository, onSpeakWord: (String) -> Un
                             Text("${word.bookTitle} · ${word.chapterTitle} · 等级 ${word.reviewLevel}/${ReviewScheduler.masteredLevel}", style = MaterialTheme.typography.labelSmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { onSpeakWord(word.headword) }) { Text("朗读") }
+                                if (word.pdfLocation != null && onOpenPdf != null) {
+                                    OutlinedButton(onClick = {
+                                        scope.launch {
+                                            try {
+                                                if (!onOpenPdf(word)) status = "找不到收藏词所在的原版 PDF。"
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                status = "无法打开收藏词所在的原版 PDF。"
+                                            }
+                                        }
+                                    }) { Text("查看原页") }
+                                }
                                 OutlinedButton(onClick = { pendingRemove = word }) { Text("删除") }
                             }
                         }
