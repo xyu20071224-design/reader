@@ -21,6 +21,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +31,9 @@ import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.tts.DegradedReason
 import com.linguareader.shared.tts.TtsPlaybackEngine
 import com.linguareader.shared.tts.TtsPlaybackState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.io.IOException
 
 internal data class ListeningControls(
     val pause: Boolean,
@@ -67,7 +71,24 @@ internal fun ListeningPane(
     onOpenLibrary: () -> Unit
 ) {
     var books by remember(library) { mutableStateOf<List<Book>?>(null) }
-    LaunchedEffect(library) { books = library.loadBooks() }
+    LaunchedEffect(library, playback.bookId) { books = library.loadBooks() }
+    val scope = rememberCoroutineScope()
+    var startJob by remember(library) { mutableStateOf<Job?>(null) }
+    var startError by remember(library) { mutableStateOf<String?>(null) }
+    fun launchPlayback(start: suspend () -> Int?) {
+        startJob?.cancel()
+        startError = null
+        startJob = scope.launch {
+            try {
+                val missingChapter = start()
+                if (missingChapter != null) {
+                    startError = "第 ${missingChapter + 1} 章缺少离线音频。请保存该章音频或配置语音。"
+                }
+            } catch (_: IOException) {
+                startError = "无法打开这本书。请返回书架确认书籍仍可读取。"
+            }
+        }
+    }
     val saved by downloads.items.collectAsState()
     val downloadError by downloads.error.collectAsState()
     var expandedBook by remember { mutableStateOf<String?>(null) }
@@ -130,6 +151,7 @@ internal fun ListeningPane(
         }
 
         downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        startError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text("选书播放", style = MaterialTheme.typography.titleMedium)
         val availableBooks = books
         when {
@@ -144,16 +166,19 @@ internal fun ListeningPane(
                     val current = playback.bookId == book.id
                     val savedItems = saved.values.filter { it.key.bookId == book.id && it.addedAt == book.addedAt }
                         .associateBy { it.key.index }
-                    val offline = savedItems[book.chapterIndex]?.playable == true || hasOfflineAudio(book, book.chapterIndex)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("${book.title}（${book.chapters.size} 章）", Modifier.weight(1f))
                         OutlinedButton(
-                            enabled = (configured || offline) && !current && book.chapters.isNotEmpty(),
-                            onClick = {
-                                engine.startPlayback(book, book.chapterIndex, 0, offlineOnly = !configured, singleChapter = !configured)
-                            }
-                        ) { Text(if (current) "当前书籍" else "播放") }
+                            enabled = !current && book.chapters.isNotEmpty(),
+                            onClick = { launchPlayback { startDesktopBookPlayback(library, engine, book, configured, hasOfflineAudio) } }
+                        ) {
+                            Text(when {
+                                current -> "当前书籍"
+                                book.hasDesktopListeningPosition -> "继续听"
+                                else -> "播放"
+                            })
+                        }
                         OutlinedButton(
                             enabled = book.chapters.isNotEmpty(),
                             onClick = { expandedBook = if (expandedBook == book.id) null else book.id }
@@ -161,7 +186,12 @@ internal fun ListeningPane(
                     }
                     if (expandedBook == book.id) {
                         SavedChaptersPanel(book, savedItems, downloads, cacheable) { index ->
-                            engine.startPlayback(book, index, 0, offlineOnly = true, singleChapter = true)
+                            launchPlayback {
+                                val latest = library.latestBook(book) ?: throw IOException("Book changed before playback")
+                                if (engine.currentBook != null) engine.stop()
+                                engine.startPlayback(latest, index, 0, offlineOnly = true, singleChapter = true)
+                                null
+                            }
                         }
                     }
                 }

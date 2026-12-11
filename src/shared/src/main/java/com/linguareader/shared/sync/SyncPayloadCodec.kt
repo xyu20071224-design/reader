@@ -32,6 +32,7 @@ object SyncPayloadCodec {
         .put("locusAnchor", book.locusAnchor)
         .put("ttsChapterIndex", book.ttsChapterIndex)
         .put("ttsSentenceIndex", book.ttsSentenceIndex)
+        .put("listeningPositionRecorded", book.listeningPositionRecorded)
 
     /** 仅用于取「位置向量」做冲突裁决；设备本地字段取占位值，合并结果不回写这些字段。 */
     fun bookFromProgress(record: SyncRecord): Book {
@@ -52,6 +53,7 @@ object SyncPayloadCodec {
             locusAnchor = payload.optString("locusAnchor", Book.ANCHOR_EXACT),
             ttsChapterIndex = payload.optInt("ttsChapterIndex").coerceAtLeast(0),
             ttsSentenceIndex = payload.optInt("ttsSentenceIndex").coerceAtLeast(0),
+            listeningPositionRecorded = payload.opt("listeningPositionRecorded") as? Boolean,
             progressUpdatedAt = record.updatedAt
         )
     }

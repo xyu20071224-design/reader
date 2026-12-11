@@ -78,7 +78,9 @@ data class Book(
      */
     val translationBookId: String = "",
     val translationTitle: String = "",
-    val translationAlignedAt: Long = 0L
+    val translationAlignedAt: Long = 0L,
+    /** Null for legacy metadata, where the default pair (0, 0) is ambiguous. */
+    val listeningPositionRecorded: Boolean? = null
 ) {
     val hasTranslation: Boolean get() = translationBookId.isNotBlank()
 
@@ -107,6 +109,7 @@ data class Book(
         .put("sourceFormat", sourceFormat)
         .put("ttsChapterIndex", ttsChapterIndex)
         .put("ttsSentenceIndex", ttsSentenceIndex)
+        .put("listeningPositionRecorded", listeningPositionRecorded)
         .put("translationBookId", translationBookId)
         .put("translationTitle", translationTitle)
         .put("translationAlignedAt", translationAlignedAt)
@@ -151,7 +154,8 @@ data class Book(
                 ttsSentenceIndex = json.optInt("ttsSentenceIndex"),
                 translationBookId = json.optString("translationBookId"),
                 translationTitle = json.optString("translationTitle"),
-                translationAlignedAt = json.optLong("translationAlignedAt")
+                translationAlignedAt = json.optLong("translationAlignedAt"),
+                listeningPositionRecorded = json.opt("listeningPositionRecorded") as? Boolean
             )
         }
     }

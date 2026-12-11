@@ -61,13 +61,22 @@ class LibraryRepository(
             if (latest.progressUpdatedAt > at) return@withLock false
             writeMetadata(latest.copy(chapterIndex = 0, pageIndex = 0, progress = 0f,
                 locusBlockIndex = Book.NO_LOCUS, locusCharOffset = 0, locusAnchor = Book.ANCHOR_EXACT,
-                ttsChapterIndex = 0, ttsSentenceIndex = 0, progressUpdatedAt = at))
+                ttsChapterIndex = 0, ttsSentenceIndex = 0, listeningPositionRecorded = null, progressUpdatedAt = at))
             true
         }
     }
 
     suspend fun loadBooks(): List<Book> = withContext(Dispatchers.IO) {
         mutex.withLock { readBooks() }
+    }
+
+    suspend fun latestBook(book: Book): Book? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            profiles.requireActiveBook(book)
+            readMetadata(book.id)?.takeIf {
+                it.addedAt == book.addedAt && it.extractedDir == book.extractedDir
+            }
+        }
     }
 
     private fun readBooks(): List<Book> {
@@ -246,6 +255,7 @@ class LibraryRepository(
                         locusAnchor = locusAnchor,
                         ttsChapterIndex = ttsChapterIndex.coerceAtLeast(0),
                         ttsSentenceIndex = ttsSentenceIndex.coerceAtLeast(0),
+                        listeningPositionRecorded = null,
                         progressUpdatedAt = updatedAt
                     )
                 )
@@ -263,6 +273,7 @@ class LibraryRepository(
                     latest.copy(
                         ttsChapterIndex = chapterIndex.coerceAtLeast(0),
                         ttsSentenceIndex = sentenceIndex.coerceAtLeast(0),
+                        listeningPositionRecorded = true,
                         // 听书进度也算位置变更，与阅读进度共用一个版本戳。
                         progressUpdatedAt = maxOf(System.currentTimeMillis(), latest.progressUpdatedAt + 1)
                     )

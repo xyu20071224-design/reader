@@ -91,6 +91,7 @@ class TtsPlaybackEngine(
     private var chapter: TtsChapter? = null
     private var chapterIndex = 0
     private var sentenceIndex = 0
+    private var clampSavedSentence = false
     /** 句内朗读片段序号（发言/旁白分离）：进度/跳句仍以句为单位，片段只是
      *  句内细分——一句话拆成旁白段+引语段时逐段换声。句推进时归零。 */
     private var segmentIndex = 0
@@ -157,7 +158,8 @@ class TtsPlaybackEngine(
         requestedSentence: Int,
         requestedSegment: Int = 0,
         offlineOnly: Boolean = false,
-        singleChapter: Boolean = false
+        singleChapter: Boolean = false,
+        clampSavedSentence: Boolean = false
     ) {
         val switchedBook = book?.id != newBook.id
         if (switchedBook || singleChapterPlayback) offlineBookId = null
@@ -179,6 +181,7 @@ class TtsPlaybackEngine(
         chapter = null
         chapterIndex = requestedChapter.coerceIn(0, newBook.chapters.lastIndex.coerceAtLeast(0))
         sentenceIndex = requestedSentence.coerceAtLeast(0)
+        this.clampSavedSentence = clampSavedSentence
         segmentIndex = requestedSegment.coerceAtLeast(0)
         preparedChapterKey = null
         lastLoadedChapter = readerLoadedChapterFor(newBook.id)
@@ -199,6 +202,7 @@ class TtsPlaybackEngine(
     }
 
     fun startStandby(newBook: Book, requestedChapter: Int) {
+        clampSavedSentence = false
         val switchedBook = book?.id != newBook.id
         if (switchedBook || singleChapterPlayback) offlineBookId = null
         singleChapterPlayback = false
@@ -265,6 +269,7 @@ class TtsPlaybackEngine(
 
     fun next() {
         if (book == null) return
+        clampSavedSentence = false
         navigationVersion++
         playing = true
         synthesizer?.stop()
@@ -276,6 +281,7 @@ class TtsPlaybackEngine(
 
     fun previous() {
         val currentBook = book ?: return
+        clampSavedSentence = false
         navigationVersion++
         playing = true
         synthesizer?.stop()
@@ -530,6 +536,7 @@ class TtsPlaybackEngine(
             return
         }
         navigationVersion++
+        clampSavedSentence = false
         // BUG-014: a pending chapter handshake for the old chapter must not
         // linger — waitingForChapter() would drop speaker-tag upgrades and
         // page-follow until the next speak replaces the deferred.
@@ -638,6 +645,10 @@ class TtsPlaybackEngine(
             val loadedChapter = if (playingOfflinePack) extracted else withRefinedSpeakers(extracted)
             if (version != navigationVersion) return@launch
             chapter = loadedChapter
+            if (clampSavedSentence) {
+                clampSavedSentence = false
+                sentenceIndex = sentenceIndex.coerceAtMost((loadedChapter.sentenceCount - 1).coerceAtLeast(0))
+            }
             if (sentenceIndex >= loadedChapter.sentenceCount) {
                 if (singleChapterPlayback || chapterIndex >= currentBook.chapters.lastIndex) {
                     finishPlayback()
@@ -911,6 +922,7 @@ class TtsPlaybackEngine(
         val sentence = sentenceIndex
         progressSaveJob?.cancel()
         progressSaveJob = null
+        if (clampSavedSentence) return
         onProgressSave(currentBook, chapter, sentence)
     }
 
@@ -946,4 +958,3 @@ class TtsPlaybackEngine(
     private fun utteranceIdFor(chapter: Int, sentence: Int, segment: Int, attempt: Int): String =
         (book?.id.orEmpty()) + ":" + chapter + ":" + sentence + ":" + segment + ":" + attempt
 }
-

@@ -119,6 +119,28 @@ class DesktopSavedChaptersTest {
                 assertEquals("No synthesis after restarting the offline player", 4, serverRequests.get())
             } finally {
                 EventQueue.invokeAndWait(engine::shutdown)
+                heard.clear()
+                playbackLibrary.saveProgress(playbackBook, 1, 2, .5f)
+                playbackLibrary.saveListeningProgress(playbackBook, 0, Int.MAX_VALUE)
+                EventQueue.invokeAndWait {
+                    runBlocking {
+                        assertNull(startDesktopBookPlayback(playbackLibrary, engine, playbackBook, configured = false) { _, _ -> false })
+                    }
+                }
+                withTimeout(10_000) { while (state.receive().isActive) Unit }
+                assertEquals(listOf("Here is the second."), heard.toList())
+                val resumed = playbackLibrary.loadBooks().single()
+                assertEquals(1, resumed.chapterIndex)
+                assertEquals(2, resumed.pageIndex)
+                assertEquals(1, resumed.ttsSentenceIndex)
+
+                playbackLibrary.saveListeningProgress(playbackBook, 1, 0)
+                EventQueue.invokeAndWait {
+                    runBlocking {
+                        assertEquals(1, startDesktopBookPlayback(playbackLibrary, engine, playbackBook, configured = false) { _, _ -> false })
+                    }
+                }
+                assertNull(engine.currentBook)
             }
         } finally {
             server.stop(0)
