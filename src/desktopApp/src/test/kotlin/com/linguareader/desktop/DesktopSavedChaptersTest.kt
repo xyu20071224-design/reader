@@ -291,6 +291,36 @@ class DesktopSavedChaptersTest {
         assertArrayEquals(wave, reopened.open(book, chapter)?.invoke(chapter.utterances.last()))
     }
 
+    @Test fun oldPipelineCannotResumeOrReuseAnOldRebuildId() = runBlocking {
+        val book = seed(LibraryRepository(DesktopAppContext(temporary.root)))
+        val chapter = loadDesktopTtsChapter(book, 0)
+        val store = DesktopSavedChapters(temporary.root)
+        val oldId = UUID.randomUUID().toString()
+        store.generate(book, chapter, "voice", oldId, { wave(160) }, {})
+        val dir = File(store.storageRoots().single(), "${book.id}/0")
+        val active = File(dir, "saved.json")
+        active.writeText(org.json.JSONObject(active.readText()).put("pipeline", 3).toString())
+        File(dir, "request.json").writeText(org.json.JSONObject().put("status", "RUNNING")
+            .put("addedAt", book.addedAt).put("rebuildId", oldId).toString())
+
+        val reopened = DesktopSavedChapters(temporary.root)
+        val stale = reopened.recover().single()
+        assertEquals(SavedChapterStatus.PARTIAL, stale.status)
+        assertFalse(stale.playable)
+        assertTrue(stale.bytes > 0)
+        assertNull(stale.rebuildId)
+        assertFalse(reopened.hasPublished(book.id, 0))
+        assertNull(reopened.open(book, chapter))
+
+        var requests = 0
+        val fresh = wave(320)
+        reopened.generate(book, chapter, "voice", stale.rebuildId, { requests++; fresh }, {})
+        assertEquals(chapter.utterances.size, requests)
+        val restarted = DesktopSavedChapters(temporary.root)
+        assertEquals(SavedChapterStatus.READY, restarted.recover().single().status)
+        assertArrayEquals(fresh, restarted.open(book, chapter)?.invoke(chapter.utterances.first()))
+    }
+
     private suspend fun seed(library: LibraryRepository): Book {
         val root = File(library.booksDir, "book").apply { mkdirs() }
         File(root, "0.xhtml").writeText("<p>The first sentence. Here is the second.</p>")

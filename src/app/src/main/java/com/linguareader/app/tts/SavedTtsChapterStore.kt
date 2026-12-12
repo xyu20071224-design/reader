@@ -100,8 +100,13 @@ internal class SavedTtsChapterStore(
         val activeReady = active?.complete(dir) == true
         val plan = if (activeReady) active else draft ?: active
         val bytes = File(dir, "audio").listFiles().orEmpty().filter { it.extension == "mp3" }.sumOf { it.length() }
-        if (plan == null) return if (dir.isDirectory) SavedTtsChapterInfo(book, index, book, "",
-            0, 0, bytes, false) else null
+        if (plan == null) {
+            if (!dir.isDirectory) return null
+            // Keep pre-v4 titles and storage usage visible without advertising playable segments.
+            val legacy = read(dir, "saved.json") ?: read(dir, "pending.json")
+            return SavedTtsChapterInfo(book, index, legacy?.bookTitle ?: book, legacy?.chapterTitle.orEmpty(),
+                0, legacy?.parts?.size ?: 0, bytes, false)
+        }
         val done = if (activeReady) plan.parts.size else plan.parts.count { ChapterAudioEvidence.verified(it.file(dir), it.identity) }
         return SavedTtsChapterInfo(book, index, plan.bookTitle, plan.chapterTitle, done, plan.parts.size, bytes, activeReady)
     }
@@ -301,8 +306,9 @@ internal class SavedTtsChapterStore(
     }
 
     private companion object {
-        const val ACTIVE = "saved.json"
-        const val DRAFT = "pending.json"
+        // Playback probes the path synchronously. Avoid parsing a full chapter on the UI thread.
+        const val ACTIVE = "saved-v${TtsPipelineContract.VERSION}.json"
+        const val DRAFT = "pending-v${TtsPipelineContract.VERSION}.json"
         val DIGEST = Regex("[0-9a-f]{64}")
         val saveLocks = Array(31) { Mutex() }
     }

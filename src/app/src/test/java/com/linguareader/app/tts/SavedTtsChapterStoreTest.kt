@@ -44,6 +44,29 @@ class SavedTtsChapterStoreTest {
         }
     }
 
+    @Test fun preV4RecordingRemainsManageableWithoutClaimingPlayback() = runBlocking<Unit> {
+        val backend = Backend()
+        val storage = store()
+        val saved = storage.save(book, first, backend, "engine", { "one" }, 0)
+        val dir = TtsAudioCache(app).forCurrentProfile().savedDirectory(book.id, first.chapterIndex)
+        val version = com.linguareader.shared.tts.TtsPipelineContract.VERSION
+        val current = File(dir, "saved-v$version.json")
+        assertTrue(storage.hasPublished(book.id, first.chapterIndex))
+        assertTrue(current.renameTo(File(dir, "saved.json")))
+
+        val restarted = store()
+        val row = restarted.list(book.id).single()
+        assertFalse(row.ready)
+        assertEquals(saved.bytes, row.bytes)
+        assertEquals(saved.bookTitle, row.bookTitle)
+        assertEquals(saved.chapterTitle, row.chapterTitle)
+        assertFalse(restarted.hasPublished(book.id, first.chapterIndex))
+        assertNull(restarted.open(book.id, first))
+        restarted.save(book, first, backend, "engine", { "new" }, 0, replace = true)
+        assertTrue(restarted.hasPublished(book.id, first.chapterIndex))
+        assertNotNull(restarted.open(book.id, first))
+    }
+
     @Test fun interruptionResumesOriginalVoicesAndLoadsWithoutAnyBackend() = runBlocking<Unit> {
         val backend = Backend()
         backend.generate = { if ("bus" in it) throw IOException("offline") }

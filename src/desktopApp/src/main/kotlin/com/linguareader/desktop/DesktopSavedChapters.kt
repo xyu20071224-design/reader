@@ -109,7 +109,7 @@ internal class DesktopSavedChapters(
     }
 
     fun hasPublished(bookId: String, index: Int) = index >= 0 &&
-        File(directory(SavedChapterKey(bookId, index)), ACTIVE).isFile
+        publishedRevision(bookId, index) != null
 
     fun publishedRevision(bookId: String, index: Int): String? =
         readPlan(directory(SavedChapterKey(bookId, index)), ACTIVE)?.id
@@ -136,6 +136,13 @@ internal class DesktopSavedChapters(
         val draft = readPlan(directory, DRAFT)
         val active = readPlan(directory, ACTIVE)
         val addedAt = request?.optLong("addedAt") ?: draft?.addedAt ?: active?.addedAt ?: return null
+        val bytes = children(directory).filter { it.extension == "audio" }.sumOf { it.length() }
+        // A completed pre-v4 recording may still have a RUNNING request. Neither
+        // that request nor its rebuild ID is valid under new segment coordinates.
+        if (active == null && draft == null && request?.optInt("pipeline", -1) != TtsPipelineContract.VERSION) {
+            return SavedChapterItem(key, addedAt, SavedChapterStatus.PARTIAL, bytes = bytes,
+                error = "朗读版本已变化，请重建本章离线音频。")
+        }
         val playable = active != null && active.addedAt == addedAt && completedParts(directory, active, verify) == active.total
         val progress = draft?.takeIf { it.addedAt == addedAt } ?: active?.takeIf { it.addedAt == addedAt }
         val done = progress?.let { if (it == active && playable) it.total else completedParts(directory, it, verify) } ?: 0
@@ -148,13 +155,14 @@ internal class DesktopSavedChapters(
             else -> SavedChapterStatus.PARTIAL
         }
         return SavedChapterItem(key, addedAt, status, done, progress?.total ?: 0,
-            children(directory).filter { it.extension == "audio" }.sumOf { it.length() }, playable,
+            bytes, playable,
             rebuildId, request?.optString("error")?.takeIf(String::isNotBlank))
     }
 
     fun writeRequest(item: SavedChapterItem) = synchronized(writes) {
         val dir = storageWrite { createDirectory(directory(item.key)) }
         val json = JSONObject().put("addedAt", item.addedAt).put("status", item.status.name)
+            .put("pipeline", TtsPipelineContract.VERSION)
         item.rebuildId?.let { json.put("rebuildId", it) }
         item.error?.let { json.put("error", it) }
         // Request state must remain writable when the user budget prevents new audio.
