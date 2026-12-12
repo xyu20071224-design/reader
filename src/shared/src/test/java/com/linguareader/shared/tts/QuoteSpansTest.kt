@@ -38,6 +38,28 @@ class QuoteSpansTest {
     }
 
     @Test
+    fun numericReplyEndsBeforeMeasurementsInNarration() {
+        val block = "He said \"42\" and picked up a 12\" ruler."
+        assertEquals(listOf(8..11), QuoteSpans.spans(listOf(block)).single())
+    }
+
+    @Test
+    fun consecutiveDimensionsStayInsideOneQuote() {
+        val quote = "“Cut a 12\" by 18\" sheet,”"
+        assertEquals(listOf(quote.indices), QuoteSpans.spans(listOf("$quote Alice said.")).single())
+    }
+
+    @Test
+    fun spacedFeetAndInchesDoNotStartSpeech() {
+        val quote = "“He was 5’ 10” tall.”"
+        val blocks = listOf("She was 5’ 10” tall.", "‘7’ was his answer.", quote)
+        val spans = QuoteSpans.spans(blocks)
+        assertEquals(emptyList(), spans[0])
+        assertEquals(listOf(0..2), spans[1])
+        assertEquals(listOf(quote.indices), spans[2])
+    }
+
+    @Test
     fun inchesInsideSpeechKeepTheOriginalTextAndOffsets() {
         val quote = "\"Cut a 12\" strip,\""
         val block = "$quote Alice said."

@@ -39,20 +39,32 @@ object QuoteSpans {
         index > 0 && index < block.lastIndex &&
             block[index - 1].isLetterOrDigit() && block[index + 1].isLetterOrDigit()
 
-    /**
-     * 数字紧跟的直双引号或右双引号（6'2"、12”）在旁白里不打开引语。
-     * 引语内优先保留数字结尾的闭引号（"42"），只有本块下一枚引号也像
-     * 闭引号时才把当前符号视为英寸（"Cut a 12" strip,"）。只看相邻两枚，
-     * 各次前瞻不重叠。用原字符区分弯单引号，避免破坏 ‘7’。
-     */
-    private fun isInchMark(block: String, text: String, index: Int, inQuote: Boolean): Boolean {
+    /** 看原字符以区分英寸和 ‘7’ 的右单引号。真正的双撇号 ″ 本来就不参与配对。 */
+    private fun possibleMeasurementMark(block: String, index: Int): Boolean {
         if (index == 0 || !block[index - 1].isDigit()) return false
-        if (block[index] != '"' && block[index] != '”') return false
-        if (!inQuote) return true
+        if (block[index] == '"' || block[index] == '”') return true
+        // 5’10” 的英尺符号已按词内撇号处理，另识别中间留白的 5’ 10”。
+        if (block[index] != '’') return false
+        var i = index + 1
+        while (i < block.length && block[i].isWhitespace()) i++
+        val start = i
+        while (i < block.length && block[i].isDigit()) i++
+        return i > start && i < block.length && block[i] in "\"”″"
+    }
 
-        val next = text.indexOf('"', index + 1)
-        if (next < 0 || block[next] == '“' || block[next] == '‘') return false
-        return !block[next - 1].isWhitespace() && block.getOrNull(next + 1)?.isLetterOrDigit() != true
+    /**
+     * 数字结尾的对白（"42"）优先闭合。只有后面还有明确的闭引号时，
+     * 才把中间的数字标记当作尺寸（"Cut a 12" by 18" sheet,"）。
+     * 另一处尺寸本身不能作为闭合证据，例如 "42" and a 12" ruler。
+     */
+    private fun closingQuoteAhead(block: String, text: String, index: Int): Int {
+        var next = text.indexOf('"', index + 1)
+        while (next >= 0 && possibleMeasurementMark(block, next)) {
+            next = text.indexOf('"', next + 1)
+        }
+        if (next < 0 || block[next] == '“' || block[next] == '‘') return -1
+        if (block[next - 1].isWhitespace() || block.getOrNull(next + 1)?.isLetterOrDigit() == true) return -1
+        return next
     }
 
     /**
@@ -68,8 +80,15 @@ object QuoteSpans {
             val text = normalizeQuotes(block)
             val spans = mutableListOf<IntRange>()
             var open = if (inQuote) 0 else -1
+            var closing = -1
             for ((index, char) in text.withIndex()) {
-                if (char != '"' || isInchMark(block, text, index, inQuote = open >= 0)) continue
+                if (char != '"') continue
+                if (possibleMeasurementMark(block, index)) {
+                    if (open < 0) continue
+                    // 同一串尺寸共用一次前瞻，扫描仍为线性。
+                    if (index > closing) closing = closingQuoteAhead(block, text, index)
+                    if (closing > index) continue
+                }
                 if (open < 0) {
                     open = index
                 } else {
