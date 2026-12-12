@@ -178,7 +178,6 @@ class ReaderAlternateDictionaryAcceptanceTest {
                 assertAlternate(expectedMeaning(sample.getString("id")))
                 val expectedHeadword = when (sample.getString("id")) {
                     "F03" -> "make"
-                    "F19" -> "Even"
                     "N33" -> "place"
                     else -> sample.getString("lemma")
                 }

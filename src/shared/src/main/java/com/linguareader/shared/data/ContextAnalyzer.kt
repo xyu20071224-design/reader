@@ -186,11 +186,20 @@ object ContextAnalyzer {
         }
     }
 
-    fun inferPartOfSpeech(tokens: List<ContextToken>, targetIndex: Int): PartOfSpeech {
+    fun inferPartOfSpeech(tokens: List<ContextToken>, targetIndex: Int): PartOfSpeech =
+        inferPartOfSpeech(tokens, targetIndex, inferVerbFromIngEnding = true)
+
+    internal fun inferPartOfSpeech(
+        tokens: List<ContextToken>,
+        targetIndex: Int,
+        inferVerbFromIngEnding: Boolean
+    ): PartOfSpeech {
         if (targetIndex !in tokens.indices) return PartOfSpeech.UNKNOWN
         val word = normalize(tokens[targetIndex].text)
         val previous = tokens.getOrNull(targetIndex - 1)?.text?.let(::normalize).orEmpty()
         val next = tokens.getOrNull(targetIndex + 1)?.text?.let(::normalize).orEmpty()
+        val hasProgressiveContext = previous in beForms &&
+            (next in determiners || (next in verbParticles && next !in phraseHeadFunctionWords))
 
         return when {
             word in lyAdjectiveExceptions -> PartOfSpeech.ADJECTIVE
@@ -200,7 +209,10 @@ object ContextAnalyzer {
             previous in determiners && adjectiveLike(word) && next.isNotBlank() ->
                 PartOfSpeech.ADJECTIVE
             previous in determiners -> PartOfSpeech.NOUN
-            word.endsWith("ing") || word.endsWith("ed") -> PartOfSpeech.VERB
+            // When choosing a headword, an -ing ending needs further evidence of a progressive.
+            word.endsWith("ing") && (inferVerbFromIngEnding || hasProgressiveContext) ->
+                PartOfSpeech.VERB
+            word.endsWith("ed") -> PartOfSpeech.VERB
             nounLike(word) -> PartOfSpeech.NOUN
             adjectiveLike(word) -> PartOfSpeech.ADJECTIVE
             else -> PartOfSpeech.UNKNOWN

@@ -26,6 +26,10 @@ class DictionaryRepository(private val db: DictionaryDatabase) {
             val tokens = ContextAnalyzer.tokenize(lookup.sentence)
             val targetIndex = ContextAnalyzer.targetIndex(tokens, lookup)
             val inferred = ContextAnalyzer.inferPartOfSpeech(tokens, targetIndex)
+            val rankingPartOfSpeech = ContextAnalyzer.inferPartOfSpeech(
+                tokens, targetIndex, inferVerbFromIngEnding = false
+            )
+            val clean = dictionarySpelling(lookup.word)
 
             val clicked = tokens.getOrNull(targetIndex)
             val clickedLemma = clicked?.let { token ->
@@ -54,19 +58,25 @@ class DictionaryRepository(private val db: DictionaryDatabase) {
             val phraseMatch = coreMatch ?: phraseMatches.firstOrNull()
             val phraseCore = coreMatch != null
 
-            fun toEntry(raw: RawDictionaryEntry, matchedPhrase: String?): ContextualDictionaryEntry =
-                ContextualDictionaryEntry(
+            fun toEntry(raw: RawDictionaryEntry, matchedPhrase: String?): ContextualDictionaryEntry {
+                val partOfSpeech = if (matchedPhrase == null && raw.word.equals(clean, ignoreCase = true)) {
+                    rankingPartOfSpeech
+                } else {
+                    inferred
+                }
+                return ContextualDictionaryEntry(
                     surfaceWord = if (matchedPhrase != null) phraseMatch?.first?.text ?: lookup.word else lookup.word,
                     headword = raw.word,
                     phonetic = raw.phonetic,
-                    senses = ContextAnalyzer.senses(raw.translation, inferred),
+                    senses = ContextAnalyzer.senses(raw.translation, partOfSpeech),
                     definitions = ContextAnalyzer.definitions(raw.definition),
                     matchedPhrase = matchedPhrase,
-                    inferredPartOfSpeech = inferred
+                    inferredPartOfSpeech = partOfSpeech
                 )
+            }
 
             val rawPhrase = phraseMatch?.second
-            val rawWord = wordCandidates(lookup.word).firstNotNullOfOrNull { cachedQuery(it) }
+            val rawWord = lookupWord(clean, rankingPartOfSpeech)
 
             if (rawPhrase != null && phraseCore) {
                 DictionaryLookupResult(
@@ -97,18 +107,41 @@ class DictionaryRepository(private val db: DictionaryDatabase) {
             .filter(String::isNotBlank)
             .map { db.lemmaCandidates(dictionarySpelling(it)).firstOrNull() ?: it }
 
-    private fun wordCandidates(surfaceWord: String): List<String> {
-        val clean = dictionarySpelling(surfaceWord)
+    private fun lookupWord(clean: String, inferred: PartOfSpeech): RawDictionaryEntry? {
+        if (clean.isBlank()) return null
+
+        val exact = cachedQuery(clean)
+        // Unqualified -ing forms can be independent headwords, such as "evening".
+        // Keep the dictionary's lemma order for other forms when the context is inconclusive.
+        val preferExact = inferred != PartOfSpeech.UNKNOWN || clean.endsWith("ing")
+        if (preferExact && exact != null) {
+            if (inferred == PartOfSpeech.UNKNOWN) return exact
+            val senses = ContextAnalyzer.senses(exact.translation, inferred)
+            // A mapped lemma can displace an exact entry only with positive POS evidence.
+            val mayMatchContext = senses.isEmpty() || senses.any { sense ->
+                sense.contextPreferred || sense.partOfSpeech == PartOfSpeech.UNKNOWN
+            }
+            if (mayMatchContext) return exact
+        }
+
         val mapped = db.lemmaCandidates(clean)
-        return buildList {
-            addAll(mapped)
-            // Heuristics are a fallback; skip them when the forms table hit.
+        val mappedEntries = mapped.asSequence()
+            .filter { it.isNotBlank() && !it.equals(clean, ignoreCase = true) }
+            .mapNotNull(::cachedQuery)
+        if (inferred != PartOfSpeech.UNKNOWN) {
+            val matching = mappedEntries.firstOrNull { entry ->
+                ContextAnalyzer.senses(entry.translation, inferred).any(DictionarySense::contextPreferred)
+            }
+            if (matching != null) return matching
+        }
+
+        return exact.takeIf { preferExact } ?: mappedEntries.firstOrNull() ?: exact ?: buildList {
+            // Heuristics are a fallback; skip them when the forms table has candidates.
             if (mapped.isEmpty()) addAll(heuristicCandidates(clean))
-            add(clean)
             if ('-' in clean) {
                 addAll(clean.split('-').filter { it.length > 1 }.reversed())
             }
-        }.filter(String::isNotBlank).distinct()
+        }.firstNotNullOfOrNull(::cachedQuery)
     }
 
     private fun cachedQuery(word: String): RawDictionaryEntry? {

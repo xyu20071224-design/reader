@@ -31,7 +31,7 @@ class DictionaryRepositoryTest {
                 word = word,
                 sentence = sentence,
                 paragraph = sentence,
-                sentenceOffset = 0,
+                sentenceOffset = sentence.indexOf(word).coerceAtLeast(0),
                 x = 0f,
                 y = 0f
             )
@@ -48,8 +48,58 @@ class DictionaryRepositoryTest {
         )
         val result = lookup("running", "She is running fast.", db)
         assertEquals("run", result.entry?.headword)
+        assertEquals(PartOfSpeech.VERB, result.entry?.inferredPartOfSpeech)
         assertEquals(null, result.entry?.matchedPhrase)
         assertNull(result.relatedPhrase)
+    }
+
+    @Test
+    fun exactHeadwordAndMappedLemmaAreRankedByContext() {
+        val db = FakeDictionaryDb(
+            entries = mapOf(
+                "evening" to RawDictionaryEntry("evening", "", "n. 傍晚，晚上", ""),
+                "even" to RawDictionaryEntry("Even", "", "adj. 平的\\nn. 傍晚\\nv. 使平整", "")
+            ),
+            forms = mapOf("evening" to listOf("even", "evening"))
+        )
+
+        val noun = lookup("evening", "Till the evening after the visit was paid she had no knowledge of it.", db).entry
+        assertEquals("evening", noun?.headword)
+        assertEquals(PartOfSpeech.NOUN, noun?.inferredPartOfSpeech)
+        assertEquals("n. 傍晚，晚上", noun?.senses?.first()?.text)
+        assertEquals("evening", lookup("evening", "Good evening.", db).entry?.headword)
+        assertEquals("evening", lookup("evening", "It is evening in London.", db).entry?.headword)
+        assertEquals("evening", lookup("evening", "", db).entry?.headword)
+
+        val verb = lookup("evening", "They are evening out the surface.", db).entry
+        assertEquals("Even", verb?.headword)
+        assertEquals("v. 使平整", verb?.senses?.first()?.text)
+    }
+
+    @Test
+    fun mappedLemmaWithMatchingPartOfSpeechWinsOverOtherMappedLemmas() {
+        val db = FakeDictionaryDb(
+            entries = mapOf(
+                "do" to RawDictionaryEntry("do", "", "v. 做", ""),
+                "doe" to RawDictionaryEntry("doe", "", "n. 母鹿", "")
+            ),
+            forms = mapOf("does" to listOf("do", "doe"))
+        )
+
+        assertEquals("doe", lookup("does", "The does crossed the clearing.", db).entry?.headword)
+    }
+
+    @Test
+    fun irregularFormWithUnclearContextKeepsMappedLemma() {
+        val db = FakeDictionaryDb(
+            entries = mapOf(
+                "made" to RawDictionaryEntry("made", "", "adj. 制造的", ""),
+                "make" to RawDictionaryEntry("make", "", "v. 做", "")
+            ),
+            forms = mapOf("made" to listOf("make"))
+        )
+
+        assertEquals("make", lookup("made", "Bennet made no answer.", db).entry?.headword)
     }
 
     @Test
