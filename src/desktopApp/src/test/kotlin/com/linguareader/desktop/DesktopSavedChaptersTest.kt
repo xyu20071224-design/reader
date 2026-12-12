@@ -312,9 +312,13 @@ class DesktopSavedChaptersTest {
         assertFalse(reopened.hasPublished(book.id, 0))
         assertNull(reopened.open(book, chapter))
 
+        reopened.writeRequest(stale.copy(status = SavedChapterStatus.QUEUED, error = null))
+        val queued = DesktopSavedChapters(temporary.root)
+        val resumed = queued.recover().single()
+        assertEquals(SavedChapterStatus.QUEUED, resumed.status)
         var requests = 0
         val fresh = wave(320)
-        reopened.generate(book, chapter, "voice", stale.rebuildId, { requests++; fresh }, {})
+        queued.generate(book, chapter, "voice", resumed.rebuildId, { requests++; fresh }, {})
         assertEquals(chapter.utterances.size, requests)
         val restarted = DesktopSavedChapters(temporary.root)
         assertEquals(SavedChapterStatus.READY, restarted.recover().single().status)

@@ -62,9 +62,13 @@ class SavedTtsChapterStoreTest {
         assertEquals(saved.chapterTitle, row.chapterTitle)
         assertFalse(restarted.hasPublished(book.id, first.chapterIndex))
         assertNull(restarted.open(book.id, first))
+        backend.calls.clear()
         restarted.save(book, first, backend, "engine", { "new" }, 0, replace = true)
+        assertEquals(first.utterances.size, backend.calls.size)
+        assertTrue(backend.calls.all { it.first == "new" })
         assertTrue(restarted.hasPublished(book.id, first.chapterIndex))
-        assertNotNull(restarted.open(book.id, first))
+        val rebuilt = assertNotNull(restarted.open(book.id, first))
+        assertTrue(assertNotNull(rebuilt.fileFor(0, 0)).readText().startsWith("audio:new:"))
     }
 
     @Test fun interruptionResumesOriginalVoicesAndLoadsWithoutAnyBackend() = runBlocking<Unit> {

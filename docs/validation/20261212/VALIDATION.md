@@ -4,7 +4,7 @@
 
 - Android 2.3.8（33）和桌面选段解释来自 [发布标签](https://github.com/xyu20071224-design/reader/blob/c2520c029a34dbb92975e6a6850a37ee51954bb8/VALIDATION.md)。版本号沿用发布线，本次没有新建发行版。
 - [词典排序记录](https://github.com/xyu20071224-design/reader/blob/b71140987447c2aee117d2ec9c7511ae1247c0b7/VALIDATION.md) 覆盖名词 evening、动词 even 和 made。F19 使用冻结样本的 lemma，设备验收仍精确匹配词头和“傍晚”。
-- [角色识别与缓存](https://github.com/xyu20071224-design/reader/blob/a8be59070e49136edd931801b9ee1aa00fb95790/VALIDATION.md) 包含跨段引语和小数身高修复。已比对 Kotlin、Python、内置样例的管线版本均为 4，内置样例两章六段。
+- [角色识别与缓存](https://github.com/xyu20071224-design/reader/blob/eb38eb4f912bb13eec9d92fb7d037f5e3274c305/VALIDATION.md) 包含跨段引语和小数身高修复。已比对 Kotlin、Python、内置样例的管线版本均为 4，内置样例两章六段。
 - [桌面二期记录](https://github.com/xyu20071224-design/reader/blob/66472dc7a73c7917e94aaa7f3428c466f16d141d/VALIDATION.md) 覆盖导入原件、PDF、听书和译本。历史的设备、桌面结果仅对应各自的来源提交。
 
 ## 集成回归
