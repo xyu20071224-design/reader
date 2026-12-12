@@ -33,8 +33,10 @@ object TtsPipelineContract {
      * （`her’s` / `don’t` 曾被凭空开出一个未闭合引语区间，令 `TtsChapter` 在撇号处裂段、
      * `SpeakerRuleTagger` 把后半段判成 dialogue）。片段划分随之变化，故按契约 +1；
      * 存量缓存与 v2 音频包自然失效。
+     *
+     * v4（2026-12-12）：[QuoteSpans] 区分英寸标记和对白引号，避免旁白被拆成角色片段。
      */
-    const val VERSION = 3
+    const val VERSION = 4
 }
 
 /**

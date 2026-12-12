@@ -10,6 +10,36 @@ import org.junit.Test
  */
 class SpeakerRuleTaggerTest {
 
+    @Test
+    fun measurementsLeaveNarrationAndRealQuoteOrdinalsIntact() {
+        val index = SpeakerRuleTagger.index(
+            listOf("He stands 6' 2\" tall. The door is 72\" high.", "Alice said, \"Go.\" Then he left.")
+        )
+        assertEquals(listOf("narrator", "narrator", "Alice", "narrator"), index.ruleSpeakers)
+        assertEquals(listOf(null, null, 0, null), index.slots.map { it.quote })
+        assertEquals(1, index.quoteCount)
+        assertEquals(listOf("Go."), index.quotesOf(1))
+    }
+
+    @Test
+    fun inchMarksDoNotConsumeAQuoteOrdinalOrChangeTheNextVoice() {
+        val blocks = listOf(
+            "He was 6'2\" tall.",
+            "The door was open.",
+            "With a 12\" ruler, Alice said, \"Ready?\""
+        )
+        val index = SpeakerRuleTagger.index(blocks)
+        assertEquals(listOf("narrator", "narrator", "Alice"), index.ruleSpeakers)
+        assertEquals(listOf(null, null, 0), index.slots.map { it.quote })
+        assertEquals(1, index.quoteCount)
+        assertEquals(listOf("Ready?"), index.quotesOf(2))
+
+        val parts = TtsChapter(0, "Ch", blocks, index.ruleSpeakers).utterances
+        assertEquals(listOf("narrator", "narrator", "narrator", "Alice"), parts.map { it.speaker })
+        assertEquals(listOf(blocks[0], blocks[1], "With a 12\" ruler, Alice said,", "\"Ready?\""),
+            parts.map { it.text })
+    }
+
     private fun speakersOf(vararg blocks: String): List<String> =
         SpeakerRuleTagger.tag(blocks.toList())
 
