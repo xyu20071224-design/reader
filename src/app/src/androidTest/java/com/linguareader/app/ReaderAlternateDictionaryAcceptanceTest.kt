@@ -191,20 +191,24 @@ class ReaderAlternateDictionaryAcceptanceTest {
             launch { scenario, vm ->
                 scenario.onActivity { vm.setActiveDictionary(packId) }
                 compose.waitUntil(15_000) { repo.registry().activeDictionary == packId }
-                val sample = samples.first { it.getString("id") == "F19" }
-                val builtIn = runBlocking {
-                    val source = vm.readerDictionaries().single { it.packId == null }
-                    vm.lookupInReaderDictionary(request(sample), source).result.entry!!
+                try {
+                    val sample = samples.first { it.getString("id") == "F19" }
+                    val builtIn = runBlocking {
+                        val source = vm.readerDictionaries().single { it.packId == null }
+                        vm.lookupInReaderDictionary(request(sample), source).result.entry!!
+                    }
+                    openAndTap(scenario, vm, roots.getValue("F19"), sample)
+                    expandAlternates()
+                    selectAlternate("builtin")
+                    assertAlternate(builtIn.headword, exact = true)
+                    assertAlternate(builtIn.senses.first().text)
+                    assertEquals(packId, repo.registry().activeDictionary)
+                    screenshot("installed-default-compare-builtin")
+                } finally {
+                    // Keep later reboot and resource-center assertions independent of a failed comparison.
+                    scenario.onActivity { vm.setActiveDictionary(null) }
+                    compose.waitUntil(15_000) { repo.registry().activeDictionary == null }
                 }
-                openAndTap(scenario, vm, roots.getValue("F19"), sample)
-                expandAlternates()
-                selectAlternate("builtin")
-                assertAlternate(builtIn.headword, exact = true)
-                assertAlternate(builtIn.senses.first().text)
-                assertEquals(packId, repo.registry().activeDictionary)
-                screenshot("installed-default-compare-builtin")
-                scenario.onActivity { vm.setActiveDictionary(null) }
-                compose.waitUntil(15_000) { repo.registry().activeDictionary == null }
                 evidence("DEFAULT optional dictionary selected; alternate built-in result visible; comparison preserved selected default; restored builtin")
             }
             // Keep registry intact while making the explicitly selected local source unreadable.
@@ -343,6 +347,12 @@ class ReaderAlternateDictionaryAcceptanceTest {
             val word = hasText(sample.getString("token"), ignoreCase = true) and hasAnyAncestor(hasTestTag(UiTags.READER_LOOKUP_SHEET))
             assertEquals("The normal reader panel must show the word actually requested", 1,
                 compose.onAllNodes(word).fetchSemanticsNodes().size)
+            // The sheet's semantics root can be present while the dialog content is still below
+            // the screen. Wait for the actual word before dispatching the first physical swipe.
+            compose.waitUntil("The lookup word must be visible in the dialog", 10_000) {
+                compose.onNode(word).isDisplayed()
+            }
+            awaitStableBounds(hasTestTag(toggle))
         } catch (error: Throwable) {
             screenshot(sample.getString("id") + "-tap-failed")
             evidence("FAILED TAP touches=" + evaluate(scenario, "JSON.stringify(window.__dictionaryAcceptanceTouches)") +

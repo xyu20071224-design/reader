@@ -9,9 +9,8 @@ boot() {
     kill -0 "$emupid" || return 1
     if [[ "$(device shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then
       device shell input keyevent 82
-      device shell settings put global window_animation_scale 0
-      device shell settings put global transition_animation_scale 0
-      device shell settings put global animator_duration_scale 0
+      # Use the stock device transition settings, including Material bottom-sheet animations.
+      device shell settings get global animator_duration_scale
       return
     fi
     sleep 2
