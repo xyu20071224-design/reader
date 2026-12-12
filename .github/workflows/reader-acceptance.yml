@@ -134,11 +134,14 @@ jobs:
           curl --fail --location --retry 3 -o "$RUNNER_TEMP/dict.lrpack" \
             https://github.com/xyu20071224-design/reader/releases/download/v2.3.5/koreader-en-zh-1.0.0.lrpack
           echo "4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea  $RUNNER_TEMP/dict.lrpack" | sha256sum --check
-      - name: 触屏查词、选章缓存、断网重启和真实播放
+      - name: 启动一次性模拟器并安装验证包
+        id: prepare
+        timeout-minutes: 9
         shell: bash
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           adb version
           if [[ -e /dev/kvm && ! -w /dev/kvm ]]; then
             # Grant only this hosted runner user access to acceleration on the disposable VM.
@@ -146,62 +149,61 @@ jobs:
           fi
           adb start-server
           "$ANDROID_HOME/emulator/emulator" -avd lr_acceptance -port 5554 -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-audio > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          emupid=$!
-          trap 'tail -40 "$RUNNER_TEMP/emulator.log"; kill "$emupid" 2>/dev/null || true' EXIT
+          export emupid=$!
+          echo "emupid=$emupid" >> "$GITHUB_ENV"
           device() { adb -s emulator-5554 "$@"; }
-          boot() {
-            for attempt in {1..180}; do
-              kill -0 "$emupid" || return 1
-              if [[ "$(device shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then
-                device shell input keyevent 82
-                device shell settings put global window_animation_scale 0
-                device shell settings put global transition_animation_scale 0
-                device shell settings put global animator_duration_scale 0
-                return
-              fi
-              sleep 2
-            done
-            echo "Emulator did not finish booting" >&2
-            return 1
-          }
-          boot
+          bash src/scripts/reader_device_phase.sh boot
           package=com.linguareader.app.verify
           device install -g src/app/build/outputs/apk/debug/app-debug.apk
           device install -t -g src/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           device shell run-as "$package" mkdir -p files/dictionary-acceptance
           archive=files/dictionary-acceptance/koreader-en-zh-1.0.0.lrpack
-          device exec-in run-as "$package" tee "$archive" < "$RUNNER_TEMP/dict.lrpack" > /dev/null
+          # Stream only into the app sandbox. Do not echo the archive back on the input channel.
+          timeout 60 adb -s emulator-5554 shell -T "run-as $package sh -c 'cat > $archive'" < "$RUNNER_TEMP/dict.lrpack"
           device shell run-as "$package" sha256sum "$archive" | grep -F 4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea
-          check_case() {
-            local target="$1"
-            shift
-            device shell am instrument -w -r -e class "com.linguareader.app.$target" "$@" \
-              "$package.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$RUNNER_TEMP/test-result.txt"
-            local count=1
-            if [[ "$target" = reader.ReaderExplanationSelectionDeviceTest ]]; then count=3; fi
-            grep -Eq "^OK \\($count tests?\\)" "$RUNNER_TEMP/test-result.txt"
-            grep -qx 'INSTRUMENTATION_STATUS_CODE: 0' "$RUNNER_TEMP/test-result.txt"
-            if grep -Eq '^INSTRUMENTATION_STATUS_CODE: -' "$RUNNER_TEMP/test-result.txt"; then
-              echo "Skipped or failed device test" >&2
-              return 1
-            fi
-          }
-          dictionary=ReaderAlternateDictionaryAcceptanceTest
-          tts=TtsSelectedChaptersDeviceTest
-          check_case "$dictionary#realArchiveReaderComparisonAndOfflineRestart" -e dictionaryPhase install
-          check_case "$tts#selectedChaptersRealUiCacheAndRetry" -e ttsSelectedPhase cache
-          device shell svc data disable
-          device shell svc wifi disable
-          device reboot
-          sleep 5
-          boot
-          check_case "$tts#offlineNinthChapterPlaysFullyWithoutSynthesis" -e ttsSelectedPhase full
-          check_case "$tts#offlineRestartDirectoryPlaybackPauseSkipCompletionAndDelete" -e ttsSelectedPhase offline
-          device shell run-as "$package" cat files/tts-selected-acceptance-v2/evidence.txt > "$RUNNER_TEMP/tts.txt"
-          for marker in 'CACHE_READY' 'FULL_CHAPTER9 completed' 'OFFLINE_REBOOT' 'DELETE chapter5'; do
-            grep -F "$marker" "$RUNNER_TEMP/tts.txt"
-          done
-          check_case "$dictionary#realArchiveReaderComparisonAndOfflineRestart" -e dictionaryPhase restart
-          check_case "$dictionary#resourceCenterDefaultsButtons" -e dictionaryPhase settings -e dictionaryOfflineProbe true
-          check_case reader.ReaderExplanationSelectionDeviceTest
-          check_case reader.ReaderExplanationMaterialDeviceTest
+      - name: 桌面中断续传、Android 恢复和双向同步
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash src/scripts/reader_device_phase.sh sync
+      - name: 点击查词、切换词典与损坏恢复
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash src/scripts/reader_device_phase.sh dictionary
+      - name: 选章缓存与失败重试
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash src/scripts/reader_device_phase.sh cache
+      - name: 关闭网络并确认模拟器重新启动
+        id: reboot
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash src/scripts/reader_device_phase.sh reboot
+      - name: 离线完整播放第九章
+        if: ${{ !cancelled() && steps.reboot.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash src/scripts/reader_device_phase.sh full
+      - name: 暂停、跳句、播完与删除
+        if: ${{ !cancelled() && steps.reboot.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash src/scripts/reader_device_phase.sh playback
+      - name: 离线查词与默认词典
+        if: ${{ !cancelled() && steps.reboot.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash src/scripts/reader_device_phase.sh restart
+      - name: 离线资源中心
+        if: ${{ !cancelled() && steps.reboot.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash src/scripts/reader_device_phase.sh settings
+      - name: 真实选区与解释
+        if: ${{ !cancelled() && steps.reboot.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash src/scripts/reader_device_phase.sh selection
+      - name: 解释材料保存重试
+        if: ${{ !cancelled() && steps.reboot.outcome == 'success' }}
+        timeout-minutes: 8
+        run: bash src/scripts/reader_device_phase.sh material
+      - name: 关闭本轮模拟器
+        if: ${{ always() && env.emupid != '' }}
+        run: |
+          tail -40 "$RUNNER_TEMP/emulator.log"
+          "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 emu kill

@@ -9,6 +9,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 import java.util.UUID
 
 class DesktopStorageTest {
@@ -48,5 +49,41 @@ class DesktopStorageTest {
         assertFalse(revision.exists())
         for (item in listOf(keep, noLongerOrphan, createdAfterScan, stage, damaged)) assertTrue(item.exists())
         assertEquals(book.id, library.loadBooks().single().id)
+    }
+
+    @Test fun redirectedAudioSubtreeAfterPreviewPreservesBothProfiles() = runBlocking {
+        val home = tmp.newFolder("profile")
+        val context = DesktopAppContext(home)
+        val library = LibraryRepository(context)
+        val audio = DesktopSavedChapters(library.profiles.dataDir)
+        val orphan = File(audio.storageRoots().single(), "11111111111111111111").apply { mkdirs() }
+        val local = File(orphan, "local").apply { writeText("local") }
+        val other = tmp.newFolder("other-profile")
+        val foreign = File(other, "foreign").apply { writeText("foreign") }
+        val link = File(orphan, "linked")
+        val storage = DesktopStorage(library, VocabularyRepository(context), File(home, "packs"), listOf(audio))
+        val preview = storage.scan()
+        assertEquals(orphan, preview.orphans.single().path)
+        try {
+            directoryLink(link, other.canonicalFile)
+            assertTrue(storage.scan().orphans.isEmpty())
+            assertEquals(0L, storage.clean(preview))
+            assertEquals("local", local.readText())
+            assertEquals("foreign", foreign.readText())
+        } finally {
+            Files.deleteIfExists(link.toPath())
+        }
+        Unit
+    }
+
+    private fun directoryLink(link: File, target: File) {
+        if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            val process = ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J", link.absolutePath, target.absolutePath)
+                .redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            assertEquals(output, 0, process.waitFor())
+        } else {
+            Files.createSymbolicLink(link.toPath(), target.toPath())
+        }
     }
 }

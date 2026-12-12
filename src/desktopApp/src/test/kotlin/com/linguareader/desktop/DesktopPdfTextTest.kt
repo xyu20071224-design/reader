@@ -1,5 +1,7 @@
 package com.linguareader.desktop
 
+import com.linguareader.shared.data.DictionaryRepository
+import com.linguareader.shared.sync.BookSourceFile
 import com.linguareader.shared.data.SavedWord
 import com.linguareader.shared.data.ContextualDictionaryEntry
 import com.linguareader.shared.data.LibraryRepository
@@ -112,6 +114,43 @@ class DesktopPdfTextTest {
         assertEquals(second.request.sentence, saved.sentence)
         assertEquals(second.location(1), saved.pdfLocation)
         assertEquals(saved, ConflictResolver.mergeSavedWord(old, saved))
+    }
+
+    @Test fun rotatedPdfLookupSurvivesReviewReopenAndCsvExport() = runBlocking {
+        val source = pdf("rotated.pdf") { document ->
+            document.textPage { line(35f, 220f, "The anchor holds.") }
+            document.getPage(0).rotation = 90
+        }
+        val home = temporary.newFolder("rotated-profile")
+        val context = DesktopAppContext(home)
+        val library = LibraryRepository(context)
+        val book = library.registerImportedBook(importDesktopBook(library.booksDir, source))
+        val page = renderDesktopPdfPage(source, 0)
+        val word = page.text.words.single { it.request.word == "anchor" }
+        val hit = checkNotNull(page.text.at(word.bounds.x, word.bounds.y))
+        val entry = DesktopDictionaryDatabase.open(File("../app/src/main/assets/dictionary/ecdict.sqlite")).use { db ->
+            checkNotNull(DictionaryRepository(db).lookup(hit.request).wordEntry)
+        }
+        assertEquals("anchor", entry.headword.lowercase())
+        assertTrue(entry.senses.isNotEmpty())
+        val vocabulary = VocabularyRepository(context)
+        val pace = ReviewPace.fromPreferences(context.prefs("review"))
+        vocabulary.save(book, book.chapters.single().title, hit.request, entry, pace, pdfLocation = hit.location(0))
+        vocabulary.review("anchor", true, pace)
+
+        val reopened = DesktopAppContext(home)
+        val restored = LibraryRepository(reopened).loadBooks().single()
+        val saved = VocabularyRepository(reopened).load().single()
+        assertEquals(restored.id, saved.bookId)
+        assertEquals(1, saved.reviewCount)
+        val storedPdf = checkNotNull(BookSourceFile.locate(restored))
+        val target = renderDesktopPdfPage(storedPdf, 0).text.resolve(checkNotNull(saved.pdfLocation))
+        assertEquals(word, target)
+        val csv = VocabularyRepository.csv(listOf(saved)).trimEnd().lines()
+        assertEquals(2, csv.size)
+        assertTrue(csv.last().startsWith("\"${entry.headword}\","))
+        assertTrue(csv.last().contains("\"The anchor holds.\""))
+        assertTrue(csv.last().contains(",\"1\","))
     }
 
     @Test fun scanAndExtractionRestrictedPdfStillRender() {
