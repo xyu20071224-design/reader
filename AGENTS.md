@@ -47,7 +47,7 @@ source toolchain/env.sh                        # 人手调 adb / apksigner / aap
 | --- | --- |
 | applicationId / namespace | `com.linguareader.app` |
 | compileSdk / targetSdk / minSdk | 35 / 35 / **23** |
-| versionCode / versionName | 26 / 2.3.1 |
+| versionCode / versionName | 33 / 2.3.8（以 `src/app/build.gradle.kts` 为准） |
 | JDK / jvmTarget | 17 |
 | AGP / Kotlin / Gradle | 8.9.1 / 2.1.10 / 8.11.1 |
 | Compose BOM | 2025.05.01 |
@@ -79,16 +79,17 @@ Manifest/XML/内置 assets/原生库变化发新 APK，热补丁修订号单独�
 | `.../app/translation/` | 中文译本对照（F-128，纯离线）：三级 DP 对齐、句/段/词级查询、对齐档案读写 |
 | `.../app/packs/` | **资源包系统**（词典包 / 预生成音频包 / 音色包）：安装、登记表、占用统计。契约在 `src/shared/.../packs/`；计划权威 `方案-资源包系统.md` |
 | `src/shared/src/main/java/com/linguareader/shared/` | **纯 Kotlin/JVM 共享层**（禁 `android.*`）：查词逻辑、导入器、断句、对齐、`packs/`（manifest 解析/校验/路径解析/`SafeZip` 护栏）、`tts/TtsCacheKey`。桌面迁移与资源包契约都放这里 |
-| `src/app/src/test/` | JVM 单测（49 个文件，Robolectric；tts / ai / data / translation / 外壳） |
-| `src/app/src/androidTest/` | 仪器测试（13 个文件） |
+| `src/desktopApp/` | 桌面 Compose、JCEF 阅读器与 PDF、章节音频、同步和译本。单测用 `:desktopApp:test`。 |
+| `src/app/src/test/` | Android JVM 单测，含 Robolectric、UI 渲染与业务逻辑。 |
+| `src/app/src/androidTest/` | Android 设备和模拟器仪器测试 |
 | `src/app/src/main/assets/` | `dictionary/ecdict.sqlite`（离线词典） |
 | （运行时）`filesDir/packs/` | 资源包安装目录：`<type>/<packId>/<version>/` + `registry.json`；**不进 git、不按书清理**，占用计入存储页 |
-| `src/app/src/main/res/values{,-en}/strings.xml` | 中文（默认）+ 英文文案，两侧各 655 个 string + 12 个 plurals（**key 集合必须完全一致**，有测试守着） |
+| `src/app/src/main/res/values{,-en}/strings.xml` | 中文（默认）+ 英文文案，维护 string 与 plurals（**key 集合必须完全一致**，有测试守着） |
 | `tts-server/` | 自建 OpenAI 兼容 TTS 服务端（Python）+ IndexTTS 克隆音色 + frp 内网穿透配置 |
 | `tts-voice-studio/` | 独立 MiMo 试听台（Python 标准库 + 单页 HTML，端口 8002）；本地模型后端已于 2026-09-08 移除 |
 | `tools/dsh-voice-console/` | **DSH Web GUI 持久化插件**（MiMo 音色控制台）：源码在此，链接进 `~/.dsh/profiles/web`；见其 README |
 | `bug收集/` | 缺陷文档库（BUG-001~039 分析/分级/验证方案；001~026 于 2026-08 自 legacy 线收录，027~039 为 2026-09-01 第五轮审查）；修 bug 前先来这里查有没有前人分析，**并留意 README 顶部那条「状态列怎么读」的警告**（001~026 的「已修复」记的是 legacy 线状态，未必等于 main） |
-| `.github/workflows/ci.yml` | GitHub Actions 单测 CI（push/PR 自动跑 `testDebugUnitTest`） |
+| `.github/workflows/ci.yml` 和 `platform-build.yml` | Android、共享层、Lint 与资源工具检查，另有三平台桌面测试、打包和冒烟。 |
 | `scripts/`、`src/scripts/` | 克隆音色制作、音频对比、词典构建、示例 EPUB 生成 |
 | `artifacts/`、`验证截图/` | 本地验证产物（APK / logcat / 截图），`artifacts/` 被 gitignore |
 
