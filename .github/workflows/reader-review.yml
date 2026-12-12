@@ -1,0 +1,35 @@
+name: Inspect reader regression evidence
+on:
+  push:
+    branches: ['feat/integrate-reader-20261212']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16598889770
+          github-token: ${{ github.token }}
+          run-id: 48934676646
+          path: evidence
+      - name: Review the rendered settings fixture and failed test assertions
+        shell: python
+        run: |
+          import base64, pathlib, hashlib, xml.etree.ElementTree as ET
+          root = pathlib.Path("evidence")
+          for path in root.rglob("TEST-*.xml"):
+              for tc in ET.parse(path).iter("testcase"):
+                  if tc.get("classname", "").rsplit(".", 1)[-1] in {"SettingsDisclosureTest","ReaderShellRenderTest","BundledWordFormsTest"}:
+                      for failure in tc.findall("failure"):
+                          print(tc.get("name"), failure.get("message", "")[:280])
+          png, = root.rglob("reader-sheet-settings.png")
+          raw = png.read_bytes()
+          assert raw.startswith(b"\x89PNG") and len(raw) < 600000
+          print("UIHASH", hashlib.sha256(raw).hexdigest())
+          data = base64.b64encode(raw).decode()
+          for start in range(0,len(data),4096):
+              print("UISHOT",start,data[start:start+4096])
