@@ -17,6 +17,38 @@ import kotlin.test.assertTrue
  */
 class QuoteSpansTest {
 
+    @Test
+    fun inchesNeverOpenDialogueOrCarryIntoTheNextBlock() {
+        val blocks = listOf(
+            "He was 6'2\" tall.", "The door was open.", "A 12\" by 18\" print.",
+            "A 15.6” display.", "She was 5′8″.", "\"Fine,\" she said."
+        )
+        val spans = QuoteSpans.spans(blocks)
+        assertTrue(spans.dropLast(1).all { it.isEmpty() }, spans.toString())
+        assertEquals(listOf(0..6), spans.last())
+    }
+
+    @Test
+    fun numbersStillEndRealQuotesIncludingAcrossBlocks() {
+        val blocks = listOf("\"42\" and “Room 12” and ‘7’", "He said, \"Take", "bus 9\" and left.")
+        val spans = QuoteSpans.spans(blocks)
+        assertEquals(listOf("\"42\"", "“Room 12”", "‘7’"), spans[0].map { blocks[0].substring(it) })
+        assertEquals(listOf(9..13), spans[1])
+        assertEquals(listOf(0..5), spans[2])
+    }
+
+    @Test
+    fun inchesInsideSpeechKeepTheOriginalTextAndOffsets() {
+        val quote = "\"Cut a 12\" strip,\""
+        val block = "$quote Alice said."
+        val chapter = TtsChapter(0, "Ch", listOf(block), speakers = listOf("Alice"))
+        assertEquals(listOf(quote, "Alice said."), chapter.utterances.map { it.text })
+        assertEquals(listOf("Alice", "narrator"), chapter.utterances.map { it.speaker })
+        for (part in chapter.utterances) {
+            assertEquals(part.text, block.substring(part.offset, part.offset + part.length))
+        }
+    }
+
     // ── 撇号不具引号语义（红：缺陷所在） ────────────────────────────────
 
     @Test

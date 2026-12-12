@@ -40,6 +40,22 @@ object QuoteSpans {
             block[index - 1].isLetterOrDigit() && block[index + 1].isLetterOrDigit()
 
     /**
+     * 数字紧跟的直双引号或右双引号（6'2"、12”）在旁白里不打开引语。
+     * 引语内优先保留数字结尾的闭引号（"42"），只有本块下一枚引号也像
+     * 闭引号时才把当前符号视为英寸（"Cut a 12" strip,"）。只看相邻两枚，
+     * 各次前瞻不重叠。用原字符区分弯单引号，避免破坏 ‘7’。
+     */
+    private fun isInchMark(block: String, text: String, index: Int, inQuote: Boolean): Boolean {
+        if (index == 0 || !block[index - 1].isDigit()) return false
+        if (block[index] != '"' && block[index] != '”') return false
+        if (!inQuote) return true
+
+        val next = text.indexOf('"', index + 1)
+        if (next < 0 || block[next] == '“' || block[next] == '‘') return false
+        return !block[next - 1].isWhitespace() && block.getOrNull(next + 1)?.isLetterOrDigit() != true
+    }
+
+    /**
      * 每个块的引语区间（原块文本坐标，闭区间）。
      *
      * 块尾未闭合的引语延伸到块尾，并把「处于引语内」的状态带入下一块
@@ -53,7 +69,7 @@ object QuoteSpans {
             val spans = mutableListOf<IntRange>()
             var open = if (inQuote) 0 else -1
             for ((index, char) in text.withIndex()) {
-                if (char != '"') continue
+                if (char != '"' || isInchMark(block, text, index, inQuote = open >= 0)) continue
                 if (open < 0) {
                     open = index
                 } else {

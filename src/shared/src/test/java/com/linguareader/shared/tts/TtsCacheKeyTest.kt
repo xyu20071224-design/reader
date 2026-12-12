@@ -64,6 +64,7 @@ class TtsCacheKeyTest {
         //
         // 2 → 3（2026-09-25，issue #2 评论4 段3）：QuoteSpans 词内 U+2019 撇号不再折成引号，
         // 片段划分变化（`her’s` 从 2 段变回 1 段），存量缓存与 v2 音频包按契约失效。
-        assertEquals(3, TtsPipelineContract.VERSION)
+        // 3 → 4（2026-12-12）：英寸标记不再打开引语，后续片段的段号和音色可能改变。
+        assertEquals(4, TtsPipelineContract.VERSION)
     }
 }

@@ -50,11 +50,11 @@ class ResourceFixturesTest(unittest.TestCase):
                 actual.append(db.execute("SELECT translation FROM entries WHERE word='packprobe'").fetchone()[0])
         self.assertEqual(["资源包初版命中", "资源包新版命中"], actual)
 
-    def test_audio_is_canonical_pipeline_three_and_contains_no_runtime_prosody_parts(self):
+    def test_audio_is_canonical_pipeline_four_and_contains_no_runtime_prosody_parts(self):
         metadata, files = self.read("audio-1.0.0.lrpack")
         expected = f"audio/0/{segment_dir(self.inventory['engineTag'], 'narrator.wav', PIPELINE_VERSION)}/s0-0.mp3"
         self.assertEqual([expected], list(files))
-        self.assertEqual(3, metadata["audio"]["pipelineVersion"])
+        self.assertEqual(4, metadata["audio"]["pipelineVersion"])
         self.assertFalse(any("prosody" in path for path in files))
 
     def test_bundle_partial_fixture_has_correct_outer_hash_but_wrong_voice_inner_hash(self):
