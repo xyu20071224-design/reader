@@ -32,7 +32,10 @@ class EngineKeyIdentityTest {
         assertNotEquals(path(CloudTtsSettings.DEFAULT_MIMO_MODEL), path("custom-model-a"))
         assertNotEquals(path("custom-model-a"), path("custom-model-b"))
         assertEquals("s2-1.mp3", path("custom-model-a").substringAfterLast('/'))
-        assertEquals(3, com.linguareader.shared.tts.TtsPipelineContract.VERSION)
+        val version = com.linguareader.shared.tts.TtsPipelineContract.VERSION
+        assertEquals(4, version)
+        assertTrue(path("custom-model-a").contains("~v$version~"))
+        assertTrue(path("custom-model-b").contains("~v$version~"))
     }
 
     private fun server(model: String = "tts-1", style: String = "") = CloudTtsSettings(

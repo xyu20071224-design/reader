@@ -281,14 +281,18 @@ class MiMoTtsBackendTest {
             }
         }
 
-        assertEquals(listOf("He stands 6′ 2″", "tall."), spokenParts("He stands 6' 2\" tall."))
+        assertEquals(listOf("He stands 6′ 2″ tall."), spokenParts("He stands 6' 2\" tall."))
         val height = spokenParts("He stands 6' 2\" tall. Then she said \"Go\".").joinToString("")
         assertTrue(height, Regex("""6′\s*2″\s*tall""").containsMatchIn(height))
         assertEquals(1, height.count { it == '′' })
         assertEquals(1, height.count { it == '″' })
         assertTrue(height, height.contains("Then she said"))
         assertTrue(height, height.contains("Go"))
-        assertEquals(listOf("1′ 1″", ""), spokenParts("1' 1\""))
+        assertEquals(listOf("1′ 1″"), spokenParts("1' 1\""))
+        // A forced text boundary can still separate an inch mark from its number.
+        val block = "1' 1\""
+        assertEquals("1′ 1″", backend.sourceText(block.dropLast(1), block, 0))
+        assertEquals("", backend.sourceText("\"", block, block.lastIndex))
         assertEquals(listOf("She said", "\"2\"", ""), spokenParts("She said \"2\"."))
     }
 }

@@ -5,6 +5,7 @@
 - 音频管线版本升至 4。旧缓存不再命中，预生成音频包须用 v4 缓存重新生成。
 - 提交 `c1e8d8c1` 的 [三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/48926064389) 中，Windows、Linux、macOS 均通过 `:shared:test`、`:desktopApp:test` 和安装包构建。[CI](https://github.com/xyu20071224-design/reader/actions/runs/48926064364) 通过资源发布工具检查与 Android Lint（0 错误、137 警告）。取消长时间没有进展的联合单测后，日志显示 `PackViewModelTest.switchingLibrariesRefreshesAudioBookTitlesAndDiscardsChapterTargets` 在 `PackRepository.checkAudioVersion` 拒绝内置的 v3 示例包。
 - 核对示例 EPUB 两章共六句，均无引号或尺寸，v4 分段未变。示例包升级为 1.0.1，更新管线版本、目录和两章摘要，逐文件核对六段 MP3 的 SHA-256 均未改变。重新打开示例时检查已安装包的管线版本。增加发布工具的内置包与原书校验。
+- 后续日志复现两项 MiMo 测试仍要求将英寸符号读作单独静音片段，另有引擎身份测试固定为 v3。按 v4 片段契约改验整段旁白、两次播放仅一次合成、强制切分时单位不重读，以及不同模型路径中的版本号。
 - 本机 Windows 终端无法启动，未进行真机或模拟器试听。
 
 ## 2026-12-08 Android 可下载英汉词典与原句释义对照

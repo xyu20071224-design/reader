@@ -128,7 +128,7 @@ class CloudProsodyPlaybackTest {
         } finally { engine.shutdown() }
     }
 
-    @Test fun miMoPlaybackReusesPreparedMeasurementAcrossRoleBoundary() {
+    @Test fun miMoPlaybackReusesOnePreparedNarrationForTheWholeMeasurement() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val mimo = MiMoTtsBackend(CloudTtsSettings(mode = TtsEngineMode.MIMO, mimoEnVoice = "Mia"), context)
         val recorder = Backend()
@@ -140,19 +140,21 @@ class CloudProsodyPlaybackTest {
         val synth = CloudTtsSynthesizer(context, backend, listener)
         val book = book("measured-height")
         val chapter = TtsChapter(0, "Chapter", listOf("6' 2\""), listOf("Alice"))
-        val parts = chapter.utterances
-        assertEquals(listOf("6' 2", "\""), parts.map { it.text })
+        val part = chapter.utterances.single()
+        assertEquals("6' 2\"", part.text)
+        assertEquals("narrator", part.speaker)
+        assertEquals(0, part.segmentIndex)
         try {
             media()
             synth.prepareChapter(book, chapter, 0, 0, { _, _ -> }) { success ->
                 assertTrue(success)
-                synth.speak(parts.first().text, 1f, "measured-height:0:0:0:1")
+                synth.speak(part.text, 1f, "measured-height:0:0:0:1")
             }
             awaitDone(listener, 1)
-            synth.speak(parts.last().text, 1f, "measured-height:0:0:1:2")
+            synth.speak(part.text, 1f, "measured-height:0:0:0:2")
             awaitDone(listener, 2)
-            // Both files were prepared once. Tapping either original fragment reuses that audio.
-            assertEquals(listOf("", "6′ 2″"), recorder.requests.map { it.first }.sorted())
+            // Both plays reuse the same prepared audio, with no silent quote-only request.
+            assertEquals(listOf("6′ 2″"), recorder.requests.map { it.first })
         } finally { synth.shutdown() }
     }
 
