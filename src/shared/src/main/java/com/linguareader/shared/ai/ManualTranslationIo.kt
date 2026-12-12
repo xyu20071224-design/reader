@@ -104,7 +104,7 @@ object ManualTranslationIo {
      * 缺 segments）抛 [IllegalArgumentException]，消息面向用户——最常见的是
      * 「选错了文件」（把任务文件或其他 JSON 当成了结果文件）。
      */
-    fun parseResults(text: String): List<ManualResultEntry> {
+    fun parseResults(text: String, expectedBookId: String? = null): List<ManualResultEntry> {
         val json = lenientParse(text)
             ?: throw IllegalArgumentException("文件不是有效的 JSON，请确认选的是 AI 返回的结果文件")
         if (json.optString("kind") != RESULT_KIND) {
@@ -114,6 +114,9 @@ object ManualTranslationIo {
         }
         if (json.optInt("version", FORMAT_VERSION) > FORMAT_VERSION) {
             throw IllegalArgumentException("结果文件版本过新，请先升级应用再导入")
+        }
+        if (expectedBookId != null && json.optString("bookId") != expectedBookId) {
+            throw IllegalArgumentException("结果文件的 bookId 与当前书籍不符")
         }
         val array = json.optJSONArray("translations")
             ?: throw IllegalArgumentException("结果文件缺少 translations 数组")

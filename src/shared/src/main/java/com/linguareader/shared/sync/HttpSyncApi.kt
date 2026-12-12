@@ -148,6 +148,7 @@ class HttpSyncApi(
     }
 
     override suspend fun downloadBlob(bookId: String, target: File, chunkSize: Int): Long {
+        require(chunkSize > 0) { "Download chunk size must be positive" }
         val path = blobPath(bookId)
         val remote = blobStatus(bookId)
         if (!remote.complete) throw SyncException("服务端没有完整的书籍正文：" + bookId, 404)
@@ -159,9 +160,19 @@ class HttpSyncApi(
             offset = 0L
         }
         while (offset < remote.uploaded) {
-            val response = sendRaw("GET", path, null, mapOf("Range" to "bytes=" + offset + "-"))
+            val count = minOf(chunkSize.toLong(), remote.uploaded - offset)
+            val end = offset + count - 1
+            val response = sendRaw("GET", path, null, mapOf("Range" to "bytes=$offset-$end"))
             ensureSuccess(response)
-            if (response.body.isEmpty()) break
+            if (response.status == 200 && response.body.size.toLong() == remote.uploaded) {
+                // A server may ignore Range. Restart from its complete response, even if we had a partial file.
+                target.writeBytes(response.body)
+                return remote.uploaded
+            }
+            val actualRange = "bytes $offset-${offset + response.body.size - 1}/${remote.uploaded}"
+            if (response.status != 206 || response.body.isEmpty() || response.body.size > count ||
+                !actualRange.equals(response.headers["content-range"], ignoreCase = true)
+            ) throw SyncException("服务器返回了无效的书籍文件范围", 0)
             target.appendBytes(response.body)
             offset += response.body.size
         }

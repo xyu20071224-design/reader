@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -20,25 +19,25 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.linguareader.shared.ai.ReadingExplanationAnchor
 import com.linguareader.shared.app.PreferencesStore
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.DictionaryDatabase
-import com.linguareader.shared.data.DictionaryLookupResult
-import com.linguareader.shared.data.DictionaryRepository
-import com.linguareader.shared.data.ReaderPreferences
-import com.linguareader.shared.data.ReviewPace
 import com.linguareader.shared.data.VocabularyRepository
 import com.linguareader.shared.data.WordLookup
 import com.linguareader.shared.reader.ReaderScripts
 import com.linguareader.shared.reader.ReadingPassageSelection
-import com.linguareader.shared.ai.ReadingExplanationAnchor
+import com.linguareader.shared.tts.TtsPlaybackEngine
+import com.linguareader.shared.tts.TtsPlaybackState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
@@ -64,6 +63,14 @@ fun DesktopReaderPane(
     reviewPrefs: PreferencesStore,
     library: com.linguareader.shared.data.LibraryRepository,
     progressScope: CoroutineScope,
+    packDictionary: DesktopPackDictionary,
+    readerPrefs: PreferencesStore,
+    engine: TtsPlaybackEngine,
+    playback: TtsPlaybackState,
+    ttsConfigured: Boolean,
+    ttsPrefs: PreferencesStore,
+    translation: DesktopTranslationService,
+    hasOfflineAudio: (Int) -> Boolean = { false },
     onExplain: (ReadingExplanationAnchor) -> Unit = {},
     onBack: () -> Unit
 ) {
@@ -76,10 +83,21 @@ fun DesktopReaderPane(
     var leaving by remember(book.id) { mutableStateOf(false) }
     var exiting by remember(book.id) { mutableStateOf(false) }
     var browser by remember { mutableStateOf<CefBrowser?>(null) }
-    var lookupResult by remember { mutableStateOf<DictionaryLookupResult?>(null) }
     var lookupRequest by remember { mutableStateOf<WordLookup?>(null) }
     var status by remember { mutableStateOf("") }
-    var preferences by remember { mutableStateOf(ReaderPreferences()) }
+    var preferences by remember(readerPrefs) { mutableStateOf(loadDesktopReaderPreferences(readerPrefs)) }
+    var dialog by remember { mutableStateOf<DesktopReaderDialog?>(null) }
+    var pendingFragment by remember { mutableStateOf<String?>(null) }
+    var choosingStart by remember { mutableStateOf(false) }
+    var startJob by remember { mutableStateOf<Job?>(null) }
+    val configured by rememberUpdatedState(ttsConfigured)
+    val offlineAudio by rememberUpdatedState(hasOfflineAudio)
+    var readyToken by remember { mutableStateOf<String?>(null) }
+    var followSpeaking by remember { mutableStateOf(false) }
+    var speakingOffscreen by remember { mutableStateOf(false) }
+    var jumpToSpeakingOnReady by remember { mutableStateOf(false) }
+    val speakingHere = playback.bookId == book.id && playback.chapterIndex == chapterIndex
+    val documentReady = readyToken == progress.token && browser != null && !exiting
     var savedWords by remember { mutableStateOf<List<String>>(emptyList()) }
     val writer = remember(book.id, library, progressScope) {
         DesktopProgressWriter(progressScope, persist = { position ->
@@ -124,8 +142,24 @@ fun DesktopReaderPane(
 
     fun chapterFile(index: Int = progress.snapshot().chapter): File = File(book.extractedDir, book.chapters[index].relativePath)
 
-    fun changeChapter(target: Int, atEnd: Boolean = false, fromBridge: Boolean = false) {
-        if (leaving || (exiting && !fromBridge) || target !in book.chapters.indices || target == progress.snapshot().chapter) return
+    fun jumpToFragment(fragment: String) {
+        DesktopCefRuntime.executeJavaScript(desktopReaderFragmentScript(fragment))
+    }
+
+    fun changeChapter(target: Int, atEnd: Boolean = false, fromBridge: Boolean = false, fragment: String? = null) {
+        if (leaving || (exiting && !fromBridge) || target !in book.chapters.indices) return
+        if (target == progress.snapshot().chapter) {
+            if (fragment != null) {
+                if (readyToken == progress.token) jumpToFragment(fragment) else pendingFragment = fragment
+            }
+            return
+        }
+        startJob?.cancel()
+        choosingStart = false
+        lookupRequest = null
+        speakingOffscreen = false
+        readyToken = null
+        pendingFragment = fragment
         val position = progress.changeChapter(target, atEnd)
         chapterIndex = position.chapter
         pageIndex = position.page
@@ -147,6 +181,21 @@ fun DesktopReaderPane(
               window.__lrDesktopScrollProgress = null;
               window.__lrDesktopMetricsReady = false;
               window.__lrDesktopLegacyRestoreSettled = false;
+              const blockSelector = ${JSONObject.quote(DESKTOP_TTS_BLOCK_SELECTOR)};
+              let tappedBlock = -1;
+              document.addEventListener('pointerup', function(event) {
+                if (!window.__lrChoosingStart) return;
+                tappedBlock = -1;
+                const root = document.getElementById('lingua-reader-content');
+                const caret = document.caretRangeFromPoint(event.clientX, event.clientY);
+                const node = caret && caret.startContainer;
+                const block = node && node.parentElement && node.parentElement.closest(blockSelector);
+                if (root && block && root.contains(block)) {
+                  tappedBlock = Array.from(root.querySelectorAll(blockSelector)).filter(function(el) {
+                    return !el.querySelector(blockSelector) && el.innerText.trim().length > 0;
+                  }).indexOf(block);
+                }
+              }, true);
               function call(method, args){
                 try {
                   args.documentToken = $token;
@@ -179,7 +228,7 @@ fun DesktopReaderPane(
                 onChapterRequested: function(direction){ call('onChapterRequested', {direction: direction}); },
                 onWord: function(word, sentence, paragraph, sentenceOffset, x, y){ call('onWord', {word: word, sentence: sentence, paragraph: paragraph, sentenceOffset: sentenceOffset, x: x, y: y}); },
                 onToolbarRequested: function(){ call('onToolbarRequested', {}); },
-                onSentenceTapped: function(block, blockOffset){ call('onSentenceTapped', {block: block, blockOffset: blockOffset}); },
+                onSentenceTapped: function(block, blockOffset){ call('onSentenceTapped', {block: block, blockOffset: blockOffset, blockIndex: tappedBlock}); },
                 onScrollModeChanged: function(active){ if(!active) window.__lrDesktopScrollProgress=null; call('onScrollModeChanged', {active: active}); },
                 onSpeakingOffscreen: function(offscreen){ call('onSpeakingOffscreen', {offscreen: offscreen}); },
                 onScrollProgress: function(progress, page, pageCount){ restorePending=false; window.__lrDesktopPageCount=pageCount; window.__lrDesktopScrollProgress=progress; call('onScrollProgress', {progress: progress, page: page, pageCount: pageCount}); }
@@ -205,52 +254,89 @@ fun DesktopReaderPane(
     // 桥回调分发（在 AWT 线程被 CefMessageRouter 调用；Compose 快照状态跨线程安全）。
     val bridge: (String, String) -> Unit = { method, argsJson ->
         scope.launch {
-        val args = JSONObject(argsJson)
-        if (!leaving && args.optString("documentToken") == progress.token) {
-        when (method) {
-            "onExplain" -> {
-                val anchor = ReadingPassageSelection.anchor(book.id, chapterIndex, args)
-                if (anchor != null) onExplain(anchor)
-                else status = if (args.optBoolean("tooLong")) "请将选段缩短至 4000 个字符以内" else "请先在正文中拖选要解释的文字"
-            }
-            "onWord" -> {
-                val request = WordLookup(
-                    word = args.optString("word").take(120),
-                    sentence = args.optString("sentence").take(1_500),
-                    paragraph = args.optString("paragraph").take(4_000),
-                    sentenceOffset = args.optInt("sentenceOffset").coerceIn(0, 1_500),
-                    x = args.optDouble("x", 0.0).toFloat(),
-                    y = args.optDouble("y", 0.0).toFloat()
-                )
-                lookupRequest = request
-                if (dictionary != null) {
-                    scope.launch {
-                        runCatching { DictionaryRepository(dictionary).lookup(request) }
-                            .onSuccess { lookupResult = it }
-                            .onFailure { status = "查词失败：${it.message}" }
+            val args = JSONObject(argsJson)
+            if (leaving || args.optString("documentToken") != progress.token) return@launch
+            when (method) {
+                "onExplain" -> if (!exiting && !choosingStart) {
+                    val anchor = ReadingPassageSelection.anchor(book.id, chapterIndex, args)
+                    if (anchor != null) {
+                        lookupRequest = null
+                        status = ""
+                        onExplain(anchor)
+                    } else {
+                        status = if (args.optBoolean("tooLong")) "请将选段缩短至 4000 个字符以内" else "请先在正文中拖选要解释的文字"
                     }
                 }
-            }
-            "onReady", "onPageChanged", "onScrollProgress" -> {
-                val accepted = progress.accept(args.optString("documentToken"), args.optInt("page", -1),
-                    args.optInt("pageCount", 0), args.optInt("locusBlock", -1), args.optInt("locusOffset", 0),
-                    restoring = method == "onReady" || args.optString("origin") == "restore",
-                    scrollProgress = if (method == "onScrollProgress") args.optDouble("progress").toFloat() else null,
-                    legacyLayoutSettled = args.optBoolean("legacyLayoutSettled", false))
-                if (accepted != null) {
-                    pageIndex = accepted.page
-                    pageCount = args.optInt("pageCount", 1)
-                    restoringPosition = false
-                    writer.submit(accepted)
+                "onWord" -> if (!exiting) {
+                    val request = WordLookup(
+                        word = args.optString("word").take(120),
+                        sentence = args.optString("sentence").take(1_500),
+                        paragraph = args.optString("paragraph").take(4_000),
+                        sentenceOffset = args.optInt("sentenceOffset").coerceIn(0, 1_500),
+                        x = args.optDouble("x", 0.0).toFloat(),
+                        y = args.optDouble("y", 0.0).toFloat()
+                    )
+                    if (request.word.isNotBlank()) lookupRequest = request
+                }
+                "onSentenceTapped" -> {
+                    if (choosingStart && !exiting) {
+                        choosingStart = false
+                        val chapter = chapterIndex
+                        val token = progress.token
+                        val block = args.optString("block")
+                        val blockIndex = args.optInt("blockIndex", -1)
+                        val offset = args.optInt("blockOffset")
+                        startJob?.cancel()
+                        startJob = scope.launch {
+                            try {
+                                val location = loadDesktopTtsChapter(book, chapter).desktopTapLocation(blockIndex, block, offset)
+                                if (!exiting && token == progress.token) {
+                                    val offlineOnly = !configured
+                                    when {
+                                        offlineOnly && !offlineAudio(chapter) -> status = "本章没有可用的离线音频。"
+                                        location == null -> status = "未定位到句子，请重新选取。"
+                                        else -> {
+                                            followSpeaking = true
+                                            engine.startPlayback(book, chapter, location.first, location.second,
+                                                offlineOnly = offlineOnly, singleChapter = offlineOnly)
+                                        }
+                                    }
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                status = "无法读取这一章的朗读文本。"
+                            }
+                        }
+                    }
+                }
+                "onSpeakingOffscreen" -> speakingOffscreen = args.optBoolean("offscreen")
+                "onReady", "onPageChanged", "onScrollProgress" -> {
+                    if (args.optString("origin") == "user") followSpeaking = false
+                    val accepted = progress.accept(args.optString("documentToken"), args.optInt("page", -1),
+                        args.optInt("pageCount", 0), args.optInt("locusBlock", -1), args.optInt("locusOffset", 0),
+                        restoring = method == "onReady" || args.optString("origin") == "restore",
+                        scrollProgress = if (method == "onScrollProgress") args.optDouble("progress").toFloat() else null,
+                        legacyLayoutSettled = args.optBoolean("legacyLayoutSettled", false))
+                    if (accepted != null) {
+                        pageIndex = accepted.page
+                        pageCount = args.optInt("pageCount", 1)
+                        restoringPosition = false
+                        writer.submit(accepted)
+                        if (readyToken != progress.token) {
+                            readyToken = progress.token
+                            pendingFragment?.let(::jumpToFragment)
+                            pendingFragment = null
+                        }
+                    }
+                }
+                "onChapterRequested" -> {
+                    val direction = args.optInt("direction").coerceIn(-1, 1)
+                    val next = (chapterIndex + direction).coerceIn(0, book.chapters.lastIndex)
+                    if (next != chapterIndex) followSpeaking = false
+                    changeChapter(next, atEnd = direction < 0, fromBridge = true)
                 }
             }
-            "onChapterRequested" -> {
-                val direction = args.optInt("direction").coerceIn(-1, 1)
-                val next = (chapterIndex + direction).coerceIn(0, book.chapters.lastIndex)
-                changeChapter(next, atEnd = direction < 0, fromBridge = true)
-            }
-        }
-        }
         }
     }
 
@@ -278,6 +364,37 @@ fun DesktopReaderPane(
         browser = b
     }
 
+    LaunchedEffect(documentReady, choosingStart) {
+        if (documentReady) DesktopCefRuntime.executeJavaScript("window.lrSetChoosingStart?.($choosingStart);")
+    }
+    LaunchedEffect(documentReady, preferences) {
+        if (documentReady) DesktopCefRuntime.executeJavaScript(ReaderScripts.preferenceScript(preferences))
+    }
+    LaunchedEffect(documentReady, savedWords) {
+        if (documentReady) DesktopCefRuntime.executeJavaScript(ReaderScripts.savedWordsScript(savedWords))
+    }
+    LaunchedEffect(playback.bookId, playback.chapterIndex, playback.isPlaying, followSpeaking, exiting) {
+        if (followSpeaking && playback.bookId == book.id && playback.isPlaying && !exiting) {
+            changeChapter(playback.chapterIndex)
+        }
+    }
+    LaunchedEffect(documentReady, speakingHere, playback.highlightBlockIndex, playback.highlightOffset,
+        playback.highlightLength, playback.isPlaying, followSpeaking) {
+        if (!documentReady) return@LaunchedEffect
+        if (!speakingHere || playback.highlightBlockIndex < 0) {
+            DesktopCefRuntime.executeJavaScript("window.lrClearHighlight?.();")
+            return@LaunchedEffect
+        }
+        val block = playback.highlightBlockIndex
+        val offset = playback.highlightOffset
+        val highlight = "window.lrHighlightBlock?.($block, $offset, ${playback.highlightLength});"
+        val jump = if (jumpToSpeakingOnReady) {
+            jumpToSpeakingOnReady = false
+            "window.lrBackToSpeaking?.($block, $offset);"
+        } else ""
+        if (playback.isPlaying || jump.isNotEmpty()) DesktopCefRuntime.executeJavaScript(jump + highlight)
+    }
+
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = {
@@ -291,10 +408,12 @@ fun DesktopReaderPane(
             Text(if (!DesktopCefRuntime.nativeReady) "JCEF初始化中" else "正常JCEF阅读器",
                 style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
             OutlinedButton(onClick = {
+                followSpeaking = false
                 changeChapter(chapterIndex - 1)
             }, enabled = chapterIndex > 0 && !exiting) { Text("上一章", maxLines = 1, softWrap = false) }
             Text("${chapterIndex + 1}/${book.chapters.size}", maxLines = 1, softWrap = false)
             OutlinedButton(onClick = {
+                followSpeaking = false
                 changeChapter(chapterIndex + 1)
             }, enabled = chapterIndex < book.chapters.lastIndex && !exiting) { Text("下一章", maxLines = 1, softWrap = false) }
             OutlinedButton(onClick = { DesktopCefRuntime.executeJavaScript("window.lrTurn && window.lrTurn(-1);") },
@@ -311,42 +430,53 @@ fun DesktopReaderPane(
                 enabled = browser != null && DesktopCefRuntime.nativeReady && !exiting) { Text("下一页", maxLines = 1, softWrap = false) }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { DesktopCefRuntime.executeJavaScript(
-                "window.ReaderBridge && window.ReaderBridge.onExplain(" + ReadingPassageSelection.script + ")"
-            ) }, enabled = browser != null && !exiting) { Text("解释选段") }
-        }
-        lookupResult?.let { result ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val entry = result.entry
-                    if (entry == null) {
-                        Text("词典无命中", style = MaterialTheme.typography.titleMedium)
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(entry.headword, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            if (entry.phonetic.isNotBlank()) Text(entry.phonetic, style = MaterialTheme.typography.bodyMedium)
-                            TextButton(onClick = {
-                                val request = lookupRequest ?: return@TextButton
-                                scope.launch {
-                                    runCatching {
-                                        vocabulary.save(
-                                            book = book,
-                                            chapterTitle = book.chapters.getOrNull(chapterIndex)?.title.orEmpty(),
-                                            lookup = request,
-                                            entry = entry,
-                                            pace = ReviewPace.fromPreferences(reviewPrefs)
-                                        )
-                                    }.onSuccess { status = "已收藏「${entry.headword}」" }
-                                }
-                            }) { Text("★ 收藏") }
-                        }
-                        entry.senses.take(3).forEach { sense -> Text("· ${sense.text}") }
-                        result.relatedPhrase?.let { rel ->
-                            Text("相关词组：${rel.headword}", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+        DesktopReaderToolbar(
+            documentReady = documentReady,
+            canJump = pageCount > 0,
+            exiting = exiting,
+            playback = playback.takeIf { it.bookId == book.id },
+            canChooseStart = ttsConfigured || hasOfflineAudio(chapterIndex),
+            canResume = ttsConfigured || engine.usesOfflineVoices,
+            choosingStart = choosingStart,
+            canBackToSpeaking = speakingOffscreen || !speakingHere || !followSpeaking,
+            onDialog = { dialog = it },
+            onExplain = {
+                DesktopCefRuntime.executeJavaScript(
+                    "window.ReaderBridge && window.ReaderBridge.onExplain(" + ReadingPassageSelection.script + ")"
+                )
+            },
+            onChoose = {
+                startJob?.cancel()
+                choosingStart = !choosingStart
+                lookupRequest = null
+            },
+            onPauseResume = { if (playback.isPlaying) engine.pause() else engine.resume() },
+            onStop = engine::stop,
+            onBackToSpeaking = {
+                followSpeaking = true
+                if (!speakingHere) {
+                    jumpToSpeakingOnReady = true
+                    changeChapter(playback.chapterIndex)
                 }
+                else DesktopCefRuntime.executeJavaScript(
+                    "window.lrBackToSpeaking?.(${playback.highlightBlockIndex}, ${playback.highlightOffset});"
+                )
+            }
+        )
+        if (playback.bookId == book.id && playback.offlineAudioMissing) {
+            Text("离线音频缺失或损坏。", color = MaterialTheme.colorScheme.error)
+        }
+
+        lookupRequest?.let { request ->
+            key(request) {
+                DesktopReaderLookup(
+                    book, chapterIndex, request, dictionary, packDictionary, translation, ttsPrefs,
+                    vocabulary, reviewPrefs, onClose = { lookupRequest = null },
+                    onSaved = { word ->
+                        savedWords = (savedWords + word).distinct()
+                        status = "已收藏「$word」"
+                    }
+                )
             }
         }
         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.labelMedium)
@@ -368,5 +498,30 @@ fun DesktopReaderPane(
                 update = { }
             )
         }
+    }
+    dialog?.let { active ->
+        DesktopReaderControls(
+            active, book, chapterIndex, pageIndex, pageCount, preferences,
+            onDismiss = { dialog = null },
+            onNavigate = { index, fragment ->
+                followSpeaking = false
+                jumpToSpeakingOnReady = false
+                changeChapter(index, fragment = fragment)
+                dialog = null
+            },
+            onPage = { index ->
+                followSpeaking = false
+                DesktopCefRuntime.executeJavaScript("window.lrSetPage?.($index, false);")
+                dialog = null
+            },
+            onPreferences = { next ->
+                preferences = next
+                try {
+                    saveDesktopReaderPreferences(readerPrefs, next)
+                } catch (_: Exception) {
+                    status = "无法保存排版设置。"
+                }
+            }
+        )
     }
 }

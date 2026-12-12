@@ -226,7 +226,8 @@ data class TranslationLookupResult(
      */
     val pairIndex: Int = -1,
     /** 命中句对所在的英文段落（重翻时给模型上下文用）。 */
-    val englishParagraph: String = ""
+    val englishParagraph: String = "",
+    val manuallyReviewed: Boolean = false
 )
 
 data class AttachTranslationResult(

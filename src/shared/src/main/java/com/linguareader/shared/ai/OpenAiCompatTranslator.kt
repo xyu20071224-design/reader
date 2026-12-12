@@ -1,10 +1,7 @@
 package com.linguareader.shared.ai
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.net.URL
 
 /**
@@ -27,9 +24,9 @@ class OpenAiCompatTranslator(
         jsonMode: Boolean,
         readTimeoutMs: Int,
         maxTokens: Int?
-    ): JSONObject = withContext(Dispatchers.IO) {
+    ): JSONObject {
         val first = runCatching { request(system, user, jsonMode, readTimeoutMs, maxTokens) }
-        first.getOrElse { error ->
+        return first.getOrElse { error ->
             if (!jsonMode) throw error
             when {
                 shouldRetryWithoutJsonMode(error) ->
@@ -44,7 +41,7 @@ class OpenAiCompatTranslator(
         }
     }
 
-    private fun request(
+    private suspend fun request(
         system: String,
         user: String,
         jsonMode: Boolean,
@@ -52,8 +49,7 @@ class OpenAiCompatTranslator(
         maxTokens: Int?
     ): JSONObject {
         val url = URL("${endpointBaseUrl.trimEnd('/')}/chat/completions")
-        val connection = url.openConnection() as HttpURLConnection
-        try {
+        return withAiConnection(url) { connection ->
             connection.requestMethod = "POST"
             connection.connectTimeout = 20_000
             connection.readTimeout = readTimeoutMs
@@ -73,9 +69,7 @@ class OpenAiCompatTranslator(
                 throw AiRequestException("AI 接口返回 HTTP $code：${text.take(300)}")
             }
             val content = extractReplyContent(JSONObject(text))
-            return parseJsonObject(content)
-        } finally {
-            connection.disconnect()
+            parseJsonObject(content)
         }
     }
 

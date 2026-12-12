@@ -58,7 +58,8 @@ class VocabularyRepository(
         lookup: WordLookup,
         entry: ContextualDictionaryEntry,
         pace: ReviewPace,
-        aiResult: AiLookupResult? = null
+        aiResult: AiLookupResult? = null,
+        pdfLocation: PdfWordLocation? = null
     ): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock {
             profiles.requireActiveBook(book)
@@ -88,7 +89,8 @@ class VocabularyRepository(
                 reviewCount = existing?.reviewCount ?: 0,
                 surfaceForms = surfaceForms,
                 // 同步冲突裁决的版本戳：本次保存的时间。
-                updatedAt = now
+                updatedAt = now,
+                pdfLocation = pdfLocation
             )
             val state = profiles.activeState()
             val record = SyncPayloadCodec.savedWordRecord(saved)

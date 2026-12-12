@@ -62,6 +62,7 @@ object ConflictResolver {
             locusAnchor = remote.locusAnchor,
             ttsChapterIndex = remote.ttsChapterIndex,
             ttsSentenceIndex = remote.ttsSentenceIndex,
+            listeningPositionRecorded = remote.listeningPositionRecorded,
             progressUpdatedAt = remote.progressUpdatedAt
         )
     }

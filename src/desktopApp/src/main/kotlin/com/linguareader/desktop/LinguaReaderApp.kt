@@ -31,6 +31,8 @@ import com.linguareader.shared.app.AppContext
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.DictionaryDatabase
 import com.linguareader.shared.data.LibraryRepository
+import com.linguareader.shared.data.PdfWordLocation
+import com.linguareader.shared.sync.BookSourceFile
 import com.linguareader.shared.tts.TtsPlaybackEngine
 import com.linguareader.shared.tts.TtsPlaybackState
 import com.linguareader.shared.data.VocabularyRepository
@@ -112,7 +114,8 @@ fun main(args: Array<String>) {
     val ttsState = mutableStateOf(TtsPlaybackState())
     val ttsProgressSaveFailureBookId = mutableStateOf<String?>(null)
     val ttsProgressNoticeLock = Any()
-    val engine = createDesktopTtsEngine(context, library,
+    val packAudio = DesktopPackAudio(DesktopPackRepository(home))
+    val engine = createDesktopTtsEngine(context, library, packAudio = packAudio,
         onProgressSaveResult = { bookId, failed ->
             // A late save from the previous book must not replace this book's status.
             synchronized(ttsProgressNoticeLock) {
@@ -142,7 +145,10 @@ fun main(args: Array<String>) {
                             val result = closeDesktopReaderAcceptance(
                                 runtimeResult ?: session.passed,
                                 DesktopReaderLifecycle.flushBeforeExit,
-                                dispose = { withContext(NonCancellable + Dispatchers.IO) { DesktopCefRuntime.dispose() } }
+                                dispose = {
+                                    engine.shutdown()
+                                    withContext(NonCancellable + Dispatchers.IO) { DesktopCefRuntime.dispose() }
+                                }
                             )
                             val closePassed = session.recordAutomaticClose(result)
                             automaticExitCode = if (closePassed) 0 else 1
@@ -156,6 +162,7 @@ fun main(args: Array<String>) {
                         try {
                             DesktopReaderLifecycle.flushBeforeExit?.invoke()
                             withContext(Dispatchers.IO) { DesktopCefRuntime.dispose() }
+                            engine.shutdown()
                             exitApplication()
                         } catch (failure: Exception) {
                             closing = false
@@ -172,7 +179,7 @@ fun main(args: Array<String>) {
             LinguaReaderTheme {
                 AppScaffold(
                     context, vocabulary, library, engine, ttsState, home,
-                    initialBook = initialBook,
+                    packAudio = packAudio, initialBook = initialBook,
                     ttsProgressSaveFailureBookId = ttsProgressSaveFailureBookId.value,
                     onReady = if (guiSmoke) {
                         {
@@ -211,13 +218,14 @@ fun LinguaReaderTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun AppScaffold(
+internal fun AppScaffold(
     context: AppContext,
     vocabulary: VocabularyRepository,
     library: LibraryRepository,
     engine: TtsPlaybackEngine,
     ttsState: androidx.compose.runtime.MutableState<TtsPlaybackState>,
     home: File,
+    packAudio: DesktopPackAudio,
     initialBook: Book? = null,
     ttsProgressSaveFailureBookId: String? = null,
     /** 首帧就绪回调（--guismoke 用）：窗口真正渲染出来后执行。 */
@@ -233,16 +241,35 @@ fun AppScaffold(
     var settingsPage by remember(pane) { mutableStateOf(DesktopSettingsPage.Home) }
     val voicePrefs = remember(context) { context.prefs("cloud_tts") }
     var voiceSettings by remember(voicePrefs) { mutableStateOf(DesktopCloudTtsSettings.fromPrefs(voicePrefs)) }
+
     val reviewPrefs = remember { context.prefs("review_settings") }
     val passagePrefs = remember(context) { context.prefs("reading_explanation_provider") }
     val syncScope = rememberCoroutineScope()
     val sync = remember { DesktopSyncController(context, library, vocabulary, home, syncScope) }
+    val passageStore = remember(library, sync.activeProfile) {
+        com.linguareader.shared.ai.ReadingExplanationStore(File(library.profiles.dataDir, "ai/reading-explanations"))
+    }
+    val translation = remember(context, library, sync.activeProfile) { DesktopTranslationService(context, library) }
+    val savedChapters = remember(library, sync.activeProfile) { DesktopSavedChapters(library.profiles.dataDir) }
+    val downloads = remember(savedChapters) { DesktopChapterDownloads(savedChapters, library, context, syncScope) }
+    DisposableEffect(downloads) { onDispose { downloads.close() } }
+    val characterVoices = remember(library, sync.activeProfile) { DesktopCharacterVoices(library.profiles.dataDir) }
+    val extras = remember(translation, savedChapters, characterVoices, passageStore) {
+        listOf(translation, savedChapters, characterVoices, passageStore)
+    }
+    val storage = remember(extras) { DesktopStorage(library, vocabulary, File(home, "packs"), extras) }
+    val readerPrefs = remember(context) { context.prefs("reader") }
+    var wordSpeechStatus by remember(voiceSettings, sync.activeProfile, pane) { mutableStateOf("") }
+    val speakWord = remember(voiceSettings, sync.activeProfile, pane) {
+        desktopWordSpeaker(voiceSettings) { wordSpeechStatus = it }
+    }
+    DisposableEffect(speakWord) { onDispose { speakWord("") } }
     val initialProfile = remember { sync.activeProfile }
     var reading by remember(sync.activeProfile) { mutableStateOf(initialBook.takeIf { initialProfile == sync.activeProfile }) }
-    val passageStore = remember(context, sync.activeProfile) {
-        com.linguareader.shared.ai.ReadingExplanationStore(File(com.linguareader.shared.sync.SyncProfiles.forFiles(context.filesDir).dataDir, "ai/reading-explanations"))
+    var passage by remember(sync.activeProfile, reading?.id) {
+        mutableStateOf<com.linguareader.shared.ai.ReadingExplanationAnchor?>(null)
     }
-    var passage by remember(sync.activeProfile, reading?.id) { mutableStateOf<com.linguareader.shared.ai.ReadingExplanationAnchor?>(null) }
+    var pdfLocation by remember(sync.activeProfile) { mutableStateOf<PdfWordLocation?>(null) }
     DisposableEffect(sync.activeProfile) {
         val profile = sync.activeProfile
         onDispose { if (sync.activeProfile != profile) engine.stop() }
@@ -256,20 +283,41 @@ fun AppScaffold(
     val dictionary: DictionaryDatabase? = remember(packState.registry) {
         packDictionary.takeIf { it.available() }
     }
-    val deletion = remember(library, vocabulary, engine, sync.activeProfile) {
-        DesktopBookDeletionController(library, vocabulary, additionalStores = listOf(passageStore), beforeDeletion = { book ->
+    val deletion = remember(library, vocabulary, engine, sync.activeProfile, extras, downloads) {
+        DesktopBookDeletionController(library, vocabulary, extras, beforeDeletion = { book ->
+            sync.beforeBookDeletion(book)
+            downloads.beforeBookDeletion(book)
             if (ttsState.value.bookId == book.id) engine.stop()
         })
     }
 
     Scaffold { padding ->
         if (reading != null) {
-            passage?.let { anchor -> DesktopExplanationDialog(reading!!, anchor, passageStore, passagePrefs) { passage = null } }
+            passage?.let { anchor ->
+                DesktopExplanationDialog(checkNotNull(reading), anchor, passageStore, passagePrefs) { passage = null }
+            }
             Surface(Modifier.fillMaxSize().padding(padding)) {
-                if (DesktopCefRuntime.available) {
+                if (reading!!.sourceFormat.equals("pdf", ignoreCase = true)) {
+                    val book = checkNotNull(reading)
+                    DesktopPdfPane(book, library, syncScope, initialLocation = pdfLocation,
+                        onBack = { reading = null; pdfLocation = null },
+                        lookup = { index, request, locator, close, saved ->
+                            DesktopReaderLookup(book, index, request, dictionary, packDictionary, translation,
+                                voicePrefs, vocabulary, reviewPrefs, close, saved, pdfLocation = locator)
+                        })
+                } else if (DesktopCefRuntime.available) {
+                    val currentBook = checkNotNull(reading)
+                    val savedRows by downloads.items.collectAsState()
                     DesktopReaderPane(
                         book = reading!!,
                         home = home,
+                        packDictionary = packDictionary, readerPrefs = readerPrefs, ttsPrefs = voicePrefs,
+                        engine = engine, playback = ttsState.value, ttsConfigured = voiceSettings.configured,
+                        hasOfflineAudio = { index ->
+                            val row = savedRows[SavedChapterKey(currentBook.id, index)]
+                            (row?.addedAt == currentBook.addedAt && row.playable) || packAudio.hasChapter(currentBook.id, index)
+                        },
+                        translation = translation,
                         dictionary = dictionary,
                         vocabulary = vocabulary,
                         reviewPrefs = reviewPrefs,
@@ -308,25 +356,46 @@ fun AppScaffold(
                 Surface(Modifier.fillMaxSize().weight(1f)) {
                     key(sync.activeProfile) {
                         when (pane) {
-                            Pane.Library -> LibraryPane(library, deletion) { reading = it }
-                            Pane.Review -> ReviewPane(vocabulary, reviewPrefs) { pane = Pane.Library }
-                            Pane.Vocabulary -> VocabularyPane(vocabulary)
+                            Pane.Library -> LibraryPane(library, deletion, translation, sync) {
+                                pdfLocation = null
+                                reading = it
+                            }
+                            Pane.Review, Pane.Vocabulary -> Column {
+                                if (wordSpeechStatus.isNotBlank()) Text(wordSpeechStatus, Modifier.padding(horizontal = 24.dp))
+                                if (pane == Pane.Review) ReviewPane(vocabulary, reviewPrefs,
+                                    onOpenLibrary = { pane = Pane.Library }, onSpeakWord = speakWord)
+                                else VocabularyPane(vocabulary, onSpeakWord = speakWord, onOpenPdf = { word ->
+                                    val book = library.loadBooks().firstOrNull {
+                                        it.id == word.bookId && it.sourceFormat.equals("pdf", ignoreCase = true)
+                                    }
+                                    if (book != null && word.pdfLocation != null && BookSourceFile.locate(book) != null) {
+                                        pdfLocation = word.pdfLocation
+                                        reading = book
+                                        true
+                                    } else false
+                                })
+                            }
                             Pane.Packs -> PacksPane(packs)
                             Pane.Settings, Pane.Listening -> {
                                 if (pane == Pane.Listening && settingsPage == DesktopSettingsPage.Home) {
                                     ListeningPane(
                                         library, engine, ttsState.value, voiceSettings.configured, ttsProgressSaveFailureBookId,
+                                        downloads = downloads, cacheable = voiceSettings.cacheable,
+                                        hasOfflineAudio = { book, index -> packAudio.hasChapter(book.id, index) },
                                         onVoiceSettings = { settingsPage = DesktopSettingsPage.Voice },
                                         onOpenLibrary = { pane = Pane.Library }
                                     )
                                 } else {
                                     SettingsPane(
-                                        settingsPage, reviewPrefs, voiceSettings, home, sync,
+                                        page = settingsPage, reviewPrefs = reviewPrefs, voiceSettings = voiceSettings, home = home, sync = sync,
                                         onOpen = { settingsPage = it }, packs = packs,
+                                        translation = translation, storage = storage, voicePrefs = voicePrefs, downloads = downloads,
+                                        characterVoices = characterVoices, library = library,
                                         onSaveVoice = { updated ->
                                             DesktopCloudTtsSettings.write(voicePrefs, updated)
                                             voiceSettings = updated
-                                            if (!updated.configured && ttsState.value.isPlaying) engine.pause()
+                                            downloads.resumePending()
+                                            if (!updated.configured && !engine.usesOfflineVoices && ttsState.value.isPlaying) engine.pause()
                                             engine.reconfigure()
                                         },
                                         onBack = {

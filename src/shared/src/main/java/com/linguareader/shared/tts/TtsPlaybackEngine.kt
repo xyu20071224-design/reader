@@ -61,7 +61,9 @@ class TtsPlaybackEngine(
     private val voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null },
     private val hasOfflineAudio: (String) -> Boolean = { false },
     private val offlineSynthesizerFactory: ((TtsSynthesizerListener) -> TtsSynthesizer)? = null,
-    private val hasSavedChapter: (String, Int) -> Boolean = { _, _ -> false }
+    private val hasSavedChapter: (String, Int) -> Boolean = { _, _ -> false },
+    initialSpeechRate: Float = 1f,
+    private val onSpeechRateChanged: (Float) -> Unit = {}
 ) {
     /**
      * 注意 [CoroutineExceptionHandler]：`SupervisorJob` 只负责「兄弟协程互不牵连」，
@@ -78,6 +80,8 @@ class TtsPlaybackEngine(
     private enum class Source { CONFIGURED, PACK, SYSTEM }
     private var source = Source.CONFIGURED
     private var offlineBookId: String? = null
+    var singleChapterPlayback: Boolean = false
+        private set
     private data class ChapterAlternative(val bookId: String, val chapter: Int, val source: Source)
     private var chapterAlternative: ChapterAlternative? = null
     val playingOfflinePack: Boolean get() = source == Source.PACK
@@ -87,10 +91,11 @@ class TtsPlaybackEngine(
     private var chapter: TtsChapter? = null
     private var chapterIndex = 0
     private var sentenceIndex = 0
+    private var clampSavedSentence = false
     /** 句内朗读片段序号（发言/旁白分离）：进度/跳句仍以句为单位，片段只是
      *  句内细分——一句话拆成旁白段+引语段时逐段换声。句推进时归零。 */
     private var segmentIndex = 0
-    private var speechRate = 1f
+    private var speechRate = initialSpeechRate.takeIf(Float::isFinite)?.coerceIn(0.5f, 2f) ?: 1f
     private var playing = false
     private var lastLoadedChapter: Int? = null
     private var requestedChapter: Int? = null
@@ -99,7 +104,7 @@ class TtsPlaybackEngine(
     private var progressSaveJob: Job? = null
     private var preparedChapterKey: String? = null
     private var speakAttempt = 0
-    private var state = TtsPlaybackState()
+    private var state = TtsPlaybackState(speechRate = speechRate)
     /** True while playback runs on the BUG-001 fallback engine; guards
      *  re-entering [fallbackToSystemTts]. */
     private var fallbackActive = false
@@ -152,10 +157,13 @@ class TtsPlaybackEngine(
         requestedChapter: Int,
         requestedSentence: Int,
         requestedSegment: Int = 0,
-        offlineOnly: Boolean = false
+        offlineOnly: Boolean = false,
+        singleChapter: Boolean = false,
+        clampSavedSentence: Boolean = false
     ) {
         val switchedBook = book?.id != newBook.id
-        if (switchedBook) offlineBookId = null
+        if (switchedBook || singleChapterPlayback) offlineBookId = null
+        singleChapterPlayback = singleChapter
         if (offlineOnly) {
             offlineBookId = newBook.id
             chapterAlternative = null
@@ -173,6 +181,7 @@ class TtsPlaybackEngine(
         chapter = null
         chapterIndex = requestedChapter.coerceIn(0, newBook.chapters.lastIndex.coerceAtLeast(0))
         sentenceIndex = requestedSentence.coerceAtLeast(0)
+        this.clampSavedSentence = clampSavedSentence
         segmentIndex = requestedSegment.coerceAtLeast(0)
         preparedChapterKey = null
         lastLoadedChapter = readerLoadedChapterFor(newBook.id)
@@ -193,8 +202,10 @@ class TtsPlaybackEngine(
     }
 
     fun startStandby(newBook: Book, requestedChapter: Int) {
+        clampSavedSentence = false
         val switchedBook = book?.id != newBook.id
-        if (switchedBook) offlineBookId = null
+        if (switchedBook || singleChapterPlayback) offlineBookId = null
+        singleChapterPlayback = false
         if (switchedBook) clearPackRegenerationPermission()
         navigationVersion++
         clearFallbackState()
@@ -258,6 +269,7 @@ class TtsPlaybackEngine(
 
     fun next() {
         if (book == null) return
+        clampSavedSentence = false
         navigationVersion++
         playing = true
         synthesizer?.stop()
@@ -269,6 +281,7 @@ class TtsPlaybackEngine(
 
     fun previous() {
         val currentBook = book ?: return
+        clampSavedSentence = false
         navigationVersion++
         playing = true
         synthesizer?.stop()
@@ -278,7 +291,7 @@ class TtsPlaybackEngine(
             sentenceIndex--
             segmentIndex = 0
             loadAndSpeakCurrent()
-        } else if (chapterIndex > 0) {
+        } else if (chapterIndex > 0 && !singleChapterPlayback) {
             // BUG-007/015: walk backwards to the previous non-blank sentence.
             // Landing on a blank tail sentence used to bounce playback back to
             // the chapter the user just left, and calling speakCurrent() here
@@ -320,12 +333,14 @@ class TtsPlaybackEngine(
     }
 
     fun setRate(rate: Float) {
+        if (!rate.isFinite()) return
         val clamped = rate.coerceIn(0.5f, 2f)
         if (clamped == speechRate) return
-        navigationVersion++
         speechRate = clamped
+        onSpeechRateChanged(clamped)
         updateState { it.copy(speechRate = clamped) }
         if (playing && book != null && chapter != null && lastLoadedChapter == chapterIndex) {
+            navigationVersion++
             synthesizer?.stop()
             speakCurrent()
         }
@@ -388,6 +403,7 @@ class TtsPlaybackEngine(
     fun stop() {
         chapterAlternative = null
         offlineBookId = null
+        singleChapterPlayback = false
         navigationVersion++
         clearPackRegenerationPermission()
         clearFallbackState()
@@ -515,7 +531,12 @@ class TtsPlaybackEngine(
 
     fun onReaderChapterSelected(bookId: String, selectedChapter: Int) {
         if (book?.id != bookId) return
+        if (singleChapterPlayback && selectedChapter != chapterIndex) {
+            stop()
+            return
+        }
         navigationVersion++
+        clampSavedSentence = false
         // BUG-014: a pending chapter handshake for the old chapter must not
         // linger — waitingForChapter() would drop speaker-tag upgrades and
         // page-follow until the next speak replaces the deferred.
@@ -624,8 +645,12 @@ class TtsPlaybackEngine(
             val loadedChapter = if (playingOfflinePack) extracted else withRefinedSpeakers(extracted)
             if (version != navigationVersion) return@launch
             chapter = loadedChapter
+            if (clampSavedSentence) {
+                clampSavedSentence = false
+                sentenceIndex = sentenceIndex.coerceAtMost((loadedChapter.sentenceCount - 1).coerceAtLeast(0))
+            }
             if (sentenceIndex >= loadedChapter.sentenceCount) {
-                if (chapterIndex >= currentBook.chapters.lastIndex) {
+                if (singleChapterPlayback || chapterIndex >= currentBook.chapters.lastIndex) {
                     finishPlayback()
                     return@launch
                 }
@@ -897,6 +922,7 @@ class TtsPlaybackEngine(
         val sentence = sentenceIndex
         progressSaveJob?.cancel()
         progressSaveJob = null
+        if (clampSavedSentence) return
         onProgressSave(currentBook, chapter, sentence)
     }
 
@@ -932,4 +958,3 @@ class TtsPlaybackEngine(
     private fun utteranceIdFor(chapter: Int, sentence: Int, segment: Int, attempt: Int): String =
         (book?.id.orEmpty()) + ":" + chapter + ":" + sentence + ":" + segment + ":" + attempt
 }
-

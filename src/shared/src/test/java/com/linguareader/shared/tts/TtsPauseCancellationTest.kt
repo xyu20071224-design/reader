@@ -21,7 +21,7 @@ class TtsPauseCancellationTest {
         override fun stop() = Unit
         override fun shutdown() = Unit
     }
-    private class Harness(scope: TestScope, initialSentence: Int) {
+    private class Harness(scope: TestScope, initialSentence: Int, readerChapter: Int? = 0) {
         lateinit var synth: FakeSynthesizer
         val book = book("first")
         val states = mutableListOf<TtsPlaybackState>()
@@ -34,7 +34,7 @@ class TtsPauseCancellationTest {
             onProgressSave = { _, _, _ -> },
             onState = { states += it },
             dispatcher = StandardTestDispatcher(scope.testScheduler),
-            readerLoadedChapterFor = { 0 }
+            readerLoadedChapterFor = { readerChapter }
         )
         init {
             engine.startPlayback(book, 0, initialSentence)
@@ -105,6 +105,18 @@ class TtsPauseCancellationTest {
             testScheduler.runCurrent()
             assertEquals(listOf("first A.", "first A."), h.texts)
             assertEquals(1.2f, h.synth.spoken.last().rate)
+        } finally { h.engine.shutdown() }
+    }
+
+    @Test fun speedChangeWhileWaitingForChapterAppliesToItsFirstSentence() = runTest {
+        val h = Harness(this, 0, readerChapter = null)
+        try {
+            assertEquals(emptyList(), h.texts)
+            h.engine.setRate(1.5f)
+            h.engine.onReaderChapterLoaded(h.book.id, 0)
+            testScheduler.runCurrent()
+            assertEquals(listOf("first A."), h.texts)
+            assertEquals(1.5f, h.synth.spoken.single().rate)
         } finally { h.engine.shutdown() }
     }
 

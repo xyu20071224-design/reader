@@ -44,6 +44,29 @@ class DesktopBookDeletionControllerTest {
         File(temporary.root, "vocabulary.json").writeText(array.toString())
     }
 
+    @Test fun deletionCleansOnlyTheSelectedBooksExplanationMaterials() = runBlocking {
+        val app = context
+        val library = LibraryRepository(app)
+        val target = seed(library, "target")
+        val other = seed(library, "other")
+        val store = com.linguareader.shared.ai.ReadingExplanationStore(
+            File(library.profiles.dataDir, "ai/reading-explanations")
+        )
+        val material = com.linguareader.shared.ai.ReadingExplanationMaterial(name = "source", text = "test")
+        store.saveMaterial(target.id, material)
+        store.saveMaterial(other.id, material)
+        val token = store.generationToken(target.id)
+        val controller = DesktopBookDeletionController(library, VocabularyRepository(app), listOf(store))
+        controller.request(target)
+        controller.cancel()
+        assertEquals(listOf(material), store.materials(target.id))
+        controller.request(target)
+        assertTrue(controller.confirm()!!.isComplete)
+        assertTrue(store.materials(target.id).isEmpty())
+        assertTrue(store.generationToken(target.id) > token)
+        assertEquals(listOf(material), store.materials(other.id))
+    }
+
     @Test fun confirmationShowsCountAndCancelLeavesAllFixtureBytesUntouched() = runBlocking {
         val library = LibraryRepository(context)
         val vocabulary = VocabularyRepository(context)
