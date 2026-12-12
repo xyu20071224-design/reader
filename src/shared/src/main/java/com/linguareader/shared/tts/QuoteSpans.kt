@@ -49,7 +49,12 @@ object QuoteSpans {
         while (i < block.length && block[i].isWhitespace()) i++
         val start = i
         while (i < block.length && block[i].isDigit()) i++
-        return i > start && i < block.length && block[i] in "\"”″"
+        if (i == start) return false
+        if (block.getOrNull(i) == '.' && block.getOrNull(i + 1)?.isDigit() == true) {
+            i++
+            while (i < block.length && block[i].isDigit()) i++
+        }
+        return i < block.length && block[i] in "\"”″"
     }
 
     /**
@@ -57,15 +62,30 @@ object QuoteSpans {
      * 才把中间的数字标记当作尺寸（"Cut a 12" by 18" sheet,"）。
      * 另一处尺寸本身不能作为闭合证据，例如 "42" and a 12" ruler。
      */
-    private fun closingQuoteAhead(block: String, text: String, index: Int): Int {
-        var next = text.indexOf('"', index + 1)
+    private fun closingQuoteAhead(blocks: List<String>, blockIndex: Int, text: String, index: Int): Int {
+        val block = blocks[blockIndex]
+        val next = nextNonMeasurementQuote(block, text, index + 1)
+        if (next >= 0) return if (isClosingQuote(block, next)) next else -1
+
+        // 本段只剩尺寸时，看下一非空段的第一个引号。新对白的开引号不能充当闭合证据。
+        var i = blockIndex + 1
+        while (i < blocks.size && blocks[i].isBlank()) i++
+        val following = blocks.getOrNull(i) ?: return -1
+        val mark = nextNonMeasurementQuote(following, normalizeQuotes(following), 0)
+        return if (isClosingQuote(following, mark)) text.length else -1
+    }
+
+    private fun nextNonMeasurementQuote(block: String, text: String, start: Int): Int {
+        var next = text.indexOf('"', start)
         while (next >= 0 && possibleMeasurementMark(block, next)) {
             next = text.indexOf('"', next + 1)
         }
-        if (next < 0 || block[next] == '“' || block[next] == '‘') return -1
-        if (block[next - 1].isWhitespace() || block.getOrNull(next + 1)?.isLetterOrDigit() == true) return -1
         return next
     }
+
+    private fun isClosingQuote(block: String, index: Int): Boolean =
+        index > 0 && block[index] != '“' && block[index] != '‘' &&
+            !block[index - 1].isWhitespace() && block.getOrNull(index + 1)?.isLetterOrDigit() != true
 
     /**
      * 每个块的引语区间（原块文本坐标，闭区间）。
@@ -76,7 +96,7 @@ object QuoteSpans {
     fun spans(blocks: List<String>): List<List<IntRange>> {
         val result = mutableListOf<List<IntRange>>()
         var inQuote = false
-        for (block in blocks) {
+        for ((blockIndex, block) in blocks.withIndex()) {
             val text = normalizeQuotes(block)
             val spans = mutableListOf<IntRange>()
             var open = if (inQuote) 0 else -1
@@ -86,7 +106,7 @@ object QuoteSpans {
                 if (possibleMeasurementMark(block, index)) {
                     if (open < 0) continue
                     // 同一串尺寸共用一次前瞻，扫描仍为线性。
-                    if (index > closing) closing = closingQuoteAhead(block, text, index)
+                    if (index > closing) closing = closingQuoteAhead(blocks, blockIndex, text, index)
                     if (closing > index) continue
                 }
                 if (open < 0) {

@@ -11,6 +11,17 @@ import org.junit.Test
 class SpeakerRuleTaggerTest {
 
     @Test
+    fun measurementsLeaveNarrationAndRealQuoteOrdinalsIntact() {
+        val index = SpeakerRuleTagger.index(
+            listOf("He stands 6' 2\" tall. The door is 72\" high.", "Alice said, \"Go.\" Then he left.")
+        )
+        assertEquals(listOf("narrator", "narrator", "Alice", "narrator"), index.ruleSpeakers)
+        assertEquals(listOf(null, null, 0, null), index.slots.map { it.quote })
+        assertEquals(1, index.quoteCount)
+        assertEquals(listOf("Go."), index.quotesOf(1))
+    }
+
+    @Test
     fun inchMarksDoNotConsumeAQuoteOrdinalOrChangeTheNextVoice() {
         val blocks = listOf(
             "He was 6'2\" tall.",

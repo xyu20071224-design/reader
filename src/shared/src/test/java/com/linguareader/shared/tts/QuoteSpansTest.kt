@@ -18,6 +18,51 @@ import kotlin.test.assertTrue
 class QuoteSpansTest {
 
     @Test
+    fun measurementsDoNotStartDialogueOrLeakIntoTheNextBlock() {
+        for (size in listOf("6'2\"", "6' 2.5\"", "5'\u00a010\"", "6’ 2.5”", "6′ 2″", "12\"", "8”")) {
+            val line = "He measured $size today."
+            val blocks = listOf(line, "", "\"Go,\" she said.")
+            assertEquals(listOf(emptyList(), emptyList(), listOf(0..4)), QuoteSpans.spans(blocks), size)
+            assertEquals(line.length, QuoteSpans.normalizeQuotes(line).length)
+        }
+    }
+
+    @Test
+    fun heightInsideSpeechDoesNotEndItEvenAcrossParagraphs() {
+        val first = "“He stands 6' 2\" tall."
+        val next = "I checked,” she said."
+        assertEquals(
+            listOf(listOf(first.indices), emptyList(), listOf(0..next.indexOf('”'))),
+            QuoteSpans.spans(listOf(first, "", next))
+        )
+    }
+
+    @Test
+    fun numericAnswersKeepTheirClosingQuotes() {
+        for (answer in listOf("\"2\"", "“12”", "‘42’", "\"Room 101\"")) {
+            val line = "She said $answer and left."
+            val start = line.indexOf(answer)
+            val next = "\"Go,\" she said."
+            assertEquals(
+                listOf(listOf(start until start + answer.length), listOf(0..4)),
+                QuoteSpans.spans(listOf(line, next))
+            )
+        }
+    }
+
+    @Test
+    fun measurementsPreserveOriginalTextOffsetsAndSpeakerBoundaries() {
+        val lead = "At 6' 2\" tall, Alice said,"
+        val speech = "“Try the 5' 9\" frame.”"
+        val block = "$lead $speech"
+        val parts = TtsChapter(0, "Sizes", listOf(block), listOf("Alice")).utterances
+        assertEquals(listOf(lead, speech), parts.map { it.text })
+        assertEquals(listOf("narrator", "Alice"), parts.map { it.speaker })
+        assertEquals(listOf(0, block.indexOf(speech)), parts.map { it.offset })
+        for (part in parts) assertEquals(part.text, block.substring(part.offset, part.offset + part.length))
+    }
+
+    @Test
     fun inchesNeverOpenDialogueOrCarryIntoTheNextBlock() {
         val blocks = listOf(
             "He was 6'2\" tall.", "The door was open.", "A 12\" by 18\" print.",
