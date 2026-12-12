@@ -3,7 +3,8 @@
 - 修复前，`He was 6'2" tall.` 的直双引号会打开引语，连下一段 `The door was open.` 也被标为对白。共享扫描器现保留这两段旁白，后续真实对白从第 0 条引语开始，原文和高亮坐标不变。
 - 新增 6 个共享层用例和 1 个 Android 角色索引用例，覆盖直引号、弯引号、英尺英寸、连续尺寸、数字结尾的真实对白、跨段配对、角色和片段坐标。对白里数字后的双引号有歧义时，若本段找不到后续明确的闭引号，优先结束对白。
 - 音频管线版本升至 4。旧缓存不再命中，预生成音频包须用 v4 缓存重新生成。
-- 提交 `c1e8d8c1` 的 [三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/48926064389) 中，Windows、Linux、macOS 均通过 `:shared:test`、`:desktopApp:test` 和安装包构建。[CI](https://github.com/xyu20071224-design/reader/actions/runs/48926064364) 通过资源发布工具检查与 Android Lint（0 错误、137 警告）。Android 联合单测步骤超过 16 分钟仍无报告，该次运行不作为通过依据。
+- 提交 `c1e8d8c1` 的 [三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/48926064389) 中，Windows、Linux、macOS 均通过 `:shared:test`、`:desktopApp:test` 和安装包构建。[CI](https://github.com/xyu20071224-design/reader/actions/runs/48926064364) 通过资源发布工具检查与 Android Lint（0 错误、137 警告）。取消长时间没有进展的联合单测后，日志显示 `PackViewModelTest.switchingLibrariesRefreshesAudioBookTitlesAndDiscardsChapterTargets` 在 `PackRepository.checkAudioVersion` 拒绝内置的 v3 示例包。
+- 核对示例 EPUB 两章共六句，均无引号或尺寸，v4 分段未变。示例包升级为 1.0.1，更新管线版本、目录和两章摘要，逐文件核对六段 MP3 的 SHA-256 均未改变。重新打开示例时检查已安装包的管线版本。增加发布工具的内置包与原书校验。
 - 本机 Windows 终端无法启动，未进行真机或模拟器试听。
 
 ## 2026-12-08 Android 可下载英汉词典与原句释义对照

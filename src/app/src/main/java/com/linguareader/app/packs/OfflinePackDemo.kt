@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.LibraryRepository
+import com.linguareader.shared.tts.TtsPipelineContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,8 +25,11 @@ object OfflinePackDemo {
                         library.importDownloadedFile(file, "The Harbor Light")
                     }
                 check(book.id == BOOK_ID)
-                val installed = packs.registry().byId(PACK_ID)
-                if (installed?.manifest?.audioPayload?.bookId != book.id || !packs.verify(PACK_ID).ok) {
+                val audio = packs.registry().byId(PACK_ID)?.manifest?.audioPayload
+                // A valid checksum alone does not guarantee compatible segment numbers.
+                if (audio == null || audio.bookId != book.id ||
+                    audio.pipelineVersion != TtsPipelineContract.VERSION || !packs.verify(PACK_ID).ok
+                ) {
                     withAsset(context, "harbor.lrpack") { file -> packs.install(Uri.fromFile(file)) }
                 }
                 book

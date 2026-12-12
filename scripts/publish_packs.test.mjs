@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {createDictionary, inspectPack, publish} from './publish_packs.mjs';
 
 async function fixture(fn) {
@@ -70,6 +71,14 @@ test('new package version replaces catalogue entry while preserving the old down
 
 // Stored ZIP writer for independently malformed archives; production always uses JDK ZipFile.
 const sha = data => crypto.createHash('sha256').update(data).digest('hex');
+
+test('bundled narration matches the current pipeline and the exact demo EPUB', () => {
+  const assets = new URL('../src/app/src/main/assets/offline-demo/', import.meta.url);
+  const pack = inspectPack(fileURLToPath(new URL('harbor.lrpack', assets)));
+  assert.equal(pack.packId, 'harbor-demo-audio');
+  assert.equal(pack.audio.pipelineVersion, AUDIO_PIPELINE_VERSION);
+  assert.equal(pack.audio.bookId, sha(fs.readFileSync(new URL('harbor.epub', assets))).slice(0, 20));
+});
 function crc32(data) { let n=0xffffffff;for(const b of data){n^=b;for(let i=0;i<8;i++)n=(n>>>1)^((n&1)?0xedb88320:0);}return (n^0xffffffff)>>>0; }
 function zip(entries) {
   const files=[],central=[];let offset=0;
