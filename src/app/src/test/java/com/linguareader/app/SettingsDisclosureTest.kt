@@ -84,10 +84,9 @@ class SettingsDisclosureTest {
         compose.runOnIdle { assertEquals(null, appearance.presetId) }
         toggle(R.string.appearance_reading_page)
         row(R.string.reader_theme_sepia).performScrollTo().performClick()
-        // Bring the whole horizontal picker into the vertical viewport before positioning its font.
-        val sans = context.getString(R.string.reader_font_sans)
-        compose.onNode(hasScrollAction() and hasAnyChild(hasText(sans))).performScrollTo()
+        // The font chips now wrap in a FlowRow inside the vertical settings column.
         row(R.string.reader_font_sans).performScrollTo().assertIsDisplayed().performClick()
+        row(R.string.reader_font_sans).assertIsSelected()
         compose.runOnIdle {
             assertEquals(ReaderTheme.SEPIA, typography.theme)
             assertEquals(ReaderFont.SANS, typography.fontFamily)

@@ -33,7 +33,7 @@ jobs:
         env:
           PYTHONUTF8: '1'
         run: |
-          import json, os, subprocess, tempfile
+          import json, os, shutil, subprocess, tempfile
           from pathlib import Path
           app = Path("src/desktopApp/build/compose/binaries/main/app/LinguaReader").resolve()
           root = Path(tempfile.mkdtemp(dir=os.environ["RUNNER_TEMP"]))
@@ -52,13 +52,30 @@ jobs:
           """, encoding="utf-8")
           subprocess.run(["java", "-cp", str(app / "app" / "*"), str(helper), str(cache)],
                          check=True, timeout=300)
-          fixture = Path("测试电子书-TheLanternLibrary.epub").resolve(strict=True)
+          fixture = root / "fixture.epub"
+          shutil.copyfile(Path("测试电子书-TheLanternLibrary.epub"), fixture)
           opts = f'-Dlr.jcef.cache="{cache}" -Dlr.readerAcceptance.selection=true'
-          result = subprocess.run([str(app / "LinguaReader.exe"), "--reader-acceptance-auto",
-                                   str(fixture), str(home)], env=dict(os.environ, JAVA_TOOL_OPTIONS=opts), timeout=210)
+          process = subprocess.Popen([str(app / "LinguaReader.exe"), "--reader-acceptance-auto",
+                                      str(fixture), str(home)], env=dict(os.environ, JAVA_TOOL_OPTIONS=opts,
+                                      PATH=os.environ["PATH"] + os.pathsep + str(app / "app")))
+          try:
+              result = process.wait(timeout=185)
+          except subprocess.TimeoutExpired:
+              print("Reader timeout, diagnostic stacks for the isolated process")
+              subprocess.run(["jcmd", str(process.pid), "Thread.print"], timeout=15)
+              raise
+          finally:
+              if process.poll() is None:
+                  process.kill()
+              for name in ("reader-acceptance.json", "reader-acceptance.jsonl"):
+                  path = home / name
+                  if path.exists():
+                      print(path.read_text(encoding="utf-8")[-6000:])
+                  else:
+                      print("Missing report:", name)
           report = json.loads((home / "reader-acceptance.json").read_text(encoding="utf-8"))
-          print(json.dumps(report, ensure_ascii=False))
-          result.check_returncode()
+          if result != 0:
+              raise SystemExit(result)
           required = ["自动验收通过", "启用真实选区验收", "本轮执行导入", "自动关闭通过"]
           if not all(report[k] is True for k in required) or report["JS桥接往返次数"] < 1:
               raise SystemExit("真实阅读器验收未通过")
@@ -86,7 +103,7 @@ jobs:
           set -eu
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-35;google_apis;x86_64"
-          "$sdk/sdkmanager" emulator "$image"
+          "$sdk/sdkmanager" platform-tools emulator "$image"
           echo no | "$sdk/avdmanager" create avd -n lr_acceptance -k "$image" -d pixel_6
           curl --fail --location --retry 3 -o "$RUNNER_TEMP/dict.lrpack" \
             https://github.com/xyu20071224-design/reader/releases/download/v2.3.5/koreader-en-zh-1.0.0.lrpack
@@ -95,6 +112,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb version
+          if [[ -e /dev/kvm && ! -w /dev/kvm ]]; then
+            # Grant only this hosted runner user access to acceleration on the disposable VM.
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
           "$ANDROID_HOME/emulator/emulator" -avd lr_acceptance -port 5554 -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-audio > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emupid=$!
           trap 'tail -40 "$RUNNER_TEMP/emulator.log"; kill "$emupid" 2>/dev/null || true' EXIT
@@ -117,7 +140,7 @@ jobs:
           boot
           package=com.linguareader.app.verify
           device install -g src/app/build/outputs/apk/debug/app-debug.apk
-          device install -g src/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          device install -t -g src/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           device shell run-as "$package" mkdir -p files/dictionary-acceptance
           archive=files/dictionary-acceptance/koreader-en-zh-1.0.0.lrpack
           device exec-in run-as "$package" tee "$archive" < "$RUNNER_TEMP/dict.lrpack" > /dev/null
@@ -127,7 +150,9 @@ jobs:
             shift
             device shell am instrument -w -r -e class "com.linguareader.app.$target" "$@" \
               "$package.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$RUNNER_TEMP/test-result.txt"
-            grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/test-result.txt"
+            local count=1
+            if [[ "$target" = reader.ReaderExplanationSelectionDeviceTest ]]; then count=3; fi
+            grep -Eq "^OK \\($count tests?\\)" "$RUNNER_TEMP/test-result.txt"
             grep -qx 'INSTRUMENTATION_STATUS_CODE: 0' "$RUNNER_TEMP/test-result.txt"
             if grep -Eq '^INSTRUMENTATION_STATUS_CODE: -' "$RUNNER_TEMP/test-result.txt"; then
               echo "Skipped or failed device test" >&2
@@ -145,7 +170,10 @@ jobs:
           boot
           check_case "$tts#offlineNinthChapterPlaysFullyWithoutSynthesis" -e ttsSelectedPhase full
           check_case "$tts#offlineRestartDirectoryPlaybackPauseSkipCompletionAndDelete" -e ttsSelectedPhase offline
-          device shell run-as "$package" cat files/tts-selected-acceptance-v2/evidence.txt | grep -E 'OFFLINE_REBOOT|FULL_CHAPTER9|CACHE_READY'
+          device shell run-as "$package" cat files/tts-selected-acceptance-v2/evidence.txt > "$RUNNER_TEMP/tts.txt"
+          for marker in 'CACHE_READY' 'FULL_CHAPTER9 completed' 'OFFLINE_REBOOT' 'DELETE chapter5'; do
+            grep -F "$marker" "$RUNNER_TEMP/tts.txt"
+          done
           check_case "$dictionary#realArchiveReaderComparisonAndOfflineRestart" -e dictionaryPhase restart
           check_case "$dictionary#resourceCenterDefaultsButtons" -e dictionaryPhase settings -e dictionaryOfflineProbe true
           check_case reader.ReaderExplanationSelectionDeviceTest
