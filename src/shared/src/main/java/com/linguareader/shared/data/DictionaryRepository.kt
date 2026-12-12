@@ -111,9 +111,15 @@ class DictionaryRepository(private val db: DictionaryDatabase) {
         if (clean.isBlank()) return null
 
         val exact = cachedQuery(clean)
-        // Unqualified -ing forms can be independent headwords, such as "evening".
-        // Keep the dictionary's lemma order for other forms when the context is inconclusive.
-        val preferExact = inferred != PartOfSpeech.UNKNOWN || clean.endsWith("ing")
+        val mapped = db.lemmaCandidates(clean)
+        // An unqualified -ing can be a headword in its own right (evening). A forms-table
+        // mapping with a spelling change (making -> make, running -> run) is stronger
+        // evidence for an inflection. An explicit noun context still wins below.
+        val standaloneIng = clean.endsWith("ing") && mapped.none { lemma ->
+            !lemma.equals(clean, ignoreCase = true) && !lemma.equals(clean.dropLast(3), ignoreCase = true)
+        }
+        val preferExact = if (inferred == PartOfSpeech.UNKNOWN) standaloneIng
+            else !(inferred == PartOfSpeech.VERB && clean.endsWith("ed"))
         if (preferExact && exact != null) {
             if (inferred == PartOfSpeech.UNKNOWN) return exact
             val senses = ContextAnalyzer.senses(exact.translation, inferred)
@@ -124,7 +130,6 @@ class DictionaryRepository(private val db: DictionaryDatabase) {
             if (mayMatchContext) return exact
         }
 
-        val mapped = db.lemmaCandidates(clean)
         val mappedEntries = mapped.asSequence()
             .filter { it.isNotBlank() && !it.equals(clean, ignoreCase = true) }
             .mapNotNull(::cachedQuery)

@@ -33,9 +33,23 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      - name: 复用 Robolectric 的 Android 运行时
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-${{ runner.os }}-${{ hashFiles('src/app/build.gradle.kts') }}
+
       - name: 运行单元测试
         # :app 的 JVM 单测 + :shared 的纯逻辑单测一起跑（桌面迁移 M1 起，见根目录 迁移方案-桌面Windows版.md）
         run: ./gradlew :app:testDebugUnitTest :shared:test --continue --stacktrace
+
+      - name: 按模块核对单测 XML 与跳过项
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python_bin=python3
+          if [[ "${{ runner.os }}" == "Windows" ]]; then python_bin=python; fi
+          "$python_bin" scripts/summarize_test_results.py shared/build/test-results/test app/build/test-results/testDebugUnitTest
 
       - name: 上传本轮 JVM 与视觉验收证据
         if: always()

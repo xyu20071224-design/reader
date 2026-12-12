@@ -81,6 +81,23 @@ jobs:
               raise SystemExit("真实阅读器验收未通过")
           if len(report["门禁"]) != 6 or any(row["结果"] != "通过" for row in report["门禁"]):
               raise SystemExit("阅读器验收缺少阶段")
+      - name: 用原版 KOReader 英汉包核对桌面查词
+        shell: python
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          import hashlib, os, shutil, subprocess, zipfile
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          archive, db = root / "dict.lrpack", root / "koreader.sqlite"
+          subprocess.run(["curl.exe", "--fail", "--location", "--retry", "3", "-o", str(archive),
+                          "https://github.com/xyu20071224-design/reader/releases/download/v2.3.5/koreader-en-zh-1.0.0.lrpack"], check=True)
+          if hashlib.sha256(archive.read_bytes()).hexdigest() != "4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea":
+              raise SystemExit("Dictionary SHA-256 mismatch")
+          with zipfile.ZipFile(archive) as pack, pack.open("dictionary/koreader-en-zh.sqlite") as src, db.open("wb") as dst:
+              shutil.copyfileobj(src, dst)
+          subprocess.run([str(Path("src/gradlew.bat").resolve()), ":desktopApp:checkReaderDictionary"],
+                         cwd="src", env=dict(os.environ, LR_ACCEPTANCE_DICT=str(db)), check=True)
 
   android:
     name: Android 35 独立安装与离线重启
@@ -104,7 +121,16 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-35;google_apis;x86_64"
           "$sdk/sdkmanager" platform-tools emulator "$image"
-          echo no | "$sdk/avdmanager" create avd -n lr_acceptance -k "$image" -d pixel_6
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/lr-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          avd="$ANDROID_AVD_HOME/lr_acceptance.avd"
+          echo no | "$sdk/avdmanager" create avd -n lr_acceptance -k "$image" -d pixel_6 -p "$avd"
+          test -s "$avd/config.ini"
+          # Some command-line tools put the index under XDG_CONFIG_HOME even with an explicit -p.
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/lr_acceptance.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | tee "$RUNNER_TEMP/lr-avds.txt"
+          grep -Fx lr_acceptance "$RUNNER_TEMP/lr-avds.txt"
           curl --fail --location --retry 3 -o "$RUNNER_TEMP/dict.lrpack" \
             https://github.com/xyu20071224-design/reader/releases/download/v2.3.5/koreader-en-zh-1.0.0.lrpack
           echo "4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea  $RUNNER_TEMP/dict.lrpack" | sha256sum --check
@@ -118,14 +144,15 @@ jobs:
             # Grant only this hosted runner user access to acceleration on the disposable VM.
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
+          adb start-server
           "$ANDROID_HOME/emulator/emulator" -avd lr_acceptance -port 5554 -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-audio > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emupid=$!
           trap 'tail -40 "$RUNNER_TEMP/emulator.log"; kill "$emupid" 2>/dev/null || true' EXIT
           device() { adb -s emulator-5554 "$@"; }
           boot() {
-            timeout 180 adb -s emulator-5554 wait-for-device
             for attempt in {1..180}; do
-              if [[ "$(device shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then
+              kill -0 "$emupid" || return 1
+              if [[ "$(device shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then
                 device shell input keyevent 82
                 device shell settings put global window_animation_scale 0
                 device shell settings put global transition_animation_scale 0

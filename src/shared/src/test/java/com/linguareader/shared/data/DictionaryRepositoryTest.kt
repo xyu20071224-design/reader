@@ -54,6 +54,28 @@ class DictionaryRepositoryTest {
     }
 
     @Test
+    fun inflectionsWithTheirOwnEntriesKeepTheDictionaryLemmaUnlessContextSelectsTheNoun() {
+        val db = FakeDictionaryDb(
+            entries = mapOf(
+                "studied" to RawDictionaryEntry("studied", "", "a. 刻意的\\nv. 学习的过去式", ""),
+                "study" to RawDictionaryEntry("study", "", "v. 学习", ""),
+                "making" to RawDictionaryEntry("making", "", "n. 制作", ""),
+                "make" to RawDictionaryEntry("make", "", "v. 制造", ""),
+                "running" to RawDictionaryEntry("running", "", "n. 跑步\\na. 流动的", ""),
+                "run" to RawDictionaryEntry("run", "", "v. 跑", "")
+            ),
+            forms = mapOf("studied" to listOf("study"), "making" to listOf("make"), "running" to listOf("run"))
+        )
+        for ((surface, lemma) in listOf("studied" to "study", "making" to "make", "running" to "run")) {
+            val entry = lookup(surface, "$surface.", db).wordEntry
+            assertEquals(lemma, entry?.headword)
+            assertEquals(surface, entry?.surfaceWord)
+        }
+        assertEquals("making", lookup("making", "The making of a book.", db).wordEntry?.headword)
+        assertEquals("run", lookup("running", "She is running fast.", db).wordEntry?.headword)
+    }
+
+    @Test
     fun exactHeadwordAndMappedLemmaAreRankedByContext() {
         val db = FakeDictionaryDb(
             entries = mapOf(

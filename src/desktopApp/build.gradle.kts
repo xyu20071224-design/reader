@@ -81,3 +81,11 @@ compose.desktop.application {
         }
     }
 }
+
+// Separate from ordinary offline unit tests. The caller supplies the verified SQLite file.
+tasks.register<JavaExec>("checkReaderDictionary") {
+    dependsOn("testClasses")
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("com.linguareader.desktop.DesktopDictionaryLookupTestKt")
+    doFirst { args(requireNotNull(System.getenv("LR_ACCEPTANCE_DICT")) { "LR_ACCEPTANCE_DICT required" }) }
+}

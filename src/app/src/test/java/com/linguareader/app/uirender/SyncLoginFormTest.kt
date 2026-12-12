@@ -2,7 +2,10 @@ package com.linguareader.app.uirender
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -54,23 +57,39 @@ class SyncLoginFormTest {
         }
         label(R.string.sync_claim_legacy_library).assertIsOff()
         label(R.string.sync_advanced_toggle).performScrollTo().performClick()
-        // The editable fields are username, password, IPv4 address, full URL and certificate pin.
-        for ((index, replacement) in listOf(0 to "beta", 2 to "127.0.0.2:8787",
-            3 to "https://second.example.test", 4 to "aa".repeat(32))) {
-            input(1, "old-target-password")
-            label(R.string.sync_claim_legacy_library).performScrollTo().performClick()
+        // SyncSheet merges IPv4 and full URL into the same server field.
+        val server = 0
+        val fingerprint = 1
+        val username = 2
+        val password = 3
+        fun login() = label(R.string.ui_sync_login_enable).performScrollTo()
+        fun consent() = label(R.string.sync_claim_legacy_library).performScrollTo()
+        for ((index, replacement) in listOf(username to "beta", server to "127.0.0.2:8787",
+            server to "https://second.example.test", fingerprint to "aa".repeat(32))) {
+            val before = submissions.size
+            input(password, "old-target-password")
+            login().assertIsEnabled()
+            consent().performClick()
+            consent().assertIsOn()
             input(index, replacement)
-            label(R.string.sync_claim_legacy_library).assertIsOff()
-            label(R.string.sync_login).performScrollTo().performClick()
-            assertEquals("" to false, submissions.last())
+            consent().assertIsOff()
+            // A cleared password disables login. A new password must not revive legacy consent.
+            login().assertIsNotEnabled()
+            assertEquals(before, submissions.size)
+            input(password, "new-target-password")
+            login().assertIsEnabled().performClick()
+            assertEquals("new-target-password" to false, submissions.last())
+            login().assertIsNotEnabled()
         }
-        input(1, "chosen-password")
-        label(R.string.sync_claim_legacy_library).performScrollTo().performClick()
-        label(R.string.sync_login).performScrollTo().performClick()
+        input(password, "chosen-password")
+        consent().performClick()
+        login().assertIsEnabled().performClick()
         assertEquals("chosen-password" to true, submissions.last())
-        label(R.string.sync_claim_legacy_library).assertIsOff()
-        label(R.string.sync_login).performScrollTo().performClick()
-        assertEquals("" to false, submissions.last())
+        consent().assertIsOff()
+        login().assertIsNotEnabled()
+        input(password, "next-password")
+        login().assertIsEnabled().performClick()
+        assertEquals("next-password" to false, submissions.last())
         assertEquals(6, submissions.size)
     }
 }

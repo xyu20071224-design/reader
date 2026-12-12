@@ -44,6 +44,14 @@ jobs:
           chmod +x gradlew
           ./gradlew :shared:test :desktopApp:test --continue --stacktrace
 
+      - name: 按模块核对单测 XML 与跳过项
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python_bin=python3
+          if [[ "${{ runner.os }}" == "Windows" ]]; then python_bin=python; fi
+          "$python_bin" scripts/summarize_test_results.py shared/build/test-results/test desktopApp/build/test-results/test
+
       - name: 上传本轮单测证据
         if: always()
         uses: actions/upload-artifact@v4
