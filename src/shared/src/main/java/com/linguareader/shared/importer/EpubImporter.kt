@@ -71,7 +71,12 @@ class EpubImporter(private val booksDir: File) {
         val chapters = spineIds.mapIndexed { index, idRef ->
             val item = requireNotNull(manifest[idRef]) { "EPUB 书脊缺少章节定义：$idRef" }
             val href = decodeHref(item.attr("href").substringBefore('#').substringBefore('?'))
-            val file = File(opfDir, href).canonicalFile
+            val declared = File(opfDir, href).canonicalFile
+            // Some older packages put a bare XHTML name (often the title page) at
+            // the ZIP root. Never reinterpret a directory, URL or traversal path.
+            val file = if (!declared.exists() && opfDir != root &&
+                href.none { it in "/\\:" } && href.substringAfterLast('.', "").lowercase() in setOf("xhtml", "html", "htm")
+            ) File(root, href).canonicalFile else declared
             require(file.isFile && file.path.startsWith(root.path + File.separator)) { "EPUB 找不到章节：$href" }
             val heading = sanitizeHtml(file)
             val relative = file.relativeTo(root).invariantSeparatorsPath

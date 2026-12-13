@@ -63,6 +63,27 @@ class EpubImporterTest {
     }
 
     @Test
+    fun rootLevelTitlePageIsUsedOnlyWhenTheDeclaredBareChapterIsMissing() {
+        val importer = EpubImporter(kotlin.io.path.createTempDirectory().toFile())
+        val rootPage = "titlepage.xhtml" to chapter
+        val xml = opf.replace("chapter1.xhtml", "titlepage.xhtml")
+        fun chapterPath(file: File): String {
+            val book = importer.import(file)
+            val actual = File(book.extractedDir, book.chapters.single().relativePath)
+            assertTrue(actual.isFile)
+            return actual.relativeTo(book.packageDirectory()).invariantSeparatorsPath
+        }
+        assertEquals("titlepage.xhtml", chapterPath(epub(rootPage, packageXml = xml)))
+        assertEquals("OEBPS/chapter1.xhtml", chapterPath(epub("chapter1.xhtml" to chapter)))
+        assertFailsWith<IllegalArgumentException> {
+            importer.import(epub(rootPage, packageXml = opf.replace("chapter1.xhtml", "missing/titlepage.xhtml")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            importer.import(epub(rootPage, packageXml = opf.replace("chapter1.xhtml", "../../titlepage.xhtml")))
+        }
+    }
+
+    @Test
     fun keepsPlusPathsAndEveryNavigationFragment() {
         val xml = opf.replace("chapter1.xhtml", "chapter+%231.xhtml")
             .replace("</manifest>", """<item id="nav" href="nav/toc.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>""")

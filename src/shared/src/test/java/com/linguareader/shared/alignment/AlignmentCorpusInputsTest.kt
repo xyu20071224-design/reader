@@ -26,7 +26,10 @@ class AlignmentCorpusInputsTest {
         assertFalse(File(repo, ".git").exists())
         assertFalse(File(repo, "artifacts/lotr-book").exists())
         assertFailsWith<IllegalStateException> { AlignmentCorpusInputs.repoRoot(module, temporary.root.path) }
-        assertFailsWith<IllegalStateException> { AlignmentCorpusInputs.repoRoot(temporary.root, null) }
+        // Gradle may put java.io.tmpdir under the actual checkout. Its filesystem
+        // root has no parent checkout, so this negative case is independent of TMP.
+        val outside = temporary.root.toPath().toAbsolutePath().root.toFile()
+        assertFailsWith<IllegalStateException> { AlignmentCorpusInputs.repoRoot(outside, null) }
     }
 
     @Test fun missingCorpusIsExplicitFailureAndAiHasNoLotrDependency() {
@@ -87,35 +90,64 @@ class AlignmentCorpusInputsTest {
         f.save(); assertInvalid(f, "F12", "Duplicate chapter path")
     }
 
+    /** Exercise real filesystem redirection even on Windows without symlink privileges.
+     * Only pass fixed fixture names to cmd. Remove the junction before JUnit walks the tree. */
+    private fun withLink(root: File, relative: String, target: File, checkPath: (String) -> Unit) {
+        val link = File(root, relative).toPath()
+        try {
+            java.nio.file.Files.createSymbolicLink(link, target.toPath())
+        } catch (failure: java.nio.file.FileSystemException) {
+            if (File.separatorChar != '\\' || !target.exists() || link.toFile().exists()) throw failure
+            val directory = if (target.isDirectory) target else target.parentFile
+            val destination = directory.relativeTo(root).invariantSeparatorsPath
+            require(destination == "texts" || destination == "../outside-directory")
+            val junction = File(root, "redirect").toPath()
+            val result = ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J", "redirect",
+                destination.replace('/', '\\')).directory(root).redirectErrorStream(true).start()
+            val message = result.inputStream.bufferedReader().use { it.readText() }
+            check(result.waitFor() == 0) { "Cannot create test junction: $message" }
+            try {
+                assertEquals(directory.toPath().toRealPath(), junction.toRealPath())
+                checkPath(if (target.isDirectory) "redirect" else "redirect/${target.name}")
+            } finally {
+                java.nio.file.Files.delete(junction)
+            }
+            return
+        }
+        try { checkPath(relative) } finally { java.nio.file.Files.delete(link) }
+    }
+
     @Test fun symbolicLinkOutsideCorpusIsRejected() {
         val f = fixture()
-        val outside = temporary.newFile("outside.json").apply { writeText("{}") }
-        val link = File(f.root, "texts/link.json")
-        java.nio.file.Files.createSymbolicLink(link.toPath(), outside.toPath())
-        f.lotr.getJSONObject("source").getJSONArray("chapters").getJSONObject(0)
-            .put("path", "texts/link.json").put("sha256", AlignmentCorpusInputs.sha256(outside))
-        f.save(); assertInvalid(f, "F12", "escapes corpus root")
+        val outside = File(temporary.newFolder("outside-directory"), "outside.json").apply { writeText("{}") }
+        withLink(f.root, "texts/link.json", outside) { path ->
+            f.lotr.getJSONObject("source").getJSONArray("chapters").getJSONObject(0)
+                .put("path", path).put("sha256", AlignmentCorpusInputs.sha256(outside))
+            f.save(); assertInvalid(f, "F12", "escapes corpus root")
+        }
     }
 
     @Test fun symbolicDirectoryOutsideCorpusIsRejectedBeforeReadingItsChapter() {
         val f = fixture()
         val outside = temporary.newFolder("outside-directory")
         val chapter = File(outside, "chapter.json").apply { writeText("{}") }
-        java.nio.file.Files.createSymbolicLink(File(f.root, "texts/external").toPath(), outside.toPath())
-        f.lotr.getJSONObject("source").getJSONArray("chapters").getJSONObject(0)
-            .put("path", "texts/external/chapter.json").put("sha256", AlignmentCorpusInputs.sha256(chapter))
-        f.save(); assertInvalid(f, "F12", "escapes corpus root")
+        withLink(f.root, "texts/external", outside) { path ->
+            f.lotr.getJSONObject("source").getJSONArray("chapters").getJSONObject(0)
+                .put("path", "$path/chapter.json").put("sha256", AlignmentCorpusInputs.sha256(chapter))
+            f.save(); assertInvalid(f, "F12", "escapes corpus root")
+        }
     }
 
     @Test fun symbolicLinkInsideCorpusKeepsTheVerifiedRealFileAndLoadsNormally() {
         val f = fixture()
         val original = File(f.root, "texts/en-second.json")
-        java.nio.file.Files.createSymbolicLink(File(f.root, "texts/internal-link.json").toPath(), original.toPath())
-        val declaration = f.lotr.getJSONObject("source").getJSONArray("chapters").getJSONObject(0)
-            .put("path", "texts/internal-link.json")
-        f.save()
-        assertEquals(original.toPath().toRealPath(), AlignmentCorpusInputs.verifiedFile(f.root, declaration).toPath())
-        assertEquals(f.en, AlignmentCorpusInputs.load(f.root, "F12").english)
+        withLink(f.root, "texts/internal-link.json", original) { path ->
+            val declaration = f.lotr.getJSONObject("source").getJSONArray("chapters").getJSONObject(0)
+                .put("path", path)
+            f.save()
+            assertEquals(original.toPath().toRealPath(), AlignmentCorpusInputs.verifiedFile(f.root, declaration).toPath())
+            assertEquals(f.en, AlignmentCorpusInputs.load(f.root, "F12").english)
+        }
     }
 
     @Test fun missingSingleDependencyAndFieldNameAreReported() {

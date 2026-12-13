@@ -86,7 +86,8 @@ object VisualBaseline {
                 baselineError = "参考图不存在：${file.absolutePath}")
         }
 
-        val baseline = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+        // Close even a corrupt input before an explicit regeneration replaces it on Windows.
+        val baseline = file.inputStream().use { android.graphics.BitmapFactory.decodeStream(it) }
             ?: return Result(baselineMissing = false, diffPixels = 0, totalPixels = 0, worstDelta = 0,
                 baselineError = "参考图无法解码：${file.absolutePath}")
 

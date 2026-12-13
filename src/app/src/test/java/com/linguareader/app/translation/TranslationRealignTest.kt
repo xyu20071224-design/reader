@@ -31,6 +31,7 @@ import kotlin.test.assertTrue
  * ④ 没有可重跑的中文源时**一个字节都不写** —— 绝不清空用户手上现存的对照。
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(shadows = [com.linguareader.app.translation.ShadowAtomicRename::class])
 class TranslationRealignTest {
 
     private val context: Application = ApplicationProvider.getApplicationContext()

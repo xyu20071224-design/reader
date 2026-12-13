@@ -29,6 +29,7 @@ import java.io.File
  * 失败带原因重试一次，以及「译文 → 合成译本 → attachGenerated 对齐」端到端。
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(shadows = [com.linguareader.app.translation.ShadowAtomicRename::class])
 class AiTranslationRepositoryTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()

@@ -92,7 +92,15 @@ class TranslationMemoryIndex(private val memory: TranslationMemory) {
                     TranslationMemorySearch.normalize(it) == nSentence
                 }
             } == true
-        if (missingCompleteSentence) return paragraphFallback(paragraphEntries)
+        if (missingCompleteSentence) {
+            val constituent = paragraphEntries.singleOrNull()
+            if (!guardsLegacyMergedEnglish && constituent != null && constituent.sentence.isEmpty()) {
+                mergedSentence(entries, constituent, nSentence)?.let {
+                    return toResult(it, TranslationMatchLevel.SENTENCE)
+                }
+            }
+            return paragraphFallback(paragraphEntries)
+        }
 
         // 2) 精确句子（任意段落，优先同段落）
         val bySentence = entries.filter {
@@ -147,6 +155,28 @@ class TranslationMemoryIndex(private val memory: TranslationMemory) {
         // 单条句对在段落对不上的前提下面临的是错位句，残句比整段更误导
         // （「长句只翻译了其中一句」的主诉之一就是这里）。
         return paragraphFallback(paragraphEntries)
+    }
+
+    /** 2:1 对齐会在合并段的句对后紧接两条原段记录。只有能还原该组时才跨记录查句。 */
+    private fun mergedSentence(entries: List<Entry>, constituent: Entry, sentence: String): Entry? {
+        val position = entries.indexOf(constituent)
+        for (start in position - 1..position) {
+            val first = entries.getOrNull(start) ?: continue
+            val second = entries.getOrNull(start + 1) ?: continue
+            if (first.sentence.isNotEmpty() || second.sentence.isNotEmpty()) continue
+            val source = first.pair.enParagraph + " " + second.pair.enParagraph
+            val previous = entries.getOrNull(start - 1) ?: continue
+            if (previous.pair.enParagraph != source || previous.sentence.isEmpty()) continue
+            val group = listOf(previous, first, second)
+            if (group.any { it.pair.zhChapter != constituent.pair.zhChapter ||
+                    it.pair.zhParagraph != constituent.pair.zhParagraph }) continue
+            if (SentenceSplitter.split(source).count { TranslationMemorySearch.normalize(it) == sentence } != 1) return null
+            return entries.subList(0, start).asReversed()
+                .takeWhile { it.pair.enParagraph == source && it.pair.zhChapter == constituent.pair.zhChapter &&
+                    it.pair.zhParagraph == constituent.pair.zhParagraph }
+                .singleOrNull { it.sentence == sentence && it.pair.zhSentence.isNotBlank() }
+        }
+        return null
     }
 
     private fun paragraphFallback(entries: List<Entry>): TranslationLookupResult? =

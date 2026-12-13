@@ -23,6 +23,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(shadows = [com.linguareader.app.translation.ShadowAtomicRename::class])
 class TranslationMemoryPersistenceTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val english = "The hobbit lived in a hole. It was a comfortable hole."

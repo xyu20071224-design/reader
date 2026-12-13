@@ -28,6 +28,7 @@ import java.io.File
  * 动作）期间必须有可感知的进行中状态，结束后无论成败都必须出一条提示。
  */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(shadows = [com.linguareader.app.translation.ShadowAtomicRename::class])
 class AppViewModelRealignTest {
 
     private val context: Application = ApplicationProvider.getApplicationContext()

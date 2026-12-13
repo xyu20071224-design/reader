@@ -28,6 +28,28 @@ class TranslationMemoryIndexTest {
 
     private val index = TranslationMemoryIndex(memory)
 
+    @Test
+    fun `unique sentence in a two paragraph group keeps its original pair index`() {
+        val left = "The lights were on."
+        val right = "He was late. Then he ran."
+        val pair = AlignedSentencePair(0, 0, "$left $right", zhParagraph, "He was late.", "他迟到了。", 0.91f)
+        val a = pair.copy(enParagraph = left, enSentence = "", zhSentence = "")
+        val b = a.copy(enParagraph = right)
+        fun lookup(vararg rows: AlignedSentencePair) =
+            TranslationMemoryIndex(memory.copy(pairs = rows.toList(), alignerVersion = TranslationAligner.VERSION))
+                .lookup(0, "He was late.", right)
+        val match = requireNotNull(lookup(pair, a, b))
+        assertEquals(TranslationMatchLevel.SENTENCE, match.matchLevel)
+        assertEquals("他迟到了。", match.chinese)
+        assertEquals(0, match.pairIndex)
+        assertEquals(TranslationMatchLevel.PARAGRAPH, lookup(pair, b)?.matchLevel)
+        assertEquals(TranslationMatchLevel.PARAGRAPH, lookup(pair, a.copy(zhParagraph = "别段"), b)?.matchLevel)
+        assertEquals(TranslationMatchLevel.PARAGRAPH, lookup(pair, pair.copy(zhSentence = "另一译法"), a, b)?.matchLevel)
+        val repeated = a.copy(enParagraph = "He was late.")
+        assertEquals(TranslationMatchLevel.PARAGRAPH,
+            lookup(pair.copy(enParagraph = "He was late. $right"), repeated, b)?.matchLevel)
+    }
+
     // 并合句对：档案里 2 句英文并成 1 条（enSentence = "Alpha left. Beta stayed."）。
     private val mergedParagraph = "Alpha left. Beta stayed."
     private val mergedZhParagraph = "阿尔法离开了。贝塔留下了。"

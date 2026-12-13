@@ -20,6 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(shadows = [com.linguareader.app.translation.ShadowAtomicRename::class])
 class AdjacentSentenceRepositoryRegressionTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
 
