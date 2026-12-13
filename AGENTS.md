@@ -2,6 +2,8 @@
 
 面向中文母语学习者的**英文阅读器**。核心闭环：导入图书 → 点击语境查词 → 收藏例句 → 间隔复习 → CSV 导出，外加多引擎「听书」。**离线优先**：默认不联网，所有联网能力都是可选增强且必须有离线降级路径。
 
+开发与验收按 [FEATURE_SPEC.md](FEATURE_SPEC.md) 第 2–5 节执行。先确认提交、平台和工作树差异。第 6 节与旧方案用于查历史，测试结果按 [VALIDATION.md](VALIDATION.md) 的具体提交核对。按提交包含关系确认主线范围，发布和真机验收另行核实。
+
 ## ⚠️ 三个最容易踩的前提
 
 1. **Gradle 根在 `src/`，不是仓库根。** 所有 gradle 命令都在 `src/` 下执行（仓库根没有 `gradlew`）；`toolchain/build.sh` / `build.ps1` 已自己 `cd` 过去。
@@ -14,8 +16,9 @@
 # Linux（当前开发机；脚本自己切到 src/，无需 cd）
 ./toolchain/build.sh assembleDebug             # 构建调试 APK
 ./toolchain/build.sh installDebug              # 安装到已连接设备/模拟器
-./toolchain/build.sh testDebugUnitTest         # :app JVM 单元测试（Robolectric，快，改逻辑必跑）
-./toolchain/build.sh testDebugUnitTest :shared:test   # CI 同款全量单测（:shared 是纯 JVM 库）
+./toolchain/build.sh testDebugUnitTest         # :app JVM 单元测试（Robolectric）
+./toolchain/build.sh :app:testDebugUnitTest :shared:test --continue  # Android 和共享层
+./toolchain/build.sh :desktopApp:test         # 桌面和共享逻辑变更时补跑
 ./toolchain/build.sh connectedDebugAndroidTest # 仪器测试（需设备）
 
 # 真机上已装正式调试包时，装一个并存的验证包（applicationId 加 .verify 后缀）
@@ -28,7 +31,8 @@ source toolchain/env.sh                        # 人手调 adb / apksigner / aap
 # Windows 旧机（工作目录：C:\Users\nagisa\work\reader\src）
 .\gradlew.bat assembleDebug            # 构建调试 APK
 .\gradlew.bat installDebug             # 安装到已连接设备/模拟器
-.\gradlew.bat testDebugUnitTest        # JVM 单元测试（Robolectric，快，改逻辑必跑）
+.\gradlew.bat :app:testDebugUnitTest :shared:test --continue  # Android 和共享层
+.\gradlew.bat :desktopApp:test         # 桌面和共享逻辑变更时补跑
 .\gradlew.bat connectedDebugAndroidTest # 仪器测试（需设备）
 
 # 真机上已装正式调试包时，装一个并存的验证包（applicationId 加 .verify 后缀）
@@ -47,7 +51,7 @@ source toolchain/env.sh                        # 人手调 adb / apksigner / aap
 | --- | --- |
 | applicationId / namespace | `com.linguareader.app` |
 | compileSdk / targetSdk / minSdk | 35 / 35 / **23** |
-| versionCode / versionName | 33 / 2.3.8（以 `src/app/build.gradle.kts` 为准） |
+| versionCode / versionName | 以被测提交的 [src/app/build.gradle.kts](src/app/build.gradle.kts) 为准，验收同时记提交号 |
 | JDK / jvmTarget | 17 |
 | AGP / Kotlin / Gradle | 8.9.1 / 2.1.10 / 8.11.1 |
 | Compose BOM | 2025.05.01 |
@@ -73,11 +77,11 @@ Manifest/XML/内置 assets/原生库变化发新 APK，热补丁修订号单独�
 | `src/app/src/main/java/com/linguareader/app/` | 应用代码，包名根 |
 | `.../app/` | 顶层 Compose 屏幕与外壳：`MainActivity`、`AppViewModel`、`ReaderScreen`、`BookshelfScreen`、`VocabularyScreen`、`ReviewUi`、`ListeningBar`、`ListeningSettingsSheet`、`MultiVoiceSettings`、`AiDrawerSheet`、`AppSnackbar`、`ThemeColors` |
 | `.../app/reader/` | WebView 阅读渲染：`ReaderScreen` 的引擎侧（`ReaderScripts` 注入 JS、`EpubPage`、`ReaderController`） |
-| `.../app/data/` | 导入器（EPUB/TXT/FB2/PDF）、词典、语境分析、书库、生词本、复习与提醒 |
-| `.../app/tts/` | 听书全部实现（26 个文件）：播放状态机、合成器、3 类引擎后端（系统 / 自建 OpenAI 兼容 / MiMo；Piper/Azure/火山已于 2026-08-29 移除）、多角色音色 |
+| `.../app/data/` | 图书导入与 Android 平台适配、词典、语境分析、书库、生词本、复习与提醒。支持格式按 F-142 分平台核对 |
+| `.../app/tts/` | Android 播放服务、合成器、系统语音、自建兼容服务、MiMo 和角色音色。共用播放状态机在 `:shared` |
 | `.../app/ai/` | 可选联网 AI：语境档案、整句翻译、术语表、说话人 LLM 标注 |
 | `.../app/translation/` | 中文译本对照（F-128，纯离线）：三级 DP 对齐、句/段/词级查询、对齐档案读写 |
-| `.../app/packs/` | **资源包系统**（词典包 / 预生成音频包 / 音色包）：安装、登记表、占用统计。契约在 `src/shared/.../packs/`；计划权威 `方案-资源包系统.md` |
+| `.../app/packs/` | **资源包系统**（词典包 / 预生成音频包 / 音色包）：安装、登记表、占用统计。契约在 `src/shared/.../packs/`；功能与验收见 F-160，设计背景见 `方案-资源包系统.md` |
 | `src/shared/src/main/java/com/linguareader/shared/` | **纯 Kotlin/JVM 共享层**（禁 `android.*`）：查词逻辑、导入器、断句、对齐、`packs/`（manifest 解析/校验/路径解析/`SafeZip` 护栏）、`tts/TtsCacheKey`。桌面迁移与资源包契约都放这里 |
 | `src/desktopApp/` | 桌面 Compose、JCEF 阅读器与 PDF、章节音频、同步和译本。单测用 `:desktopApp:test`。 |
 | `src/app/src/test/` | Android JVM 单测，含 Robolectric、UI 渲染与业务逻辑。 |
@@ -89,7 +93,7 @@ Manifest/XML/内置 assets/原生库变化发新 APK，热补丁修订号单独�
 | `tts-voice-studio/` | 独立 MiMo 试听台（Python 标准库 + 单页 HTML，端口 8002）；本地模型后端已于 2026-09-08 移除 |
 | `tools/dsh-voice-console/` | **DSH Web GUI 持久化插件**（MiMo 音色控制台）：源码在此，链接进 `~/.dsh/profiles/web`；见其 README |
 | `bug收集/` | 缺陷文档库（BUG-001~039 分析/分级/验证方案；001~026 于 2026-08 自 legacy 线收录，027~039 为 2026-09-01 第五轮审查）；修 bug 前先来这里查有没有前人分析，**并留意 README 顶部那条「状态列怎么读」的警告**（001~026 的「已修复」记的是 legacy 线状态，未必等于 main） |
-| `.github/workflows/ci.yml` 和 `platform-build.yml` | Android、共享层、Lint 与资源工具检查，另有三平台桌面测试、打包和冒烟。 |
+| `.github/workflows/` | 单测、Lint、平台构建和专项验收。各工作流的触发条件与检查项以目标提交为准 |
 | `scripts/`、`src/scripts/` | 克隆音色制作、音频对比、词典构建、示例 EPUB 生成 |
 | `artifacts/`、`验证截图/` | 本地验证产物（APK / logcat / 截图），`artifacts/` 被 gitignore |
 
@@ -111,7 +115,7 @@ Manifest/XML/内置 assets/原生库变化发新 APK，热补丁修订号单独�
 - **合并即推送**：feature 分支合并回 `main` 后立刻 `git push origin main`。曾发生过本地 main 领先远端二十多个提交一周没推的情况，等于没有备份。
 - **feature 分支也要推**：`git push -u origin feat/<主题>`。单人项目推分支不是为了评审，是异地备份 + 在网页上翻 diff。
 - **动手前先 `git fetch`；push 被拒说明远端分叉，停下来查清再动**。曾发生过两条线平行开发同一批功能（译本对照、TTS 修复、tts-server），main 真正分叉、四十多个文件两边都改的事故——多机/多会话并行开发时尤其危险。**绝不 force-push main**，确需覆盖时必须先把远端现状备份成分支；`main` 已开 GitHub 分支保护（禁 force-push、禁删除），应急覆盖前需先用仓库所有者令牌经 API 临时解除。
-- **CI（GitHub Actions）**：`.github/workflows/ci.yml` 在 push（main / feat / ci / legacy 分支）与所有 PR 上自动跑 `testDebugUnitTest`（Gradle 根在 `src/`，workflow 已设 working-directory）。红了先修再合并；远端状态以 Actions 页为准。
+- **CI（GitHub Actions）**：先核对目标提交触发了哪些工作流。Android 与共享层单测、Lint、桌面构建及专项阅读器验收分开判断。失败先修再合并，远端状态以对应提交的 Actions 页和原始报告为准。
 - **同一时间尽量只开一个会话操作本仓库**。2026-08-21 与 08-23 两次并行会话撞车：strings.xml 被 concurrent 改动丢 14 个 key、CI 搭建被另一会话抢先完成。确需并行：每个会话开工前 `git fetch`，分工不重叠文件。
 - **legacy 备份分支**：`legacy/remote-main-20260820`（本地+远端长期保留）封存另一账号 2026-08-19/20 的平行开发——`:core` 模块化、ui/ 包重组、facade 层、TermLexiconLearner/TranslationMemorySearch 双实现。其缺陷修复已于 2026-08-23 审阅移植完毕（见 `bug收集/` 与 VALIDATION.md 当日条目）；剩余是架构方向决策，未表决前不要从该分支合并代码。
 - **分支命名统一 `feat/<主题>`**（与提交前缀一致，不混用 `feature/`）；合并后即删：`git branch -d <name>`，推过远端的加 `git push origin --delete <name>`。
@@ -123,7 +127,7 @@ Manifest/XML/内置 assets/原生库变化发新 APK，热补丁修订号单独�
 ## 验证纪律
 
 - **跑测试先看 `.agents/memory/build-test-verify.md` 顶部「跑测试前必读」铁律**：Linux 走 `./toolchain/build.sh`（内部 `exec`，安全）；Windows 别用 `build.ps1` 跑测试（Gradle 守护进程持有重定向句柄会假挂，构建其实已完成）。判据以 `src/*/build/test-results/**/*.xml` 的 `tests/failures/errors` 为准，别依赖 job/作业状态；`:shared` 用 `:shared:test`；模型名默认 `deepseek-v4-flash`（`deepseek-chat` 已废弃）。
-- 改纯逻辑 → `testDebugUnitTest` 必跑（本地或 CI 皆可，CI 在 push 时自动兜底）。
+- 改纯逻辑至少跑 `:app:testDebugUnitTest :shared:test`。改桌面或双端共享逻辑另跑 `:desktopApp:test`。桌面书架冒烟、纯文本降级和真实 JCEF 阅读器验收分别记录。按 [功能规约第 5 节](FEATURE_SPEC.md) 补齐 Lint、构建与适用的端到端验证。
 - 改 WebView 渲染、手势、TTS 播放、通知栏媒体控制 → **必须真机或模拟器实测**，这些行为单测覆盖不到。历史真机验证设备：PKB110 / Android 16。
 - **分页跟随已于 2026-09-01 解禁**（M2 第 2 刀），但解禁的前提别丢：当年章末死循环（2026-08-23 真机事故）的成因是「翻页 → 阅读器位置回报 → 引擎被拽回该页首块」这条回路，现在**回报路径整条删除**（契约反转成「页面跟朗读」），回路不可能闭合。护栏有三道：`followRangeIntoView` 只在句子不在当前页时翻、300ms 合并、用户接管窗口内不翻；跟随翻页带 `origin='tts'`，Kotlin 侧据此不清高亮。**谁要把「阅读位置回报给 TTS」加回来，必须先重新设计抑制机制**，否则死循环会原样复活。
 - **PKB110（ColorOS）已知怪癖**：通知权限 `pm grant` 命令成功但检查仍 false、应用通知被 importance=NONE 压制——通知相关仪器测试 assumeTrue 跳过属预期，不是回归。

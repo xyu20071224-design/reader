@@ -98,6 +98,21 @@ class TtsAudioCacheTrimTest {
     }
 
     @Test
+    fun playbackTrimmingPreservesManualChapterUntilItsJobFinishes() = kotlinx.coroutines.runBlocking {
+        seed("manual", 2, "v", 400, 1_000L)
+        seed("playing", 0, "v", 400, 2_000L)
+        val playback = TtsAudioCache(context)
+        cache.whileCaching("manual", 2) {
+            playback.whileCaching("manual", 2) {
+                assertEquals(0L, playback.trimTo(400, "playing", 0))
+            }
+            assertEquals(0L, playback.trimTo(400, "playing", 0))
+        }
+        assertEquals(400L, playback.trimTo(400, "playing", 0))
+        assertTrue(cache.fileFor("playing", 0, 0, 0, "v", ENGINE).isFile)
+    }
+
+    @Test
     fun oldestEntriesAreEvictedUntilUnderTheLimit() {
         seed("b1", 0, "v", 400, modifiedAt = 1_000L)
         seed("b1", 1, "v", 400, modifiedAt = 2_000L)

@@ -1082,6 +1082,8 @@
     <string name="reader_other_dictionary_install">还没有备用词典。可在资源包中心下载或导入词典，再返回这里查看同一原句的释义。</string>
     <string name="reader_other_dictionary_failed">这本词典暂时无法查询。请到资源包中心检查，或选择另一本。</string>
     <string name="offline_chapter_select">选择章节缓存</string>
+    <string name="tts_chapter_cache_book">选择书籍</string>
+    <string name="tts_chapter_cache_hint">选择书籍后再勾选章节。确认缓存时会复用已有音频，合成缺失片段可能产生费用。</string>
     <string name="offline_chapter_library">离线章节音频</string>
     <string name="offline_chapter_save_current">缓存本章音频</string>
     <string name="offline_chapter_play_current">离线播放本章</string>

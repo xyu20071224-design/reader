@@ -179,15 +179,17 @@ internal class SavedTtsChapterStore(
                 if (draft != null && previous !== draft) pruneAudio(dir, parts + active?.parts.orEmpty())
                 if (limitBytes > 0) cache.refreshSavedBytes()
             }
-            val packed = packSegments(book.id, chapter.chapterIndex)
-            val ready = parts.map { p -> ChapterAudioEvidence.verified(p.file(dir), p.identity, forceHash = true) }
-            var done = ready.count { it }
-            onProgress(done, parts.size)
-            parts.forEachIndexed { i, part ->
-                currentCoroutineContext().ensureActive()
-                if (!ready[i]) {
-                    savePart(book.id, chapter.chapterIndex, dir, utterances[i], part, inputs[i], engineTag, backend, limitBytes, packed)
-                    onProgress(++done, parts.size)
+            cache.whileCaching(book.id, chapter.chapterIndex) {
+                val packed = packSegments(book.id, chapter.chapterIndex)
+                val ready = parts.map { p -> ChapterAudioEvidence.verified(p.file(dir), p.identity, forceHash = true) }
+                var done = ready.count { it }
+                onProgress(done, parts.size)
+                parts.forEachIndexed { i, part ->
+                    currentCoroutineContext().ensureActive()
+                    if (!ready[i]) {
+                        savePart(book.id, chapter.chapterIndex, dir, utterances[i], part, inputs[i], engineTag, backend, limitBytes, packed)
+                        onProgress(++done, parts.size)
+                    }
                 }
             }
             currentCoroutineContext().ensureActive()

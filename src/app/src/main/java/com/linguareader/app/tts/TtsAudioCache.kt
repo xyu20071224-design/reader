@@ -17,8 +17,7 @@ import java.io.File
  * `AppViewModel.deleteBook` 又手写了一份 `"tts_cache/<id>"`。两份可以静默漂移，而漂移的
  * 表现是「书删了、音频还在」这种没人会发现的残留。现在路径只有这里知道。
  *
- * **注意**：这里还没有容量上限与淘汰策略（方案 D2.3）。缓存在 `filesDir` 而非 `cacheDir`，
- * 系统的低存储回收够不着它，长期听书会无界增长。
+ * 普通缓存按容量淘汰。手动保存的离线录音单独计量，不参与普通缓存淘汰。
  */
 class TtsAudioCache private constructor(private val directory: () -> File) : BookScopedStore {
 
@@ -181,6 +180,17 @@ class TtsAudioCache private constructor(private val directory: () -> File) : Boo
         return freed
     }
 
+    /** 保存离线章节时仍会复用普通缓存。用实际目录区分账号，跨缓存实例共享保护。 */
+    internal suspend fun <T> whileCaching(bookId: String, chapterIndex: Int, block: suspend () -> T): T {
+        val chapter = File(root, "$bookId/$chapterIndex")
+        synchronized(activeChapters) { activeChapters.add(chapter) }
+        try {
+            return block()
+        } finally {
+            synchronized(activeChapters) { activeChapters.remove(chapter) }
+        }
+    }
+
     /**
      * 淘汰到 [limitBytes] 以下，返回释放的字节数。
      *
@@ -216,7 +226,10 @@ class TtsAudioCache private constructor(private val directory: () -> File) : Boo
             val protectedEntry = protectBookId != null && entry.bookId == protectBookId &&
                 (effectiveProtectChapter == null || entry.chapterIndex == effectiveProtectChapter)
             if (protectedEntry) continue
-            if (entry.dir.deleteRecursively()) {
+            val removed = synchronized(activeChapters) {
+                requireNotNull(entry.dir.parentFile) !in activeChapters && entry.dir.deleteRecursively()
+            }
+            if (removed) {
                 total -= entry.bytes
                 freed += entry.bytes
             }
@@ -277,6 +290,8 @@ class TtsAudioCache private constructor(private val directory: () -> File) : Boo
     ))
 
     companion object {
+        // 每个保存任务登记一次，同一章节的最后一个任务结束后才解除保护。
+        private val activeChapters = mutableListOf<File>()
         const val DIR_NAME = "tts_cache"
         internal const val SAVED_DIRECTORY = "saved_chapters"
         internal val savedFilesLock = Any()

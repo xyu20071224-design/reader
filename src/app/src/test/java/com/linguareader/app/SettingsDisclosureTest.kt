@@ -9,6 +9,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
+import com.linguareader.app.data.Book
+import com.linguareader.app.packs.PackUiItem
+import com.linguareader.shared.data.Chapter
+import com.linguareader.shared.packs.PackType
 import com.linguareader.app.skin.provideLinguaTheme
 import com.linguareader.app.tts.CloudTtsSettings
 import com.linguareader.app.tts.TtsEngineMode
@@ -17,6 +21,7 @@ import com.linguareader.shared.data.ReaderPreferences
 import com.linguareader.shared.data.ReaderTheme
 import com.linguareader.shared.ui.skin.SkinBuiltIns
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,6 +42,29 @@ class SettingsDisclosureTest {
             .performScrollTo().performClick()
     }
     private fun field(id: Int) = compose.onNode(hasSetTextAction() and hasText(context.getString(id)))
+
+    @Test fun chapterCacheUsesTheSelectedBookOrTheInstalledAudioPacksBook() {
+        val first = Book("first", "First book", "", "", null, listOf(Chapter("Opening", "1.html")), 0L)
+        val second = first.copy(id = "second", title = "Second book")
+        val pack = PackUiItem("pack", PackType.AUDIO, "音频", "Audio", "1.0", 0L, false, 0L,
+            audio = PackUiItem.AudioInfo(second.id, second.title, "voice", "engine", 1, 3))
+        val selected = mutableListOf<String>()
+        compose.setContent {
+            provideLinguaTheme(SkinBuiltIns.light) {
+                Column {
+                    ChapterCacheBookPicker(listOf(first, second)) { selected += it.id }
+                    PackUseButton(pack) { selected += requireNotNull(it.audio).bookId }
+                }
+            }
+        }
+        row(R.string.offline_chapter_select).performClick()
+        row(R.string.pack_close).performClick()
+        compose.runOnIdle { assertTrue(selected.isEmpty()) }
+        row(R.string.offline_chapter_select).performClick()
+        compose.onNodeWithText(first.title).performClick()
+        row(R.string.pack_chapters).performClick()
+        compose.runOnIdle { assertEquals(listOf(first.id, second.id), selected) }
+    }
 
     @Test fun darkBackgroundExplainsDisabledPresetsOnlyWhenExpanded() {
         compose.setContent {

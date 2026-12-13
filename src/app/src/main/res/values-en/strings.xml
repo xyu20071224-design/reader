@@ -1092,6 +1092,8 @@
     <string name="reader_other_dictionary_install">No comparison dictionary is installed. Download or import one in the resource pack center, then return to compare meanings in this sentence.</string>
     <string name="reader_other_dictionary_failed">This dictionary could not be queried. Check it in the resource pack center or choose another.</string>
     <string name="offline_chapter_select">Select chapters to save</string>
+    <string name="tts_chapter_cache_book">Choose a book</string>
+    <string name="tts_chapter_cache_hint">Choose a book, then select chapters. Saving reuses available audio. Generating missing audio may incur charges.</string>
     <string name="offline_chapter_library">Offline chapter audio</string>
     <string name="offline_chapter_save_current">Save this chapter’s audio</string>
     <string name="offline_chapter_play_current">Play this chapter offline</string>

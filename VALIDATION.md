@@ -1,3 +1,98 @@
+## 2026-12-13 Android 资源页选章和离线缓存保护
+
+基于主线 `576d094` 整合旧工作树的未提交改动。资源页选书沿用现有的选章和下载队列，已装音频包仍按关联书籍打开。保存离线章节时，播放端按账号目录、书籍和章节保护待复用的普通音频。未引入第二套合成管线，保留主线的词形还原、音频校验和旧版录音隔离。
+
+- Windows，JDK 17.0.20.1，Gradle 8.11.1。普通调试包、并存验证包及仪器测试包构建成功。并存验证包 Lint 0 错误、166 警告。两版定向 Android 单测分别为 38 项通过、0 跳过，覆盖选书取消、音频包关联书籍、嵌套缓存保护和保存失败后的清理。
+- Android 分批验收。首次全量运行在 PackViewModelTest.partialBundleRefreshesLookupAndList 等待，该用例在基线和候选版单跑均通过。其余 1,030 项中 11 项失败、3 项跳过。临时副本补齐原项目的屏幕迁移手册后，ComponentCapabilityDocGuardTest 两项均通过。按用例合并复测结果为 1,018 项通过、3 项跳过、10 项失败。
+- 共享层 1,168 项中 1,162 项通过、2 项跳过、4 项失败。使用独立 Python 3.12 运行时验证资源包生成与同步服务。系统临时目录不可写的那次试跑不计入上述结果。
+- 对未改动的 `576d094` 重跑失败测试类，剩余 14 项均复现相同用例及异常类型。Android 涉及译本归档、重算、金标准回放、发行 EPUB 导入与视觉基准文件替换。共享层有 3 项缺少 Windows 符号链接权限，另 1 项要求临时目录不位于仓库内。本轮未修改这些断言或参考数据。
+- 两个 Android 35 模拟器配置均未完成启动，未做仪器测试、真实播放或断网重启验证。本轮结果不足以判定全量验收通过。
+- 规约第 2、3、5 节各 39 个功能编号，集合一致。3 个 JSON 示例可解析。中英文 string 和 plurals 共 1,120 个键，集合一致且无重复。
+
+> 以下 2026-12-11 至 12 日记录来自旧工作树，版本与分支名称沿用当时的复核口径。2026-12-13 远端 main 已指向 576d094。旧原型的测试结果不作为本次整合的通过依据。
+
+<a id="reader-baselines-20261212"></a>
+
+## 2026-12-12　功能规约复核与分提交验收
+
+本次复核 [功能规约](FEATURE_SPEC.md) 第 2–5 节，查阅两次 push 对应的作业日志。表中数字来自指定提交，未在当前 Windows 工作树重跑。主线与集成候选[相差 41 个提交](https://github.com/xyu20071224-design/reader/compare/eec175244abe6607262f2eebed807d182146b4ac...576d094e5ecb8bd6a1c65deb3015903e327036a8)。候选比 [v2.3.8 标签](https://github.com/xyu20071224-design/reader/commit/c2520c029a34dbb92975e6a6850a37ee51954bb8) 还多 31 个提交，二者虽同为 2.3.8（33），验收结论仅归到实际运行的提交。
+
+| 检查 | 主线 [eec1752](https://github.com/xyu20071224-design/reader/commit/eec175244abe6607262f2eebed807d182146b4ac) · 2.3.4（29） | 集成候选 [576d094](https://github.com/xyu20071224-design/reader/commit/576d094e5ecb8bd6a1c65deb3015903e327036a8) · 2.3.8（33） |
+| --- | --- | --- |
+| Android 与共享层 JVM | [两模块任务成功](https://github.com/xyu20071224-design/reader/actions/runs/47993586343/job/147231425579)，日志未列 XML 汇总，不借用其他提交的计数。音频管线 Kotlin / Python 均为 3。 | [XML 汇总](https://github.com/xyu20071224-design/reader/actions/runs/48939376406/job/150520340607) 显示 Android 共 1,028 项，跳过 27。共享层共 1,168 项，跳过 8。两者失败、错误均为 0。音频管线均为 4。 |
+| Android Lint | [0 错误，137 警告](https://github.com/xyu20071224-design/reader/actions/runs/47993586343/job/147231426014) | [0 错误，176 警告](https://github.com/xyu20071224-design/reader/actions/runs/48939376406/job/150520340365)，警告总数多 39 条，未逐条归因。 |
+| 资源发布工具 | [Node 24 项、Python 19 + 6 项通过](https://github.com/xyu20071224-design/reader/actions/runs/47993586343/job/147231426513) | [Node 25 项、Python 19 + 6 项通过](https://github.com/xyu20071224-design/reader/actions/runs/48939376406/job/150520340695) |
+| 桌面测试、打包与书架首帧 | [Windows、macOS、Linux 均通过](https://github.com/xyu20071224-design/reader/actions/runs/47993586338)。三平台冒烟日志均标明 `readerE2E=false`。 | 每个平台各 155 项，失败、错误均为 0。[Windows](https://github.com/xyu20071224-design/reader/actions/runs/48939376359/job/150520340623) 跳过 1，[macOS](https://github.com/xyu20071224-design/reader/actions/runs/48939376359/job/150520340235) 和 [Linux](https://github.com/xyu20071224-design/reader/actions/runs/48939376359/job/150520340493) 各跳过 2。打包及首帧通过。 |
+| 阅读器专项 | 此次主线 push 只查到 CI 和 Platform Build，专项未触发。 | [Android API 35 模拟器](https://github.com/xyu20071224-design/reader/actions/runs/48939376369/job/150520340183) 与 [Windows JCEF](https://github.com/xyu20071224-design/reader/actions/runs/48939376369/job/150520340414) 通过，范围见下文。 |
+
+### 仅适用于 576d094 的专项结果
+
+- **触屏查词**　[此前的失败](https://github.com/xyu20071224-design/reader/actions/runs/48938282332/job/150516878592) 出现在切换默认词典后的反向对照。复验等待面板实际可见，并在异常路径恢复默认值。安装 KOReader 英汉词典 1.0.0 后，六个原句在首次运行与断网重启后都通过。F19 在两个阶段都显示 `evening` 和“傍晚”，F03 显示 `make` 和“做出”。反向对照、损坏来源提示、管理入口和资源中心切换默认词典均通过。故障提示用例中的 `FAILURE` 表示预期的损坏场景。
+- **断网听书与同步**　Android 仪器测试分 10 批执行，合计 12 次用例执行，含同一查词测试的两个阶段。第九章三句在 7,182 ms 内完整播完，新增合成请求为 0。暂停、继续、跳句、缺音频停播及删除第五章后保留第八、九章均有设备日志。另有桌面上传 2,099,485 字节 EPUB、Android 恢复和双向数据交换的独立结果。
+- **正文与选区**　Android 通过 3 项选区检查及材料保存失败重试。Windows 在隔离目录导入三章 EPUB，JCEF 初始化、正文可见、一次 JS 桥接往返及关闭通过。DOM 选中 `Mira`，回调与证据锚点一致，位于首章第 2 段，偏移 `[0, 4)`。该用例不评价模型回答或弹窗视觉。
+- **证据边界**　共享层与桌面在不同作业内重复执行，不相加。桌面常规套件跳过跨端上传夹具，非 Windows 另跳过 Windows 语音用例。JVM 跳过项含人工译本回放和外部语料评测。专项结果不能推演为 Android 真机试听、通知栏控制、Linux/macOS 真实阅读器或人工译本质量通过。
+
+**本地文档核对**　当前工作区 [Android 构建配置](src/app/build.gradle.kts) 的版本字段为 2.3.1（26），仅凭字段无法确定 HEAD。Windows 在启动命令前报告 `MXC cannot enforce allow_local_binding=false`，未取得本地 Git 状态、Gradle 结果或设备报告。未改应用版本、主线或发布标签。
+
+## 2026-12-12 听书跨段对白与小数英寸回归
+
+- 同一版 v4 切分规则的补充。原先 `“He stands 6' 2" tall.` 会在英寸处结束对白，下一段 `I checked,” she said.` 的旁白反而落入引语。现在本段缺少明确闭引号时，检查下一非空段的首个非尺寸引号。下一段另起对白时，`"42"` 等数字回答仍在本段闭合。
+- 增加 4 项共享层测试与 1 项 Android 角色索引测试，覆盖小数英寸、空段、数字回答、原文坐标和实际发言者。
+- `a8be5907` 的[三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/48934084779)通过共享层、桌面单测、安装包构建及启动自检。[Android CI](https://github.com/xyu20071224-design/reader/actions/runs/48934084753) 的 Lint 为 0 个错误、137 个警告，资源包检查通过。联合单测运行超过 12 分钟未返回报告，随验证记录提交重跑。
+- `eb38eb4f` 仅补充验证记录。[重跑 CI](https://github.com/xyu20071224-design/reader/actions/runs/48935312100) 的 `:shared:test` 和 `:app:testDebugUnitTest` 执行成功（4 分 56 秒），Kotlin 与 Python 均为 v4。Android Lint、资源包检查和[桌面三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/48935312114) 均通过。
+- 本机 Windows 终端未能启动，未做真机或模拟器试听。
+
+## 2026-12-12 听书英寸标记和角色划分
+
+- 修复前，`He was 6'2" tall.` 的直双引号会打开引语，连下一段 `The door was open.` 也被标为对白。共享扫描器现保留这两段旁白，后续真实对白从第 0 条引语开始，原文和高亮坐标不变。
+- 新增 6 个共享层用例和 1 个 Android 角色索引用例，覆盖直引号、弯引号、英尺英寸、连续尺寸、数字结尾的真实对白、跨段配对、角色和片段坐标。对白里数字后的双引号有歧义时，若本段找不到后续明确的闭引号，优先结束对白。
+- 音频管线版本升至 4。旧缓存不再命中，预生成音频包须用 v4 缓存重新生成。
+- 提交 `c1e8d8c1` 的 [三平台构建](https://github.com/xyu20071224-design/reader/actions/runs/48926064389) 中，Windows、Linux、macOS 均通过 `:shared:test`、`:desktopApp:test` 和安装包构建。[CI](https://github.com/xyu20071224-design/reader/actions/runs/48926064364) 通过资源发布工具检查与 Android Lint（0 错误、137 警告）。取消长时间没有进展的联合单测后，日志显示 `PackViewModelTest.switchingLibrariesRefreshesAudioBookTitlesAndDiscardsChapterTargets` 在 `PackRepository.checkAudioVersion` 拒绝内置的 v3 示例包。
+- 核对示例 EPUB 两章共六句，均无引号或尺寸，v4 分段未变。示例包升级为 1.0.1，更新管线版本、目录和两章摘要，逐文件核对六段 MP3 的 SHA-256 均未改变。重新打开示例时检查已安装包的管线版本。增加发布工具的内置包与原书校验。
+- 后续日志复现两项 MiMo 测试仍要求将英寸符号读作单独静音片段，另有引擎身份测试固定为 v3。按 v4 片段契约改验整段旁白、两次播放仅一次合成、强制切分时单位不重读，以及不同模型路径中的版本号。
+- 最终提交 [1fa9d71b](https://github.com/xyu20071224-design/reader/commit/1fa9d71b17d6899a1690fc181a32811ca21597ad) 的 [CI](https://github.com/xyu20071224-design/reader/actions/runs/48928242770) 通过。日志确认 `:shared:test` 和 `:app:testDebugUnitTest` 执行成功，Kotlin 与 Python 管线版本均为 4。发布工具的 25 项 Node 测试全部通过，含内置示例校验。Android Lint 0 错误、137 警告。[三平台单测与打包](https://github.com/xyu20071224-design/reader/actions/runs/48928242821) 均通过。依据为 Actions 步骤及原始日志，未在本机解包复核 XML。
+- 本机 Windows 终端无法启动，未进行真机或模拟器试听。
+
+## 2026-12-11 词典 `evening` 查词排序
+
+- 依据 KOReader 英汉词典验收 F19，`evening` 可在词形表中映射到 `even`。共享查词层现在优先使用能匹配语境的独立词头，缺少明确语境时保留 `evening` 一类 `-ing` 独立词头。动词语境仍可选择有相应词性的词形候选。
+- `DictionaryRepositoryTest` 补充了 F19 名词语境、无上下文、进行时、多个词形映射和 `made → make` 的回归用例。Windows 执行环境在启动 Gradle 前报 MXC 启动错误，GitHub 集成拒绝分支写入，单测和真实词典设备验收均未执行。
+
+
+## 2026-12-12 安卓资源包指定章节听书缓存（旧工作树原型）
+
+- 资源包页可选择本机书籍和章节，已安装音频包可直接进入关联书籍的章节列表。任务显示逐段进度，复用匹配的资源包和本机音频，只按当前云端语音配置合成缺少的片段。
+- 最终命令 `./toolchain/build.ps1 :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :shared:test --offline --continue '-Pkotlin.compiler.execution.strategy=in-process'`。安卓 APK 已构建，安卓 JVM 测试 789 个通过、2 个跳过，Lint 0 错误、107 个警告。
+- Robolectric 验证两个选章入口传递正确的书籍和章节、部分缓存续补、重复请求复用、本机命中及联网开关关闭。播放端触发容量清理时，手动缓存中的章节受到保护，任务结束后可正常淘汰。
+- 共享模块最终 902 个通过、12 个跳过、1 个失败。同步端到端用例 `upgradingClientBackfillsFactsAlreadyIgnoredByItsLegacyCursor` 启动 `python3` 遇到 Windows CreateProcess 15631，联跑退出码为 1。
+- 当时的安卓调试安装包 通过 apksigner v1/v2 验证，DEX 中已检查到单章缓存实现。ADB 设备列表为空，未做真机云合成、断网回放验证。
+
+## 2026-12-12 功能规约与跨端验收标准
+
+本轮仅修改 [功能规约](FEATURE_SPEC.md)、[README](README.md)、[开发约定](AGENTS.md) 和本条验证记录。未改运行代码、测试断言、构建配置或版本号。按功能编号查现行标准，按提交查实测结果。
+
+### 本轮静态核对
+
+- 本地工作树的 Android 构建配置为 2.3.1（26）。[主线 eec1752](https://github.com/xyu20071224-design/reader/tree/eec175244abe6607262f2eebed807d182146b4ac) 为 2.3.4（29）。[集成 576d094](https://github.com/xyu20071224-design/reader/tree/576d094e5ecb8bd6a1c65deb3015903e327036a8) 为 2.3.8（33）。这三个版本号来自各自的 `src/app/build.gradle.kts`，不用于推断实际发布状态。
+- 本地仍有按版本号判断启动说明的逻辑，对齐器版本常量为 12。可核对选段解释、管线 v4、英寸符号处理和查词词性判断的部分改动。本地缺少集成版的 `DesktopPdfImporter.kt`、`DesktopSavedChapters.kt`、`SavedTtsChapterStore.kt` 和 `reader-acceptance.yml`。上述差异按文件及关键源码片段比对，未把当前目录认作主线或集成提交的完整副本。
+- 原有 36 个编号全部保留，补录 F-154、F-160、F-161。第 2 节总览、第 3 节详细条款、第 5.3 节验收表各 39 个唯一编号，集合相同。三个 JSON 示例可解析，字段对照共享模型。CSV 表头逐字对应本地及集成版 `VocabularyRepository.csv` 的 11 列。核对 9 个本地链接目标和 25 个固定提交的源码与工作流链接。检查范围为现行规约和开发入口，历史条目保留当时口径。
+- 首个环境阻塞发生在 Windows 进程创建阶段，执行环境不支持当前回环访问配置。未取得本地 Git HEAD、状态或全量差异，未执行本地 fetch、Gradle、设备测试或桌面启动。通过仓库接口核对远端引用和已有工作流原始输出。本轮不产生新的运行时通过结论。
+
+### 复核集成提交 576d094 的已有证据
+
+| 证据 | 总数 | 失败 | 错误 | 跳过 |
+| --- | ---: | ---: | ---: | ---: |
+| [Android JVM](https://github.com/xyu20071224-design/reader/actions/runs/48939376406/job/150520340607) | 1028 | 0 | 0 | 27 |
+| [共享 JVM](https://github.com/xyu20071224-design/reader/actions/runs/48939376406/job/150520340607) | 1168 | 0 | 0 | 8 |
+| [桌面 Windows](https://github.com/xyu20071224-design/reader/actions/runs/48939376359/job/150520340623) | 155 | 0 | 0 | 1 |
+| [桌面 Linux](https://github.com/xyu20071224-design/reader/actions/runs/48939376359/job/150520340493) | 155 | 0 | 0 | 2 |
+| [桌面 macOS](https://github.com/xyu20071224-design/reader/actions/runs/48939376359/job/150520340235) | 155 | 0 | 0 | 2 |
+
+- 表格来自对应作业输出的测试 XML 汇总。总数包含跳过项，重复运行的共享套件不累计。[Android Lint](https://github.com/xyu20071224-design/reader/actions/runs/48939376406/job/150520340365) 为 0 错误、176 警告。
+- [Windows 真实阅读器](https://github.com/xyu20071224-design/reader/actions/runs/48939376369/job/150520340414) 的隔离夹具、本轮导入、JCEF 初始化、章节正文渲染、JS 桥接与真实选区六项通过，JS 往返 1 次，自动关闭通过。原版 KOReader 词典的三组名词 `evening`、动词 `evening → even` 和 `made → make` 均命中预期词头。
+- [Android 35 模拟器](https://github.com/xyu20071224-design/reader/actions/runs/48939376369/job/150520340183) 的跨端恢复与交换、词典对照与离线重启、选章重试、播放、资源中心、选区和解释材料重试均有仪器成功输出。第 9 章三句自然连续播放 7182 ms，合成请求为 0。删除第 5 章后保留第 8、9 章。
+- 这些结果只适用于该次提交和上述环境。仍不能据此确认本机工作树通过、Android 真机听感、所有系统的 JCEF 端到端行为、线上服务质量或独立人工译本评审。
+
 ## 2026-12-11 Android 十二组界面实装
 
 本次以 v2.3.7 为基线，使用 JDK 17、Android SDK 35 和独立验证包 `com.linguareader.app.verify`。对照页提供十二组原图、设计稿和实装图。阅读排版的最终图来自 Android 离屏渲染，页面另附早期模拟器截图；点词页另附展开菜单的截图。[打开对照页](docs/ui-review/2026-12-08/index.html)

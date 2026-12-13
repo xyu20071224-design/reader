@@ -70,6 +70,36 @@ internal fun PackUseButton(item: PackUiItem, onUse: ((PackUiItem) -> Unit)?) {
 }
 
 @Composable
+internal fun ChapterCacheBookPicker(books: List<Book>, onSelect: (Book) -> Unit) {
+    if (books.isEmpty()) return
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    LinguaTextButton(stringResource(R.string.offline_chapter_select), onClick = { choosing = true })
+    if (choosing) {
+        AlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text(stringResource(R.string.tts_chapter_cache_book)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.tts_chapter_cache_hint))
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        itemsIndexed(books, key = { _, book -> book.id }) { _, book ->
+                            LinguaTextButton(book.title, modifier = Modifier.fillMaxWidth(),
+                                enabled = book.chapters.isNotEmpty(), onClick = {
+                                    choosing = false
+                                    onSelect(book)
+                                })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                LinguaTextButton(stringResource(R.string.pack_close), onClick = { choosing = false })
+            }
+        )
+    }
+}
+
+@Composable
 internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus, bookId: String?, browseInitially: Boolean = false, onClose: () -> Unit) {
     val context = LocalContext.current
     val dialog by vm.packDialog.collectAsStateWithLifecycle()
@@ -110,7 +140,10 @@ internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus,
     fun use(item: PackUiItem) {
         when (item.type) {
             PackType.DICTIONARY -> trialId = item.packId
-            PackType.AUDIO -> audioBookId = item.audio?.bookId
+            PackType.AUDIO -> {
+                showChapterCache = false
+                audioBookId = item.audio?.bookId
+            }
             PackType.VOICE -> voiceId = item.packId
             PackType.BUNDLE -> { memberDetails = item.packId; vm.showBundleMembers(item.packId) }
         }
@@ -151,6 +184,12 @@ internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus,
                 onClick = { vm.startPackDemo { play(it, it.ttsChapterIndex.takeIf(it.chapters.indices::contains) ?: it.chapterIndex) } })
         },
         introduction = {
+            if (focus == PackFocus.ALL) {
+                ChapterCacheBookPicker(state.books) { selectedBook ->
+                    audioBookId = selectedBook.id
+                    showChapterCache = true
+                }
+            }
             if (focus == PackFocus.BOOK && book != null) {
                 SectionHeader(book.title)
                 coverage?.getOrNull()?.let { Text(stringResource(R.string.pack_chapter_total, it.values.count { chapter -> chapter.complete }, book.chapters.size)) }

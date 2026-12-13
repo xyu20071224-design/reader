@@ -71,6 +71,27 @@ class SavedTtsChapterStoreTest {
         assertTrue(assertNotNull(rebuilt.fileFor(0, 0)).readText().startsWith("audio:new:"))
     }
 
+    @Test fun trimmingSkipsOnlyTheChapterBeingSavedAndReleasesItOnFailure() = runBlocking<Unit> {
+        val playback = TtsAudioCache(app)
+        fun seed(chapter: TtsChapter) = playback.fileFor(book.id, chapter.chapterIndex, 0, 0, "v", "engine").apply {
+            parentFile!!.mkdirs()
+            writeBytes(ByteArray(400))
+        }
+        val selected = seed(first)
+        val other = seed(second)
+        val backend = Backend().apply {
+            generate = {
+                assertEquals(400L, playback.trimTo(1))
+                assertTrue(selected.isFile)
+                assertFalse(other.exists())
+                throw IOException("offline")
+            }
+        }
+        assertFailsWith<IOException> { store().save(book, first, backend, "engine", { "one" }, 0) }
+        assertEquals(400L, playback.trimTo(1))
+        assertFalse(selected.exists())
+    }
+
     @Test fun interruptionResumesOriginalVoicesAndLoadsWithoutAnyBackend() = runBlocking<Unit> {
         val backend = Backend()
         backend.generate = { if ("bus" in it) throw IOException("offline") }
