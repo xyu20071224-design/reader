@@ -76,26 +76,26 @@ Manifest/XML/内置 assets/原生库变化发新 APK，热补丁修订号单独�
 | `src/` | **Android 主工程的 Gradle 根**（`settings.gradle.kts` / `gradlew`） |
 | `src/app/src/main/java/com/linguareader/app/` | 应用代码，包名根 |
 | `.../app/` | 顶层 Compose 屏幕与外壳：`MainActivity`、`AppViewModel`、`ReaderScreen`、`BookshelfScreen`、`VocabularyScreen`、`ReviewUi`、`ListeningBar`、`ListeningSettingsSheet`、`MultiVoiceSettings`、`AiDrawerSheet`、`AppSnackbar`、`ThemeColors` |
-| `.../app/reader/` | WebView 阅读渲染：`ReaderScreen` 的引擎侧（`ReaderScripts` 注入 JS、`EpubPage`、`ReaderController`） |
+| `.../app/reader/` | WebView 阅读渲染：`ReaderScreen` 的引擎侧（`EpubPage`、`ReaderController` 等；注入 JS 的 `ReaderScripts` 本体在共享层 `src/shared/.../reader/ReaderScripts.kt`，app 侧 `ReaderScriptsCompat.kt` 仅保留旧包路径兼容引用） |
 | `.../app/data/` | 图书导入与 Android 平台适配、词典、语境分析、书库、生词本、复习与提醒。支持格式按 F-142 分平台核对 |
 | `.../app/tts/` | Android 播放服务、合成器、系统语音、自建兼容服务、MiMo 和角色音色。共用播放状态机在 `:shared` |
 | `.../app/ai/` | 可选联网 AI：语境档案、整句翻译、术语表、说话人 LLM 标注 |
 | `.../app/translation/` | 中文译本对照（F-128，纯离线）：三级 DP 对齐、句/段/词级查询、对齐档案读写 |
 | `.../app/packs/` | **资源包系统**（词典包 / 预生成音频包 / 音色包）：安装、登记表、占用统计。契约在 `src/shared/.../packs/`；功能与验收见 F-160，设计背景见 `方案-资源包系统.md` |
-| `src/shared/src/main/java/com/linguareader/shared/` | **纯 Kotlin/JVM 共享层**（禁 `android.*`）：查词逻辑、导入器、断句、对齐、`packs/`（manifest 解析/校验/路径解析/`SafeZip` 护栏）、`tts/TtsCacheKey`。桌面迁移与资源包契约都放这里 |
+| `src/shared/src/main/java/com/linguareader/shared/` | **纯 Kotlin/JVM 共享层**（禁 `android.*`）：查词逻辑、导入器、断句、对齐、`reader/`（`ReaderScripts` 注入 JS、布局与样式，Android/桌面共用）、`packs/`（manifest 解析/校验/路径解析/`SafeZip` 护栏）、`tts/TtsCacheKey`。桌面迁移与资源包契约都放这里 |
 | `src/desktopApp/` | 桌面 Compose、JCEF 阅读器与 PDF、章节音频、同步和译本。单测用 `:desktopApp:test`。 |
 | `src/app/src/test/` | Android JVM 单测，含 Robolectric、UI 渲染与业务逻辑。 |
 | `src/app/src/androidTest/` | Android 设备和模拟器仪器测试 |
 | `src/app/src/main/assets/` | `dictionary/ecdict.sqlite`（离线词典） |
 | （运行时）`filesDir/packs/` | 资源包安装目录：`<type>/<packId>/<version>/` + `registry.json`；**不进 git、不按书清理**，占用计入存储页 |
-| `src/app/src/main/res/values{,-en}/strings.xml` | 中文（默认）+ 英文文案，维护 string 与 plurals（**key 集合必须完全一致**，有测试守着） |
+| `src/app/src/main/res/values{,-en}/` | 中文（默认）+ 英文文案，共 6 对文件：`strings.xml`、`pack_center_strings.xml`、`pack_playback_strings.xml`、`pack_voice.xml`、`prosody.xml`、`release_history.xml`，维护 string 与 plurals。每对文件的 key 集合、类型、重复项、占位符与 plurals 必须一致，由 `StringResourceParityTest` 做全量对拍 |
 | `tts-server/` | 自建 OpenAI 兼容 TTS 服务端（Python）+ IndexTTS 克隆音色 + frp 内网穿透配置 |
 | `tts-voice-studio/` | 独立 MiMo 试听台（Python 标准库 + 单页 HTML，端口 8002）；本地模型后端已于 2026-09-08 移除 |
 | `tools/dsh-voice-console/` | **DSH Web GUI 持久化插件**（MiMo 音色控制台）：源码在此，链接进 `~/.dsh/profiles/web`；见其 README |
 | `bug收集/` | 缺陷文档库（BUG-001~039 分析/分级/验证方案；001~026 于 2026-08 自 legacy 线收录，027~039 为 2026-09-01 第五轮审查）；修 bug 前先来这里查有没有前人分析，**并留意 README 顶部那条「状态列怎么读」的警告**（001~026 的「已修复」记的是 legacy 线状态，未必等于 main） |
 | `.github/workflows/` | 单测、Lint、平台构建和专项验收。各工作流的触发条件与检查项以目标提交为准 |
 | `scripts/`、`src/scripts/` | 克隆音色制作、音频对比、词典构建、示例 EPUB 生成 |
-| `artifacts/`、`验证截图/` | 本地验证产物（APK / logcat / 截图），`artifacts/` 被 gitignore |
+| `artifacts/`、`验证截图/` | 本地验证产物（APK / logcat / 截图）。两者大部分被 gitignore，但仓库仍跟踪 7 个 `artifacts/` 历史文件（约 0.4 MB）和 10 张 `验证截图/` 历史图（约 2.4 MB）；历史入库文件继续跟踪，不要再新增大文件、截图或 APK |
 
 ## 项目约定
 
@@ -131,7 +131,7 @@ Manifest/XML/内置 assets/原生库变化发新 APK，热补丁修订号单独�
 - 改 WebView 渲染、手势、TTS 播放、通知栏媒体控制 → **必须真机或模拟器实测**，这些行为单测覆盖不到。历史真机验证设备：PKB110 / Android 16。
 - **分页跟随已于 2026-09-01 解禁**（M2 第 2 刀），但解禁的前提别丢：当年章末死循环（2026-08-23 真机事故）的成因是「翻页 → 阅读器位置回报 → 引擎被拽回该页首块」这条回路，现在**回报路径整条删除**（契约反转成「页面跟朗读」），回路不可能闭合。护栏有三道：`followRangeIntoView` 只在句子不在当前页时翻、300ms 合并、用户接管窗口内不翻；跟随翻页带 `origin='tts'`，Kotlin 侧据此不清高亮。**谁要把「阅读位置回报给 TTS」加回来，必须先重新设计抑制机制**，否则死循环会原样复活。
 - **PKB110（ColorOS）已知怪癖**：通知权限 `pm grant` 命令成功但检查仍 false、应用通知被 importance=NONE 压制——通知相关仪器测试 assumeTrue 跳过属预期，不是回归。
-- 验证结论写进 `VALIDATION.md`，截图放 `验证截图/`。
+- 验证结论写进 `VALIDATION.md`；需要本地留证的截图放 `artifacts/`（gitignore），不要新增入库截图或大文件（`验证截图/` 是历史入库目录）。
 - sideload 同一 `versionCode` 覆盖安装有坑，需要并存包时用 `-PverifyBuild`。
 - **单条命令超过 1 分钟，立刻自查是否卡住**：先看进程/连接还在不在、输出是否还在增长、有没有报错、是否卡在等输入/等网络/等锁；确认是卡住就终止并说明，别让它干等到超时。
 - **判据看原始输出，不看退出码**：构建/测试任务可能返回 0 但结果红、或非 0 但实际已完成——一律以测试结果 XML 与命令原始 stdout 为准；不许为了让命令「看起来成功」而吞异常、加空判断或跳过断言。
@@ -144,7 +144,7 @@ Manifest/XML/内置 assets/原生库变化发新 APK，热补丁修订号单独�
 
 项目记忆与规则在 `.agents/`：
 
-- `.agents/memory/MEMORY.md` — **索引，先看这里**，再按主题深入 18 个记忆文件（含跨模块的 `architecture-map.md`）。
+- `.agents/memory/MEMORY.md` — **索引，先看这里**，再按主题深入当前 20 个主题记忆文件（含跨模块的 `architecture-map.md`）。
 - `.agents/rules/` — 工作规则：`memory-maintenance.md`（何时、怎么把新知识写回记忆库）、`code-and-verification.md`（实现范围、平台约束、文案、测试与验证矩阵、联网硬约束、提交规范）。
 
 动手前先读 `MEMORY.md`；发现记忆与代码不符，以代码为准并顺手修正记忆文件。

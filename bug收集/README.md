@@ -8,7 +8,7 @@
   - `tts-server/server.py`、`tts-voice-studio/studio.py`
 - 审查范围（第三轮扩展，2026-08-17）：
   - `src/app/src/main/java/com/linguareader/app/data/ContextAnalyzer.kt`
-  - `src/app/src/main/java/com/linguareader/app/reader/ReaderScripts.kt`（阅读器 JS 桥）
+  - `src/shared/src/main/java/com/linguareader/shared/reader/ReaderScripts.kt`（阅读器 JS 桥；当时代码位于 app/reader，现 app 侧仅保留 `src/app/src/main/java/com/linguareader/app/reader/ReaderScriptsCompat.kt` 兼容引用）
   - `tts-voice-studio/studio.py` 进程管理（start/stop/housekeeping）与 HTTP 控制面
   - `tts-server/server.py` 监听与鉴权
 - 审查范围（第四轮扩展，2026-08-17）：
@@ -16,13 +16,13 @@
   - `tts-voice-studio/studio.py`（`/api/voices` 的 `lan_ip` 探测与返回）
   - `tts-server/server.py`（`voice` 参数校验、`get_kokoro` 懒加载初始化并发）
 - 审查范围（第五轮扩展，2026-09-01）：
-  - `src/app/src/main/java/com/linguareader/app/reader/ReaderScripts.kt`（生词划线 / 分页 / 滚动模式）
+  - `src/shared/src/main/java/com/linguareader/shared/reader/ReaderScripts.kt`（生词划线 / 分页 / 滚动模式）
   - `src/app/src/main/java/com/linguareader/app/translation/`（TranslationAligner / TranslationMemoryIndex / WordAligner）
   - `src/app/src/main/java/com/linguareader/app/ReaderScreen.kt`（复习卡组 / 底部预留高度 / 进度哨兵）
   - `src/app/src/main/java/com/linguareader/app/ReviewUi.kt`、`data/ReviewMode.kt`（复习队列）
   - `src/app/src/main/java/com/linguareader/app/BookshelfScreen.kt`（顶栏动作）
   - `src/app/src/main/java/com/linguareader/app/data/ContextAnalyzer.kt`（词性标注）
-- 审查基准：commit `79a8cc7`（当前 `main`）
+- 审查基准：commit `79a8cc7`（2026-08-16 审查时）；当前 main 以[最新验证记录](../VALIDATION.md#release-v239-20261214)为准，2026-12-14 为 `e983afb`（v2.3.9 / 34）
 - 发现日期：2026-08-16（第一/二轮）、2026-08-17（第三轮、第四轮）、2026-09-01（第五轮）
 
 > ## ⚠️ 状态列怎么读（2026-09-01 追记，勿删）

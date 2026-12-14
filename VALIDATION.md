@@ -1,6 +1,45 @@
+<a id="p1-20261214"></a>
+
+## 2026-12-14 P1：离线保存修复、F-142 检测、文案对拍与文档订正
+
+- 基线 `e983afb`（v2.3.9 / 34）之上的 P1 提交：`c0a9475`（F1/F2/F3 及测试）、`934d38a`（F-142 固定排版/DRM 检测及测试）、`e2be76b`（`StringResourceParityTest`）；本节的文档与口径订正随后提交。未改版本号、未发新包。
+- **F1** `SavedTtsChapterStore.save` 最终 `trimTo` 传入正在播放的 bookId/chapterIndex（默认可注入读取 `TtsPlaybackController.state`，暂停/待播也保护）；新增测试区分“播放章更旧但受保护、另一章被淘汰”和无播放时最旧先淘汰。
+- **F2** `savePart` 合成前预检：目标无旧字节且已用配额 ≥ limit 时直接 `SavedTtsSpaceException(quotaExceeded=true)`，不调用 backend；合成后超限时把已校验音频保留到普通缓存并写 provenance，重试经 `fromCache` 复用。`OfflineChapterAudio` 增加 `offline_chapter_quota_full`（zh/en 各一条）。测试断言配额失败/重试/提高上限时 backend 调用次数不增，以及已有保存章不会被替换或删除。
+- **F3** `CloudTtsSynthesizer.engineTag` 改为构造时快照；`TtsSynthesizerFactory` 用同一份 settings 计算 engineKey 传入。新增默认构造与工厂路径两个回归测试，覆盖构造后改设置不漂移。
+- **F-142** `EpubImporter` 拒绝固定排版（`rendition:layout=pre-paginated`、Apple `fixed-layout=true`、manifest item `rendition:layout-pre-paginated`）与内容 DRM（`META-INF/encryption.xml` 中非字体混淆的加密条目；未知/缺失算法、畸形或空加密信息也拒绝；仅 IDPF 与 Adobe 字体混淆放行）。共享层新增 11 个用例，`EpubImporterTest` 共 16 项通过。
+- **文案** 新增 `StringResourceParityTest`（15 项）：六对资源文件齐全；逐文件与全局 key/类型一致、重名、字符串占位符、plurals 形态/占位符、额外 XML 参与与 checker 自测。当前 zh/en 各 1,213 键（1,201 string + 12 plurals，含新增 `offline_chapter_quota_full`）。
+- **文档** 顶部 v2.3.9 发布验证、`6f40e09` 归属订正、`main` 指向与 Reader acceptance 未覆盖 main 的事实；`FEATURE_SPEC.md` 版本基线与 F-142 规则对齐；`AGENTS.md` 的 ReaderScripts 路径、六对文案、跟踪文件与记忆计数；`README.md` 验证链接；`bug收集/README.md` 旧 main 与 ReaderScripts 路径。
+
+验证（2026-12-14，Windows，JDK 17.0.20.1，Gradle 8.11.1，离线；判据为测试 XML）：
+
+- `:shared:test` 全量：1,181 项（1,179 通过、2 跳过、0 失败）；其中 `EpubImporterTest` 16/16。
+- `:app:testDebugUnitTest`：首次全量在 `PackViewModelTest.partialBundleRefreshesLookupAndList` 挂起（线程停在 Robolectric `Sandbox.runOnMainThread`，CPU 不增长；2026-12-13 全量也出现过，单跑通过），终止后以临时 init 脚本仅排除该用例跑完：196 个套件、1,050 项（1,047 通过、3 跳过、0 失败）；再单独运行 `PackViewModelTest` 3/3 通过；去重合计 1,051 项（1,048 通过、3 跳过、0 失败）。归档：`artifacts/p1-20261214/app-test-results-full/`、`TEST-PackViewModelTest-alone.xml`。
+- `:desktopApp:test` 全量：155 项（153 通过、1 跳过、1 失败）；失败为已知 Windows 系统语音基线 `DesktopVoiceTest.windowsSystemVoiceRendersDecodableWaveOffline`，与 `e983afb` 基线一致。
+- `:app:lintDebug`：0 errors，166 warnings；报告见 `artifacts/p1-20261214/lint-results-debug.html`。
+- **未运行/未验证**：真机/模拟器仪器测试（`TtsSelectedChaptersDeviceTest`、`EpubImporterInstrumentedTest` 等）、APK 构建、桌面 JCEF 真实阅读器、真实云 TTS/AI/同步链路。本次尝试启动保留的 AVD `lr35`：首次被 `C:\Users\nagisa\.android\emu-last-feature-flags.protobuf.lock` 权限拒绝；设置 `ANDROID_EMULATOR_HOME`/`ANDROID_USER_HOME` 后 WHPX 可用，但 netsim 启动时 `PermissionDenied` 退出，未完成启动。因此 F1–F3 的 TTS 保存/播放行为按 AGENTS 仍需在真机或模拟器补实测；Reader acceptance 本次亦未运行，仍不覆盖 main。
+<a id="release-v239-20261214"></a>
+
+## 2026-12-14 v2.3.9 发布验证与记录订正
+
+- **发布对象**：附注 tag `v2.3.9`（tag 对象 `78c24713ae462dde198ce1ec70c9b1da2a16a322`）→ `e983afb868b7d27c671be9781d443b0edcd6822c`，`v2.3.9` / versionCode 34。GitHub Release 发布于 2026-12-13T09:19:27Z（17:19 +08:00）：[v2.3.9 Release](https://github.com/xyu20071224-design/reader/releases/tag/v2.3.9)。本地归档 `artifacts/release-v2.3.9/`（gitignore；`build-info.txt` 记录源提交 `e983afb`，`output-metadata.json` 记录 versionCode 34 / versionName 2.3.9）。
+- **资产核验**：6 个资产逐一核对 `SHA256SUMS`，全部一致：
+  - `LinguaReader-v2.3.9.apk`：`1a1a2d51c052f821f0f40f69b36cbbe08b49eff2e2b6dff3f85e099f1398256d`
+  - `LinguaReader-v2.3.9-mapping.txt.gz`：`eed52bdec356d42e6e8ae69842be9811f36c4ab0ed4cf4eb4443c3ab26442bc5`
+  - `LinguaReader-v2.3.9-windows-x64.jar`：`3563d9c961e051394a25656922da09b1d60720ab98c7a5a849fc76806a2eea01`
+  - `koreader-en-zh-1.0.0.lrpack`：`4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea`
+  - `native-patches.json`：`cf665599930e3fd5c0be5b9563099f82e95fc3af3e5ef3ba2ccbfec4080000fd`
+  - `LinguaReader-v2.3.9.apk.sha256`：`59a2de61fedff102ed8ed321c908bec1d73a43eeacd9562d0787dcb1e81b1993`
+- **APK 实测**：38,698,019 字节；包名 `com.linguareader.app`，versionCode 34 / versionName 2.3.9，compileSdk 35 / minSdk 23 / targetSdk 35；`apksigner` v1/v2/v3 通过，签名证书 SHA-256 `ff9db6e100b067e199382025bb9c860cffd8f481aecf992b75cf8421a155836f`（与 `toolchain/guser/.android/debug.keystore` 一致，SHA-1 `ae54b5aafd049816a1d0de0b494a3ccd4ed620b7`）。JAR manifest `Main-Class=com.linguareader.desktop.LinguaReaderAppKt`；lrpack 含 `manifest.json`、`NOTICE.txt`、25.5 MB 词典 sqlite 等；mapping gz 首行 `# compiler: R8`；`native-patches.json` 为 `{"schemaVersion":1,"patches":[]}`。
+- **本地 JVM 复测**（2026-12-14，Windows 干净 worktree，`e983afb`）：Android 1,031 项（1,028 通过、3 跳过、0 失败）；共享层 1,170 项（1,168 通过、2 跳过、0 失败，需真实 Python 3.12 在 PATH）；桌面 155 项（153 通过、1 跳过、1 失败，为已记录 Windows 系统语音基线 `DesktopVoiceTest.windowsSystemVoiceRendersDecodableWaveOffline`，未修改的 `576d094` 同样失败）。与下方 2026-12-13 本地合并复验记录逐项吻合。CI 原始 XML 匿名下载受限，本地 XML 为旁证。
+- **Actions**：`e983afb` 的 CI [run 49091344584](https://github.com/xyu20071224-design/reader/actions/runs/49091344584)（资源发布工具检查 / JVM 单元测试 / Android Lint）success，Platform Build [run 49091344611](https://github.com/xyu20071224-design/reader/actions/runs/49091344611)（ubuntu / macOS / windows）success；`6f40e09` 的 CI [49087864995](https://github.com/xyu20071224-design/reader/actions/runs/49087864995) 与 Platform Build [49087864980](https://github.com/xyu20071224-design/reader/actions/runs/49087864980) 也 success；`751690f` 无 Actions 运行。
+- **覆盖边界**：`reader-acceptance.yml` 仅在 `feat/integrate-reader-*` push 或 `workflow_dispatch` 触发；`main` 的 `e983afb`/`6f40e09` 没有 Reader acceptance 记录，最近一次成功属 `576d094`（2026-12-12）。本次发布核验未重跑真机/模拟器仪器测试、APK 构建、Lint、桌面 JCEF 真实阅读器、真实云 Key 链路，不等同于这些验收；不要把共享/桌面单测结果与真机验收混写。2026-12-14 P1 代码修复的验证见[顶部 P1 记录](#p1-20261214)。
+- **本轮文档订正**：配套修正 `FEATURE_SPEC.md` 版本基线与 F-142 规则、`AGENTS.md` 文案对拍/ReaderScripts/跟踪文件与记忆计数、`README.md` 验证入口、`bug收集/README.md` 审查基准与路径，并新增全量 string 资源对拍测试 `StringResourceParityTest`（执行结果见[顶部 P1 记录](#p1-20261214)）。本节只记录发布核验与文档订正，不声称 P1 代码修复的验证结果。
+
 ## 2026-12-13 本地合并复验，修复下方记录的 14 项失败
 
-- 基于 `751690f`。Windows 下用真实文件移动、目录联接和及时关闭的图片输入流验证归档、路径边界及视觉基准替换。Android 的 AtomicFile 适配仅用于五组 Robolectric 测试。没有放宽失败写入、恢复或路径越界断言。
+> **归属订正（2026-12-14）**：以下 8 行记录随 `6f40e09` 才加入，原写“基于 `751690f`”。其中 F-142 根目录回退与 F-128 唯一句对修复属于 `6f40e09`；`751690f` 是资源页选章/离线缓存保护提交。测试在 `751690f` 工作树包含 `6f40e09` 改动时执行。`6f40e09` 的 CI（49087864995）与 Platform Build（49087864980）均 success。下方测试数据保留原文，未重写历史数字。
+
+- 基于 `751690f`（测试时工作树已含 `6f40e09` 改动）。Windows 下用真实文件移动、目录联接和及时关闭的图片输入流验证归档、路径边界及视觉基准替换。Android 的 AtomicFile 适配仅用于五组 Robolectric 测试。没有放宽失败写入、恢复或路径越界断言。
 - F-142 在 OPF 声明的相对路径缺失时，仅为无目录的 HTML 类文件名尝试包根目录。F-128 只在可还原的两段合译记录中保留唯一精确句对及其索引。原回放 100 条样本中，65 条有通过判定，未归因变化 0。生成工具刷新了本地忽略产物 `artifacts/alignment-eval/golden-samples.json` 的生成时间，除此以外与复验前副本逐字一致。
 - Windows，Gradle 8.11.1，Adoptium 17.0.20.1。Android 1,030 项加单跑的 PackViewModelTest.partialBundleRefreshesLookupAndList，合计 1,028 项通过、3 项跳过、0 失败。共享层 1,168 项通过、2 项跳过、0 失败。并存包专项 38 项全通过，未重复计入。普通、并存、仪器调试包构建成功，Lint 0 错误、166 警告。
 - Android 35 临时模拟器，`.verify` 包，TtsSelectedChaptersDeviceTest 的 cache、offline、full 分别通过。用本地计数服务保存第 5、8、9 章，第 8 章模拟一次失败后重试成功。仅关闭 Wi-Fi 和移动数据时仍有网络，首次离线断言失败。开启飞行模式后模拟器重启异常退出，保留数据冷启动，启动 ID 已变且默认网络为空。验证媒体活动、暂停、恢复、跳句、缺章停播、删除第 5 章保留其余两章及第 9 章连续完整播放。两个离线阶段合成请求均为 0。未验证真机外放、真实云服务或从资源页起步的完整操作。
@@ -17,7 +56,7 @@
 - 两个 Android 35 模拟器配置均未完成启动，未做仪器测试、真实播放或断网重启验证。本轮结果不足以判定全量验收通过。
 - 规约第 2、3、5 节各 39 个功能编号，集合一致。3 个 JSON 示例可解析。中英文 string 和 plurals 共 1,120 个键，集合一致且无重复。
 
-> 以下 2026-12-11 至 12 日记录来自旧工作树，版本与分支名称沿用当时的复核口径。2026-12-13 远端 main 已指向 576d094。旧原型的测试结果不作为本次整合的通过依据。
+> 以下 2026-12-11 至 12 日记录来自旧工作树，版本与分支名称沿用当时的复核口径。2026-12-13 当时远端 main 指向 576d094；截至 2026-12-14 远端 main 已推进到 e983afb（v2.3.9 / 34），见[顶部记录](#release-v239-20261214)。旧原型的测试结果不作为本次整合的通过依据。
 
 <a id="reader-baselines-20261212"></a>
 

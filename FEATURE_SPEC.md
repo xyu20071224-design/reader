@@ -4,12 +4,12 @@
 
 开发、评审和验收共用第 2–5 节。先确认被测提交和平台，再用功能编号找到目标行为、数据约束和复验步骤。[验证日志](VALIDATION.md)记录实际观察，第 6、7 节保留历史背景。旧版本的结果只证明当时的实现。
 
-### 版本基线（2026-12-13）
+### 版本基线（2026-12-14）
 
 | 范围 | 代码依据 | 如何使用 |
 | --- | --- | --- |
-| 主线 | [main · eec1752](https://github.com/xyu20071224-design/reader/tree/eec175244abe6607262f2eebed807d182146b4ac)，Android 2.3.4（29） | 2026-12-12 复核时的历史快照。下文“主线”用于指明该版本已有的能力。 |
-| 集成 | [feat/integrate-reader-20261212 · 576d094](https://github.com/xyu20071224-design/reader/tree/576d094e5ecb8bd6a1c65deb3015903e327036a8)，Android 2.3.8（33） | 2026-12-13 已核对远端 main 指向该提交。下文“集成”指相比 eec1752 增加的能力。它们已进入主线，发布包和设备验收仍按实际提交分别核对。 |
+| 主线 | [main · e983afb](https://github.com/xyu20071224-design/reader/tree/e983afb868b7d27c671be9781d443b0edcd6822c)，Android 2.3.9（34） | 2026-12-14 复核时的权威主线，已包含历史“集成候选”的能力。发布核验与覆盖边界见[验证日志](VALIDATION.md#release-v239-20261214)。 |
+| 历史快照 | [main · eec1752](https://github.com/xyu20071224-design/reader/tree/eec175244abe6607262f2eebed807d182146b4ac)，Android 2.3.4（29）；[feat/integrate-reader-20261212 · 576d094](https://github.com/xyu20071224-design/reader/tree/576d094e5ecb8bd6a1c65deb3015903e327036a8)，Android 2.3.8（33） | 2026-12-12/13 复核时的快照。当时“集成候选”指相比 eec1752 增加的能力，这些能力其后已并入主线，当前主线包含其能力；旧条目中的“主线/集成”字样按当时口径理解，发布包和设备验收仍按实际提交分别核对。 |
 | 其他工作树 | 查看当前提交、未提交差异和 [Android 构建配置](src/app/build.gradle.kts) | 按实际存在的模块逐项核对。示例见验证日志中的本地 2.3.1（26）对照。版本号不能单独证明包含某项合并。 |
 
 未标注平台的业务规则由支持该功能的客户端共用。WebView、通知栏、系统权限及 SharedPreferences 描述 Android，桌面使用 Compose 和 JCEF，两个平台分别取证。下文的“已实现”指有实现依据。某次验收是否通过须查对应提交的记录。
@@ -392,14 +392,14 @@ word,phonetic,meaning,ai_meaning,ai_source,ai_explanation,sentence,book,chapter,
 
 | 格式 | 处理方式 | 可用平台 |
 | --- | --- | --- |
-| EPUB | 支持无 DRM 的可重排图书，按书脊顺序读取章节。优先使用 OPF 相对路径。仅当该路径不存在且引用为不含目录的 XHTML、HTML 或 HTM 文件名时，才尝试压缩包根目录的同名文件。章节必须位于解压目录内 | Android、桌面 |
+| EPUB | 支持无 DRM 的可重排图书，按书脊顺序读取章节。优先使用 OPF 相对路径。仅当该路径不存在且引用为不含目录的 XHTML、HTML 或 HTM 文件名时，才尝试压缩包根目录的同名文件。章节必须位于解压目录内。固定排版判定为 OPF 元数据 `rendition:layout=pre-paginated`、Apple `fixed-layout=true` 或 manifest item 声明 `rendition:layout-pre-paginated`；内容 DRM 判定为 `META-INF/encryption.xml` 中存在非字体混淆的加密条目（仅允许 `http://www.idpf.org/2008/embedding` 与 `http://ns.adobe.com/pdf/enc#RC` 两种字体混淆，其他算法或无法解析均拒绝）。命中固定排版或 DRM 时导入失败并给出原因（固定排版 / DRM / 加密） | Android、桌面 |
 | TXT | 检测编码，按章节标题行与空行分段，转 HTML | Android、桌面 |
 | FB2 | 保留正文插图、表格和注释。Android 支持从注号跳转和返回 | Android、桌面 |
 | DOCX | 未加密文档保留标题、编号、表格和嵌入图像。核对有预览或缓存数据的受支持图表 | Android、桌面 |
 | 文字版或混合 PDF | 最多 1,000 页。Android 提取文字层并可从段落查看原页，缩放、翻页、关闭后回到正文 | Android 主线，桌面见下一行 |
 | 桌面 PDF（集成） | 最多 1,000 页，保留原件，按页建立章节。原页可缩放、翻页，有文字坐标时可点词和回到收藏处。含旋转页面时核对点击坐标 | 集成桌面 |
 | 纯扫描 PDF | Android 无可提取文字时拒绝。集成桌面允许查看原页，无文字层时不承诺点词或 OCR | 按平台区分 |
-| MOBI、AZW3、固定排版 EPUB、DRM 或无法解密的文件 | 不纳入可读格式，失败给出原因 | 双端 |
+| MOBI、AZW3、固定排版或 DRM/加密 EPUB | MOBI、AZW3 按扩展名/格式识别为不支持后拒绝；固定排版与 DRM/加密 EPUB 按上表规则检测并拒绝；均不纳入可读格式，导入失败时给出原因（固定排版 / DRM / 加密） | 双端 |
 
 导入与安全：
 
@@ -409,7 +409,7 @@ word,phonetic,meaning,ai_meaning,ai_source,ai_explanation,sentence,book,chapter,
 
 验收要点
 
-- TXT 覆盖带 BOM 的 UTF-16、章节标题和普通编号。FB2 验证插图重开及注释跳转。DOCX 验证标题、表格与图片。EPUB 验证目录小节和无效书脊。分别做同源重导及失败保护。
+- TXT 覆盖带 BOM 的 UTF-16、章节标题和普通编号。FB2 验证插图重开及注释跳转。DOCX 验证标题、表格与图片。EPUB 验证目录小节、无效书脊、固定排版（三种声明）与 DRM 拒绝（`encryption.xml` 加密条目）及拒绝原因，另验证仅含字体混淆（embedding / Adobe RC）的 EPUB 正常导入；共享层 `EpubImporterTest` 覆盖上述正反用例（固定排版三种声明、DRM/未知算法/畸形 `encryption.xml` 拒绝、仅字体混淆放行）。分别做同源重导及失败保护。
 - Android PDF 覆盖正文、混合扫描页、纯扫描拒绝及原页返回。桌面集成另验纯扫描页无可点文字、旋转页有字可查、关书重开和原件缺失提示。旧元数据缺 `sourceFormat` 时仍按 EPUB 打开。
 
 #### F-143 页码跳转（Android）
@@ -659,7 +659,7 @@ CREATE TABLE forms (
 
 ## 5. 质量门槛与测试
 
-**先选被测提交，再选用例。** 下表列出同一操作在不同提交上的判定差异。主线以 [`eec1752`](https://github.com/xyu20071224-design/reader/commit/eec175244abe6607262f2eebed807d182146b4ac) 为核对点，右栏仅用于 [`576d094`](https://github.com/xyu20071224-design/reader/commit/576d094e5ecb8bd6a1c65deb3015903e327036a8) 及确实含这些改动的后续提交。结果与跳过项见[分提交验收记录](VALIDATION.md#reader-baselines-20261212)。旧工作树需复核入口和数据格式，版本号相同也不能直接套用测试结论。
+**先选被测提交，再选用例。** 下表列出同一操作在不同提交上的判定差异。2026-12-12 复核时的主线以 [`eec1752`](https://github.com/xyu20071224-design/reader/commit/eec175244abe6607262f2eebed807d182146b4ac) 为核对点，右栏仅用于 [`576d094`](https://github.com/xyu20071224-design/reader/commit/576d094e5ecb8bd6a1c65deb3015903e327036a8) 及确实含这些改动的后续提交；当前主线 `e983afb` 已包含两者能力，按实际提交核对。结果与跳过项见[分提交验收记录](VALIDATION.md#reader-baselines-20261212)。旧工作树需复核入口和数据格式，版本号相同也不能直接套用测试结论。
 
 | 场景 | 主线检查 | 集成候选追加检查 |
 | --- | --- | --- |
@@ -725,6 +725,8 @@ Gradle 根目录为 `src/`。Windows 直接从该目录运行测试，使用 JDK
 每次在 [VALIDATION.md](VALIDATION.md) 记录日期、提交及工作树差异、平台与夹具、命令或工作流、预期与实测、证据位置、失败或跳过原因和未覆盖项。功能实现状态、该版验证结果和发布状态分别记录。
 
 ## 6. 变更记录
+
+2026-12-14　版本基线更新至 `main` `e983afb`（v2.3.9 / 34），eec1752 与 576d094 保留为历史快照；F-142 补充固定排版与 DRM/加密检测规则、MOBI/AZW3 识别方式及验收要点，与导入实现对齐。
 
 2026-12-13　F-154 在 Android 资源页增加选书入口，复用已有选章队列。手动保存期间保护待复用的普通音频缓存。
 
