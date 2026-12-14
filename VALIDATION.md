@@ -19,6 +19,7 @@
 - `:app:lintDebug`：0 errors，166 warnings（改写前 170，4 条新增英文复数提示随文案改写消除）；报告 `lint-results-debug.{html,xml,txt}`。
 - 全量套件在 `99fb5e9`（英文摘要改写前）运行；`f606a89` 仅改 4 条英文摘要文案，改后复跑 `StringResourceParityTest` 15/15、`OfflineChapterResourceEntryTest` 7/7 与 lint 0/166。
 - **P1/P2 Actions**：P1 `51161bc` 的 Platform Build（49304988836）success；CI（49304988864）中 JVM 单元测试与资源发布工具检查 success，但 Android Lint job 失败且未上传报告 artifact（匿名无法读取 job 日志；本机 P1/P2 lint 均 0 errors，原因未能从本地复现）。P2 代码 `f606a89` 的 CI（49314022018）中 Android Lint 已 success，但该 run 与 Platform Build（49314022274）在推送文档提交时被同 ref 并发取消（当时 JVM 单测已运行 12+ 分钟未结束）。最终 `main` 文档提交 `218a440`（代码与 `f606a89` 相同，仅文档/规约差异）的 CI [49317075905](https://github.com/xyu20071224-design/reader/actions/runs/49317075905) 三 job 全 success（JVM 单元测试、Android Lint、资源发布工具检查），Platform Build [49317075842](https://github.com/xyu20071224-design/reader/actions/runs/49317075842) 的 ubuntu/macos/windows 三平台均 success。`reader-acceptance.yml` 仍未覆盖 main。
+- **CI 稳定性观察（2026-12-14）**：仅改文档的提交曾出现无测试日志的短暂 job 失败——P1 `51161bc` 的 Android Lint（约 1m56s，无报告 artifact，本地 lint 0 errors）与 P2 `155ff12` 的 JVM 单元测试（约 1m44s，代码与已全绿的 `218a440` 逐字相同）。同代码或相邻提交可全绿；遇到这类失败先核对代码差异与本地 XML，再重跑，不要直接改代码迁就。
 - **未验证**：真机/模拟器仪器测试（`TtsSelectedChaptersDeviceTest`、`EpubImporterInstrumentedTest`、资源页选章/摘要 UI 的真实设备交互与读屏）、APK 构建、桌面 JCEF 真实阅读器、真实云 TTS/AI/同步链路；F5 的 Compose 测试未覆盖 `ModalBottomSheet` 叠加层窗口行为（按既有渲染台限制直接测内容体与组件）。
 
 <a id="p1-20261214"></a>
