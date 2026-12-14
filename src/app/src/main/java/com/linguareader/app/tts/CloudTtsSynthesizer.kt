@@ -58,14 +58,21 @@ class CloudTtsSynthesizer internal constructor(
     private val listener: TtsSynthesizerListener,
     dispatcher: CoroutineDispatcher,
     /** Uses the playback engine's book, speaker and text resolver for prepared audio. */
-    private val voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null }
+    private val voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null },
+    /**
+     * 引擎身份，进缓存键。构造时快照：工厂用与 backend 同一份 settings 计算传入，
+     * 此后改设置不会让已创建实例把音频写到新键下；换配置走 ACTION_RECONFIGURE 重建合成器。
+     * 直接构造（测试等）默认从当前 settings 计算，保证可用。
+     */
+    private val engineTag: String = snapshotEngineTag(context)
 ) : TtsSynthesizer, ChapterTtsPreparer, BookTtsPreparer, PlannedTtsSynthesizer {
     constructor(
         context: Context,
         backend: CloudTtsBackend,
         listener: TtsSynthesizerListener,
-        voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null }
-    ) : this(context, backend, listener, Dispatchers.IO, voiceForSpeaker)
+        voiceForSpeaker: (String, String, String) -> String? = { _, _, _ -> null },
+        engineTag: String = snapshotEngineTag(context)
+    ) : this(context, backend, listener, Dispatchers.IO, voiceForSpeaker, engineTag)
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -78,16 +85,6 @@ class CloudTtsSynthesizer internal constructor(
      * `PackRepository` 用文件时间戳判缓存失效，所以装了新包这边立刻能看见。
      */
     private val packs = PackRepository(appContext)
-
-    /**
-     * 引擎身份，进缓存键。快照即可：换引擎/换服务器会走 ACTION_RECONFIGURE，
-     * 那条路会重建合成器（见 TtsPlaybackService 的 engine by lazy 与 :196-202）。
-     * 复用 VoiceLibraryLoader.engineKey，别再造第二套「引擎身份」的定义。
-     */
-    private val engineTag: String by lazy {
-        runCatching { VoiceLibraryLoader.engineKey(CloudTtsSettings.load(appContext)) }
-            .getOrDefault("unknown")
-    }
 
     @Volatile
     private var shutdown = false
@@ -586,6 +583,11 @@ class CloudTtsSynthesizer internal constructor(
     private fun File.forSpokenText(original: String, synthesisText: String): File =
         backend.fileForSpokenText(this, original, synthesisText)
 }
+
+/** 引擎身份快照：与 backend 使用同一份 settings，失败回退 "unknown"。 */
+private fun snapshotEngineTag(context: Context): String =
+    runCatching { VoiceLibraryLoader.engineKey(CloudTtsSettings.load(context.applicationContext)) }
+        .getOrDefault("unknown")
 
 /**
  * 单句合成失败后的重试退避（第四轮审查 6-6）。

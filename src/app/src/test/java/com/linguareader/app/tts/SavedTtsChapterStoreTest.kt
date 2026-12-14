@@ -164,15 +164,98 @@ class SavedTtsChapterStoreTest {
         val backend = Backend()
         val store = store()
         val old = store.save(book, first, backend, "engine", { "before" }, 0)
+        val savedCalls = backend.calls.size
         val failure = assertFailsWith<SavedTtsSpaceException> {
             store.save(book, first, backend, "engine", { "after" }, old.bytes, replace = true)
         }
-        assertTrue(failure.additionalBytes > 0)
+        // 配额已满时在合成前失败：预检没有具体金额（additionalBytes = 0），用 quotaExceeded 区分；
+        // 不再合成新音色，也不让旧版本被替换或删除。
+        assertTrue(failure.quotaExceeded)
+        assertEquals(0L, failure.additionalBytes)
+        assertEquals(savedCalls, backend.calls.size, "配额已满的重建不应再调用 backend 合成")
         assertTrue(store.list(book.id).single().ready)
         assertTrue(assertNotNull(store.open(book.id, first)?.fileFor(0, 0)).readText().contains("before"))
-        store.save(book, first, backend, "engine", { "ignored on resume" }, 0)
+        store.save(book, first, backend, "engine", { "ignored on resume" }, old.bytes * 2 + 1024)
         assertTrue(assertNotNull(store.open(book.id, first)?.fileFor(0, 0)).readText().contains("after"))
         assertEquals(first.utterances.size, store.list(book.id).single().done)
+        assertEquals(savedCalls + first.utterances.size, backend.calls.size)
+    }
+
+    @Test fun finalTrimProtectsPlayingChapterAndEvictsAnotherOrdinaryUnit() = runBlocking<Unit> {
+        val playback = TtsAudioCache(app).forCurrentProfile()
+        val now = System.currentTimeMillis()
+        fun seed(bookId: String, chapter: Int, age: Long): File =
+            playback.fileFor(bookId, chapter, 0, 0, "v", "engine").apply {
+                parentFile!!.mkdirs()
+                writeBytes(ByteArray(400))
+                setLastModified(now - age)
+            }
+
+        val playing = seed("playing-book", 1, 120_000)
+        val newer = seed("other-book", 2, 60_000)
+        val guarded = SavedTtsChapterStore(app, playingChapter = { "playing-book" to 1 },
+            hasAudioTrack = { it.readText().startsWith("audio:") })
+        // 保存章字节计入 limit；limit 取在「淘汰一个 400 字节单元就够」的区间内，
+        // 这样保护栏生效时淘汰另一章、不生效时淘汰更旧的播放章，二者可区分。
+        val savedBytes = "audio:default:A separate sentence.".length.toLong()
+        val limit = 500L
+        assertTrue(limit > 400 + savedBytes && limit < 800 + savedBytes)
+        val saved = guarded.save(book, second, Backend(), "engine", { "default" }, limit)
+        assertTrue(saved.ready)
+        assertEquals(savedBytes, saved.bytes)
+        assertNotNull(guarded.open(book.id, second))
+        assertTrue(playing.isFile, "正在播放的普通缓存不能被保存结束的 trim 淘汰")
+        assertFalse(newer.exists(), "另一章（更新但未受保护）应被淘汰")
+
+        guarded.delete(book.id, second.chapterIndex)
+        playback.clearAll()
+        val oldest = seed("playing-book", 1, 120_000)
+        val newest = seed("other-book", 2, 60_000)
+        val unguarded = SavedTtsChapterStore(app, playingChapter = { null },
+            hasAudioTrack = { it.readText().startsWith("audio:") })
+        val savedAgain = unguarded.save(book, second, Backend(), "engine", { "default" }, limit)
+        assertTrue(savedAgain.ready)
+        assertEquals(savedBytes, savedAgain.bytes)
+        assertFalse(oldest.exists(), "无播放章时最旧的单元先被淘汰")
+        assertTrue(newest.isFile, "更新的单元应保留")
+    }
+
+    @Test fun quotaFailurePreservesSynthesizedAudioForRetryWithoutRebilling() = runBlocking<Unit> {
+        val backend = Backend()
+        val store = store()
+        // limit 小于唯一一段的字节数：首段合成成功但保存时才发现超限。
+        val quotaFailure = assertFailsWith<SavedTtsSpaceException> {
+            store.save(book, second, backend, "engine", { "one" }, 1)
+        }
+        assertTrue(quotaFailure.quotaExceeded)
+        assertTrue(quotaFailure.additionalBytes > 0)
+        assertEquals(1, backend.calls.size)
+        val retry = assertFailsWith<SavedTtsSpaceException> {
+            store.save(book, second, backend, "engine", { "one" }, 1)
+        }
+        assertTrue(retry.quotaExceeded)
+        assertEquals(quotaFailure.additionalBytes, retry.additionalBytes)
+        assertEquals(1, backend.calls.size, "同 limit 重试应复用保留的已合成音频")
+        val done = store.save(book, second, backend, "engine", { "one" }, 10_000)
+        assertTrue(done.ready)
+        assertEquals(1, backend.calls.size, "调高上限后重试也不应重复调用 backend")
+        assertEquals("audio:one:A separate sentence.", assertNotNull(store.open(book.id, second)?.fileFor(0, 0)).readText())
+    }
+
+    @Test fun fullQuotaFailsBeforeSynthesisAndKeepsExistingSavedChapter() = runBlocking<Unit> {
+        val backend = Backend()
+        val store = store()
+        val existing = store.save(book, first, backend, "engine", { "one" }, 0)
+        assertEquals(first.utterances.size, backend.calls.size)
+        val failure = assertFailsWith<SavedTtsSpaceException> {
+            store.save(book, second, backend, "engine", { "two" }, existing.bytes)
+        }
+        assertTrue(failure.quotaExceeded)
+        assertEquals(0L, failure.additionalBytes)
+        assertEquals(first.utterances.size, backend.calls.size, "已有保存章占满配额时，换章保存应在合成前失败")
+        assertTrue(store.list(book.id).single { it.chapterIndex == first.chapterIndex }.ready)
+        val offline = assertNotNull(store.open(book.id, first))
+        assertEquals("audio:one:The street is quiet.", offline.fileFor(0, 0)?.readText())
     }
 
     @Test fun concurrentInteractiveGenerationAndExplicitSaveShareOneRequest() = runBlocking<Unit> {

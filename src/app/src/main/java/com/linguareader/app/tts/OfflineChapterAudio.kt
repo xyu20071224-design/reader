@@ -241,6 +241,7 @@ internal class OfflineChapterAudio private constructor(private val context: Cont
                         error = when {
                             e is SavedTtsSpaceException && e.additionalBytes > 0 -> context.getString(R.string.offline_chapter_space,
                                 android.text.format.Formatter.formatFileSize(context, e.additionalBytes))
+                            e is SavedTtsSpaceException && e.quotaExceeded -> context.getString(R.string.offline_chapter_quota_full)
                             e is SavedTtsSpaceException -> context.getString(R.string.offline_chapter_storage_full)
                             e is SavedVoiceChangedException -> context.getString(R.string.offline_chapter_voice_changed)
                             else -> e.localizedMessage ?: context.getString(R.string.offline_chapter_generation_error)

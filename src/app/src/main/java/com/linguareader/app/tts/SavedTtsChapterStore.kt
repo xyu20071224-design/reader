@@ -29,12 +29,23 @@ internal class SavedTtsChapterAudio(val chapter: TtsChapter, private val segment
     fun fileFor(sentence: Int, segment: Int): File? = segments[sentence to segment]?.takeIf { it.isFile && it.length() > 0 }
 }
 
-internal class SavedTtsSpaceException(val additionalBytes: Long) : IOException("Not enough space for offline audio")
+internal class SavedTtsSpaceException(
+    val additionalBytes: Long,
+    /** 配额已满（区别于设备存储 ENOSPC）；additionalBytes 仍为超出配额的具体字节数，合成前预检时为 0。 */
+    val quotaExceeded: Boolean = false
+) : IOException("Not enough space for offline audio")
 internal class SavedVoiceChangedException : IOException("Saved voice configuration changed")
 
 /** The manifest is the user's selection. Publishing a new manifest never invalidates the old one mid-save. */
 internal class SavedTtsChapterStore(
     context: Context,
+    /**
+     * 最终 trim 时保护的播放章（正在听的书/章不能被淘汰，否则会当场触发重新合成）。
+     * 默认读取播放态：暂停/待播时只要 bookId 非空同样保护；无播放会话返回 null。
+     */
+    private val playingChapter: () -> Pair<String, Int>? = {
+        TtsPlaybackController.state.value.let { state -> state.bookId?.let { it to state.chapterIndex } }
+    },
     private val hasAudioTrack: (File) -> Boolean = ::hasReadableTtsAudio
 ) {
     private val app = context.applicationContext
@@ -200,7 +211,8 @@ internal class SavedTtsChapterStore(
                 File(dir, DRAFT).delete()
                 pruneAudio(dir, parts)
             }
-            cache.trimTo(limitBytes)
+            val playing = playingChapter()
+            cache.trimTo(limitBytes, protectBookId = playing?.first, protectChapterIndex = playing?.second)
             return requireNotNull(info(book.id, chapter.chapterIndex, dir))
         } catch (error: IOException) {
             if (generateSequence<Throwable>(error) { it.cause }.any { cause ->
@@ -223,6 +235,11 @@ internal class SavedTtsChapterStore(
         val target = part.file(dir)
         ChapterAudioEvidence.lock(ordinary).withLock {
             if (ChapterAudioEvidence.verified(target, part.identity)) return@withLock
+            // 合成前配额前置：没有旧目标字节可回收时，配额已满就不该再发起云合成（重试会重复计费）。
+            if (limit > 0 && target.length() <= 0) {
+                val full = synchronized(TtsAudioCache.savedFilesLock) { cache.accountedSavedBytes() >= limit }
+                if (full) throw SavedTtsSpaceException(0, quotaExceeded = true)
+            }
             val temp = File.createTempFile("tts-save-", ".tmp", app.cacheDir)
             try {
                 val fromCache = ChapterAudioEvidence.receipt(ordinary)?.takeIf { it.identity == part.identity }
@@ -240,7 +257,11 @@ internal class SavedTtsChapterStore(
                     requireDraft(dir)
                     val delta = size - target.length()
                     val excess = if (limit > 0) cache.accountedSavedBytes() + delta - limit else 0
-                    if (excess > 0) throw SavedTtsSpaceException(excess)
+                    if (excess > 0) {
+                        // 已校验通过的音频不能白扔：保留为普通缓存草稿，重试时 fromCache 直接复用。
+                        preserveQuotaDraft(ordinary, part.identity, sha, temp)
+                        throw SavedTtsSpaceException(excess, quotaExceeded = true)
+                    }
                     val audioDir = requireNotNull(target.parentFile)
                     if (!audioDir.mkdirs() && !audioDir.isDirectory) throw IOException("Cannot create offline audio directory")
                     if (!temp.renameTo(target)) {
@@ -256,6 +277,26 @@ internal class SavedTtsChapterStore(
                     ChapterAudioEvidence.record(target, part.identity, sha)
                 }
             } finally { temp.delete() }
+        }
+    }
+
+    /**
+     * 合成后才发现超出配额时，把已校验的临时音频保留到这句的普通缓存路径并写 provenance，
+     * 使同一保存重试时 savePart 的 fromCache 分支可直接复用、不再重复调用 backend。
+     * 调用方已持有 ChapterAudioEvidence.lock(ordinary) 与 savedFilesLock；写入失败不得掩盖原配额异常。
+     */
+    private fun preserveQuotaDraft(ordinary: File, identity: String, sha: String, temp: File) {
+        if (ChapterAudioEvidence.verified(ordinary, identity)) return
+        runCatching {
+            val parent = ordinary.parentFile ?: throw IOException("Cannot preserve audio cache")
+            if (!parent.mkdirs() && !parent.isDirectory) throw IOException("Cannot create audio cache directory")
+            val staged = File.createTempFile(".quota-", ".tmp", parent)
+            try {
+                temp.copyTo(staged, overwrite = true)
+                if (staged.length() != temp.length()) throw IOException("Unable to preserve synthesized audio")
+                replaceFileAtomically(staged, ordinary)
+            } finally { staged.delete() }
+            ChapterAudioEvidence.record(ordinary, identity, sha)
         }
     }
 

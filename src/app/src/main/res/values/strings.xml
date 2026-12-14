@@ -1111,6 +1111,7 @@
     <string name="offline_chapter_generation_error">音频保存失败，可以继续重试。</string>
     <string name="offline_chapter_engine_required">请先在听书设置中配置并启用云端或自建朗读服务。</string>
     <string name="offline_chapter_space">存储空间或缓存配额不足。请至少腾出 %1$s，或调高听书缓存上限后继续。</string>
+    <string name="offline_chapter_quota_full">离线音频缓存已达上限，请调高听书缓存上限或删除部分离线音频后重试。</string>
     <string name="offline_chapter_delete_error">未能删除这章音频。请稍后再试。</string>
     <string name="offline_chapter_storage_full">设备空间不足，请清理存储后重试。</string>
     <string name="offline_chapter_voice_changed">合成设置已更改。恢复原设置后可继续，也可以使用当前音色重新生成本章。</string>

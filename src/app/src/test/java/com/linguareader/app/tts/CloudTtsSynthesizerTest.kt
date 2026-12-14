@@ -249,6 +249,85 @@ class CloudTtsSynthesizerTest {
     }
 
     /**
+     * F3 回归：engineTag 必须在构造时从同一份 settings 快照，而不是首次使用时懒读。
+     * 旧实现直到 generateOne 首次访问 engineTag 才 load 设置，会把音频写到「新服务器」的缓存键下。
+     */
+    @Test
+    fun engineTagIsSnapshottedAtConstruction() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val oldSettings = CloudTtsSettings(
+            mode = TtsEngineMode.OPENAI_COMPAT,
+            networkAiEnabled = true,
+            serverUrl = "http://old.example/v1",
+            serverModel = "tts-1"
+        )
+        CloudTtsSettings.save(context, oldSettings)
+        val oldTag = VoiceLibraryLoader.engineKey(CloudTtsSettings.load(context))
+        val backend = RecordingBackend()
+        val synth = CloudTtsSynthesizer(context, backend, RecordingListener())
+        try {
+            // 构造后改设置：已创建的实例仍要使用构造时的 backend + engineTag 快照。
+            CloudTtsSettings.save(context, oldSettings.copy(serverUrl = "http://new.example/v1"))
+            val newTag = VoiceLibraryLoader.engineKey(CloudTtsSettings.load(context))
+            assertNotEquals(oldTag, newTag)
+            val book = Book("snapshot-book", "Book", "", "/tmp", null, emptyList(), 0L)
+            val chapter = TtsChapter(0, "Chapter", listOf("Hello."))
+            val utterance = chapter.utterances.single()
+            assertTrue(synth.generateOne(book, chapter, utterance))
+            val cache = TtsAudioCache(context).forCurrentProfile()
+            val oldFile = cache.fileFor(book.id, chapter.chapterIndex,
+                utterance.sentenceIndex, utterance.segmentIndex, "default", oldTag)
+            val newFile = cache.fileFor(book.id, chapter.chapterIndex,
+                utterance.sentenceIndex, utterance.segmentIndex, "default", newTag)
+            assertTrue(oldFile.isFile, "缓存必须落在构造时快照的 engineTag 路径")
+            assertFalse(newFile.exists(), "构造后改设置不应把缓存写到新 engineTag 路径")
+            assertEquals(1, backend.synthesizeCalls)
+        } finally {
+            synth.shutdown()
+        }
+    }
+
+    /**
+     * F3 回归（工厂路径）：TtsSynthesizerFactory 必须把同一份已加载 settings 的 engineKey
+     * 传给合成器；预置旧 tag 缓存后改设置，generateOne 仍命中旧 tag 且不发起合成。
+     */
+    @Test
+    fun factoryEngineTagDoesNotDriftAfterSettingsChange() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val oldSettings = CloudTtsSettings(
+            mode = TtsEngineMode.OPENAI_COMPAT,
+            networkAiEnabled = true,
+            serverUrl = "http://127.0.0.1:1",
+            serverModel = "tts-1"
+        )
+        CloudTtsSettings.save(context, oldSettings)
+        val oldTag = VoiceLibraryLoader.engineKey(CloudTtsSettings.load(context))
+        val book = Book("factory-book", "Book", "", "/tmp", null, emptyList(), 0L)
+        val chapter = TtsChapter(0, "Chapter", listOf("Hello."))
+        val utterance = chapter.utterances.single()
+        val cache = TtsAudioCache(context).forCurrentProfile()
+        val cached = cache.fileFor(book.id, chapter.chapterIndex,
+            utterance.sentenceIndex, utterance.segmentIndex, "default", oldTag)
+        cached.parentFile!!.mkdirs()
+        cached.writeText("seeded-old-tag")
+        val synth = TtsSynthesizerFactory.create(context, RecordingListener())
+        try {
+            assertTrue(synth is CloudTtsSynthesizer, "OPENAI_COMPAT 配置应创建云合成器")
+            CloudTtsSettings.save(context, oldSettings.copy(serverUrl = "http://127.0.0.1:2"))
+            val newTag = VoiceLibraryLoader.engineKey(CloudTtsSettings.load(context))
+            assertNotEquals(oldTag, newTag)
+            val cloud = synth as CloudTtsSynthesizer
+            assertTrue(cloud.generateOne(book, chapter, utterance), "构造前预置的旧 tag 缓存应命中，不发起合成")
+            assertEquals("seeded-old-tag", cached.readText(), "命中旧缓存时不应改写文件")
+            val newFile = cache.fileFor(book.id, chapter.chapterIndex,
+                utterance.sentenceIndex, utterance.segmentIndex, "default", newTag)
+            assertFalse(newFile.exists(), "构造后改设置不应让已创建实例写到新 tag 路径")
+        } finally {
+            synth.shutdown()
+        }
+    }
+
+    /**
      * 缓存目录名必须是音色 id 的**单射**映射。
      *
      * 旧实现把非 [A-Za-z0-9._-] 的字符统统换成下划线当目录名，那是有损的：

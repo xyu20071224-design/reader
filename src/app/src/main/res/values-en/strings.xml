@@ -1121,6 +1121,7 @@
     <string name="offline_chapter_generation_error">Could not save audio. You can retry.</string>
     <string name="offline_chapter_engine_required">Enable and configure a cloud or self-hosted voice in listening settings first.</string>
     <string name="offline_chapter_space">Not enough space or cache quota. Free at least %1$s or increase the audio cache limit, then retry.</string>
+    <string name="offline_chapter_quota_full">Offline audio has reached the cache limit. Increase the listening cache limit or delete some offline audio, then retry.</string>
     <string name="offline_chapter_delete_error">Could not remove the saved chapter. Try again.</string>
     <string name="offline_chapter_storage_full">Device storage is full. Free some space and retry.</string>
     <string name="offline_chapter_voice_changed">Voice settings have changed. Restore the previous settings to continue, or rebuild this chapter with the current voice.</string>

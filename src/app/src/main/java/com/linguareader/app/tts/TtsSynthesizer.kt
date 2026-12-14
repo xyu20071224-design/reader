@@ -206,7 +206,11 @@ object TtsSynthesizerFactory {
             result.voiceId
         }
         val backend = configuredCloudBackend(context, settings)
-        return if (backend != null) CloudTtsSynthesizer(context, backend, listener, voiceForSpeaker)
+        return if (backend != null) CloudTtsSynthesizer(
+            context, backend, listener, voiceForSpeaker,
+            // 与 backend 共用同一份 settings 快照，避免构造后改设置导致缓存键漂移。
+            engineTag = runCatching { VoiceLibraryLoader.engineKey(settings) }.getOrDefault("unknown")
+        )
         else SystemTtsSynthesizer(
                 context,
                 listener,
