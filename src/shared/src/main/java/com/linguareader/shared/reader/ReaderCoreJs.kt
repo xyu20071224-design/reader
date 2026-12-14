@@ -324,6 +324,71 @@ internal object ReaderCoreJs {
           }
           window.lrLookupAt = textAtPoint;
 
+          // Classical Chinese has no spaces, and the English dictionary lookup
+          // above deliberately rejects Han characters. A tap on a Han character
+          // opens the per-book passage explanation flow instead of falling
+          // through to the toolbar toggle. The selected unit is the surrounding
+          // clause (punctuation-delimited), so repeated taps inside one clause
+          // produce the same anchor and reuse the book's saved explanation.
+          function hanPassageAtPoint(clientX, clientY) {
+            let range = null;
+            if (document.caretRangeFromPoint) {
+              range = document.caretRangeFromPoint(clientX, clientY);
+            } else if (document.caretPositionFromPoint) {
+              const position = document.caretPositionFromPoint(clientX, clientY);
+              if (position) {
+                range = document.createRange();
+                range.setStart(position.offsetNode, position.offset);
+              }
+            }
+            if (!range || !range.startContainer || range.startContainer.nodeType !== Node.TEXT_NODE) return null;
+            const node = range.startContainer;
+            const text = node.textContent || '';
+            if (!text.length) return null;
+            const hit = document.createRange();
+            hit.setStart(node, Math.max(0, range.startOffset - 1));
+            hit.setEnd(node, Math.min(text.length, range.startOffset + 1));
+            if (!Array.from(hit.getClientRects()).some(function(rect) {
+              return rect.width > 0 && clientX >= rect.left && clientX <= rect.right &&
+                clientY >= rect.top && clientY <= rect.bottom;
+            })) return null;
+            const hanChar = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
+            let offset = clamp(range.startOffset, 0, Math.max(0, text.length - 1));
+            if (!hanChar.test(text.charAt(offset)) && offset > 0 && hanChar.test(text.charAt(offset - 1))) offset -= 1;
+            if (!hanChar.test(text.charAt(offset))) return null;
+            const element = node.parentElement;
+            const block = element && element.closest(TTS_BLOCK_SELECTOR);
+            if (!block) return null;
+            const blockIndex = ttsBlocks().findIndex(function(item) { return item.el === block; });
+            if (blockIndex < 0) return null;
+            const rawBlock = block.innerText || text;
+            const normalized = rawBlock.replace(/\s+/g, ' ');
+            const paragraph = normalized.trim();
+            const prefix = document.createRange();
+            prefix.selectNodeContents(block);
+            prefix.setEnd(node, offset);
+            const leading = (normalized.match(/^\s*/) || [''])[0].length;
+            let pos = clamp(prefix.toString().replace(/\s+/g, ' ').length - leading, 0, Math.max(0, paragraph.length - 1));
+            if (!hanChar.test(paragraph.charAt(pos))) {
+              if (pos > 0 && hanChar.test(paragraph.charAt(pos - 1))) pos -= 1;
+              else return null;
+            }
+            const separator = /[。！？!?；;，,、：:]/;
+            let start = pos;
+            let end = pos + 1;
+            while (start > 0 && !separator.test(paragraph.charAt(start - 1))) start -= 1;
+            while (end < paragraph.length && !separator.test(paragraph.charAt(end))) end += 1;
+            const limit = 4000;
+            if (end - start > limit) {
+              start = clamp(pos - Math.floor(limit / 2), 0, paragraph.length - limit);
+              end = Math.min(paragraph.length, start + limit);
+            }
+            while (start < end && /\s/.test(paragraph.charAt(start))) start += 1;
+            while (end > start && /\s/.test(paragraph.charAt(end - 1))) end -= 1;
+            if (end <= start) return null;
+            return { text: paragraph.slice(start, end), block: blockIndex, start: start, end: end };
+          }
+
           // Native ranges and their handles belong to the browser. Never turn
           // their drag into pagination, scrolling, or a fresh word lookup.
           function hasReaderSelection() {
@@ -469,6 +534,14 @@ internal object ReaderCoreJs {
               ReaderBridge.onWord(
                 result.word, result.sentence, result.paragraph,
                 Number(result.sentenceOffset), Number(result.x), Number(result.y)
+              );
+              return;
+            }
+            const han = hanPassageAtPoint(event.clientX, event.clientY);
+            if (han && typeof ReaderBridge.onExplainPassage === 'function') {
+              event.preventDefault();
+              ReaderBridge.onExplainPassage(
+                han.text, Number(han.block), Number(han.start), Number(han.end)
               );
               return;
             }

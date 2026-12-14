@@ -30,6 +30,6 @@ class ReaderSelectionGestureTest {
         val output = process.inputStream.bufferedReader().readText()
         assertTrue("Selection gesture runner timed out", process.waitFor(30, TimeUnit.SECONDS))
         assertEquals(output, 0, process.exitValue())
-        assertTrue(output, output.contains("SELECTION_GESTURES_OK 8 scenarios"))
+        assertTrue(output, output.contains("SELECTION_GESTURES_OK 10 scenarios"))
     }
 }

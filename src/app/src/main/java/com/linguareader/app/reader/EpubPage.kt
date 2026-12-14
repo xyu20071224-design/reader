@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.linguareader.app.data.ReaderPreferences
 import com.linguareader.app.data.WordLookup
+import com.linguareader.shared.reader.ReadingPassageSelection
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 
@@ -29,7 +31,8 @@ private class ReaderBridge(
     private val sentenceTappedCallback: (String, Int) -> Unit,
     private val scrollModeChangedCallback: (Boolean) -> Unit,
     private val scrollProgressCallback: (Float, Int, Int) -> Unit,
-    private val speakingOffscreenCallback: (Boolean) -> Unit
+    private val speakingOffscreenCallback: (Boolean) -> Unit,
+    private val explainPassageCallback: (JSONObject) -> Unit
 ) {
     private fun post(action: () -> Unit): Unit {
         webView.post(action)
@@ -68,6 +71,17 @@ private class ReaderBridge(
                 x = x,
                 y = y
             )
+        )
+    }
+
+    @JavascriptInterface
+    fun onExplainPassage(text: String, block: Int, start: Int, end: Int): Unit = post {
+        explainPassageCallback(
+            JSONObject()
+                .put("text", text.take(ReadingPassageSelection.MAX_LENGTH))
+                .put("block", block)
+                .put("start", start)
+                .put("end", end)
         )
     }
 
@@ -192,7 +206,8 @@ fun EpubPage(
                         scrollProgressCallback = { progress, page, count ->
                             latestScrollProgress(progress, page, count)
                         },
-                        speakingOffscreenCallback = { latestSpeakingOffscreen(it) }
+                        speakingOffscreenCallback = { latestSpeakingOffscreen(it) },
+                        explainPassageCallback = { latestExplainSelection(it) }
                     ),
                     "ReaderBridge"
                 )

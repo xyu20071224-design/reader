@@ -52,6 +52,25 @@ class ReaderScriptsTest {
     }
 
     @Test
+    fun tappingAHanCharacterRoutesToPassageExplanationWithoutReplacingEnglishLookup() {
+        val script = ReaderScripts.bootstrap(0, ReaderPreferences())
+
+        assertContains(script, "function hanPassageAtPoint(")
+        assertContains(script, "ReaderBridge.onExplainPassage(")
+        assertContains(script, """const hanChar = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;""")
+        assertContains(script, "const separator = /[。！？!?；;，,、：:]/;")
+        // English taps still hit onWord first; Han taps only open the
+        // explanation sheet, never trigger an automatic model request.
+        assertTrue(
+            script.indexOf("ReaderBridge.onWord(") < script.indexOf("ReaderBridge.onExplainPassage("),
+            "English word lookup must stay ahead of the Han passage branch"
+        )
+        // The tap only carries a local anchor; generation stays an explicit
+        // sheet action (and cached per-clause history prevents duplicate calls).
+        assertFalse(script.contains("ReaderBridge.onGenerate"))
+    }
+
+    @Test
     fun wordLookupUsesOneNormalizedCoordinateSpaceForSentenceOffset() {
         val script = ReaderScripts.bootstrap(0, ReaderPreferences())
 

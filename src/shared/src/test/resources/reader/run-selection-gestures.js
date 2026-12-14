@@ -9,6 +9,7 @@ function session() {
   let selected = false;
   let now = 0;
   let text = true;
+  let han = null;
   const scroller = { scrollTop: 10, scrollHeight: 1000, clientHeight: 500 };
   const context = {
     window: { innerWidth: 400, getSelection: () => ({
@@ -24,6 +25,7 @@ function session() {
     dragScrollActive: false, lastScrollY: 0, scrollMode: false,
     scrollRatio: 0, page: 0, pageCount: 2, tapEdgesToTurn: true,
     textAtPoint: () => text ? ({ word: 'word', sentence: 'word sentence', paragraph: 'paragraph', sentenceOffset: 0, x: 10, y: 10 }) : null,
+    hanPassageAtPoint: () => han,
     currentScrollRatio: () => .1, pageFromRatio: () => 0,
     noteUserTakeover() {}, updateEndHint() {},
     enterScrollMode: () => calls.push(['scroll']),
@@ -32,7 +34,8 @@ function session() {
       onToolbarRequested: () => calls.push(['toolbar']),
       onScrollProgress: () => calls.push(['progress']),
       onChapterRequested: () => calls.push(['chapter']),
-      onSentenceTapped: () => calls.push(['sentence'])
+      onSentenceTapped: () => calls.push(['sentence']),
+      onExplainPassage: (text, block, start, end) => calls.push(['explain', text, block, start, end])
     }
   };
   vm.runInNewContext(productionHandlers, context);
@@ -40,6 +43,7 @@ function session() {
     calls, context,
     select: value => { selected = value; },
     text: value => { text = value; },
+    han: value => { han = value; },
     event(type, x, y, time, options = {}) {
       now = time;
       const event = { clientX: x, clientY: y, pointerType: 'touch', button: 0, isPrimary: true,
@@ -99,4 +103,19 @@ s.select(true);
 assert.strictEqual(s.event('pointermove', 200, 180, 600).prevented, false);
 s.event('pointerup', 200, 200, 650);
 assert.deepStrictEqual(s.calls, [['scroll']], 'An emerging selection must stop an already claimed drag');
-console.log('SELECTION_GESTURES_OK 8 scenarios');
+
+s = session();
+s.text(false);
+s.han({ text: '魏其侯', block: 2, start: 4, end: 7 });
+s.event('pointerdown', 100, 100, 0);
+assert.strictEqual(s.event('pointerup', 100, 100, 80).prevented, true);
+assert.deepStrictEqual(s.calls, [['explain', '魏其侯', 2, 4, 7]],
+  'A Han character tap must open the passage explanation bridge');
+
+s = session();
+s.text(false);
+s.event('pointerdown', 100, 100, 0);
+s.event('pointerup', 100, 100, 80);
+assert.deepStrictEqual(s.calls, [['toolbar']],
+  'A non-text tap must still toggle the toolbar');
+console.log('SELECTION_GESTURES_OK 10 scenarios');
