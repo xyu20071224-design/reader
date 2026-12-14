@@ -1127,10 +1127,10 @@
     <string name="offline_chapter_voice_changed">Voice settings have changed. Restore the previous settings to continue, or rebuild this chapter with the current voice.</string>
     <string name="offline_chapter_no_speech">This chapter has no text to read aloud.</string>
     <string name="offline_chapter_voice_unavailable">The selected voice is unavailable. Choose another voice or reinstall the voice pack, then retry.</string>
-    <string name="offline_chapter_summary_ready">%1$d chapters available offline</string>
-    <string name="offline_chapter_summary_active">%1$d chapters saving</string>
-    <string name="offline_chapter_summary_failed">%1$d chapters failed</string>
-    <string name="offline_chapter_summary_partial">%1$d chapters to resume</string>
+    <string name="offline_chapter_summary_ready">Available offline: %1$d</string>
+    <string name="offline_chapter_summary_active">Saving: %1$d</string>
+    <string name="offline_chapter_summary_failed">Failed: %1$d</string>
+    <string name="offline_chapter_summary_partial">To resume: %1$d</string>
     <string name="offline_chapter_summary_open">Manage offline chapters</string>
     <string name="lookup_dictionary_meaning">Dictionary meaning</string>
     <string name="lookup_source_sentence">From the book</string>
