@@ -2,6 +2,7 @@ package com.linguareader.app
 
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -25,6 +26,7 @@ import com.linguareader.app.packs.PackInstallOutcome
 import com.linguareader.app.packs.PackPreview
 import com.linguareader.app.packs.PackUiItem
 import com.linguareader.app.packs.PackUiState
+import com.linguareader.app.skin.LocalDesignTokens
 import com.linguareader.app.tts.TtsPlaybackController
 import com.linguareader.shared.packs.PackType
 
@@ -107,6 +109,7 @@ internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus,
     var showDownloadSources by rememberSaveable { mutableStateOf(false) }
     var showBookPacks by rememberSaveable(bookId) { mutableStateOf(false) }
     var showChapterCache by rememberSaveable(bookId) { mutableStateOf(false) }
+    var showAudioLibrary by rememberSaveable { mutableStateOf(false) }
     val book = state.books.firstOrNull { it.id == bookId } ?: state.currentBook?.takeIf { it.id == bookId }
     var audioBookId by rememberSaveable { mutableStateOf<String?>(null) }
     var trialId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -179,17 +182,31 @@ internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus,
         onUninstall = vm::uninstallPack, onVerify = vm::verifyPack, onCleanResiduals = vm::cleanPackResiduals,
         onLoadRemotePacks = vm::loadRemotePacks, onInstallRemotePack = vm::installRemotePack,
         onCancelRemotePacks = vm::cancelRemotePacks, onDismiss = onClose, onUse = ::use,
+        offlineChapterEntry = if (focus == PackFocus.ALL && (state.books.isNotEmpty() || cachedEntries.isNotEmpty())) {
+            {
+                val t = LocalDesignTokens.current
+                Column(verticalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                    if (state.books.isNotEmpty()) {
+                        ChapterCacheBookPicker(state.books) { selectedBook ->
+                            audioBookId = selectedBook.id
+                            showChapterCache = true
+                        }
+                    }
+                    if (cachedEntries.isNotEmpty()) {
+                        OfflineChapterSummary(cachedEntries, onOpen = {
+                            showChapterCache = false
+                            audioBookId = null
+                            showAudioLibrary = true
+                        })
+                    }
+                }
+            }
+        } else null,
         extraActions = {
             LinguaTextButton(stringResource(R.string.pack_demo), enabled = !state.packs.installing,
                 onClick = { vm.startPackDemo { play(it, it.ttsChapterIndex.takeIf(it.chapters.indices::contains) ?: it.chapterIndex) } })
         },
         introduction = {
-            if (focus == PackFocus.ALL) {
-                ChapterCacheBookPicker(state.books) { selectedBook ->
-                    audioBookId = selectedBook.id
-                    showChapterCache = true
-                }
-            }
             if (focus == PackFocus.BOOK && book != null) {
                 SectionHeader(book.title)
                 coverage?.getOrNull()?.let { Text(stringResource(R.string.pack_chapter_total, it.values.count { chapter -> chapter.complete }, book.chapters.size)) }
@@ -234,21 +251,24 @@ internal fun PackCenter(vm: AppViewModel, state: AppUiState, initial: PackFocus,
     }
     if (preview != null) PackPreviewDialog(preview, state.books, if (focus == PackFocus.BOOK) bookId else null,
         vm::tryPackWord, vm::confirmPackPreview, vm::discardPackPreview)
-    if (audioBook != null) {
+    if (showAudioLibrary) {
+        OfflineAudioLibrarySheet(state.books, onDismiss = { showAudioLibrary = false })
+    } else if (audioBook != null) {
+        val bookEntries = cachedEntries.filter { it.bookId == audioBook.id }
         if (showChapterCache) OfflineChapterAudioSheet(audioBook, onDismiss = { showChapterCache = false },
             onPlay = { play(audioBook, it) }, currentChapter = audioBook.chapterIndex)
         else BookAudioChapters(audioBook, coverage?.getOrNull(),
-            cachedEntries.filter { it.bookId == audioBook.id && it.canPlay }.map { it.chapterIndex }.toSet(),
+            bookEntries.filter { it.canPlay }.map { it.chapterIndex }.toSet(),
             coverage == null, coverage?.isFailure == true,
             retry = { refreshCoverage++ }, onCache = { showChapterCache = true }, onPlay = { index ->
-                val hasRecording = cachedEntries.any { it.bookId == audioBook.id && it.chapterIndex == index && it.canPlay } ||
+                val hasRecording = bookEntries.any { it.chapterIndex == index && it.canPlay } ||
                     coverage?.getOrNull()?.get(index)?.complete == true
                 if (hasRecording) play(audioBook, index)
                 else if (vm.openPackChapter(audioBook, index)) {
                     onClose()
                     TtsPlaybackController.startFromBlockOffset(context, audioBook, index, "", 0)
                 }
-            }, onClose = { audioBookId = null })
+            }, onClose = { audioBookId = null }, entries = bookEntries)
     }
     state.packs.items.firstOrNull { it.packId == trialId }?.let { item ->
         DictionaryTrialDialog(item, vm::tryPackWord) { trialId = null }

@@ -94,6 +94,8 @@ internal fun PacksSheet(
     onOpenDownloadSource: () -> Unit,
     onDismiss: () -> Unit,
     introduction: @Composable () -> Unit = {},
+    /** 资源页常驻入口（选章 / 离线状态摘要）；browsing 与 !browsing 两种模式都渲染。 */
+    offlineChapterEntry: (@Composable () -> Unit)? = null,
     extraActions: @Composable () -> Unit = {},
     onUse: ((PackUiItem) -> Unit)? = null,
     emptyLabel: Int = R.string.packs_empty,
@@ -127,6 +129,7 @@ internal fun PacksSheet(
             ubuntuMirrorEnabled = ubuntuMirrorEnabled,
             onOpenDownloadSource = onOpenDownloadSource,
             introduction = introduction,
+            offlineChapterEntry = offlineChapterEntry,
             extraActions = extraActions,
             emptyLabel = emptyLabel,
             showBookCompatibility = showBookCompatibility,
@@ -171,6 +174,7 @@ internal fun PacksContent(
     ubuntuMirrorEnabled: Boolean = false,
     onOpenDownloadSource: () -> Unit = {},
     introduction: @Composable () -> Unit = {},
+    offlineChapterEntry: (@Composable () -> Unit)? = null,
     extraActions: @Composable () -> Unit = {},
     onUse: ((PackUiItem) -> Unit)? = null,
     emptyLabel: Int = R.string.packs_empty,
@@ -223,6 +227,12 @@ internal fun PacksContent(
                 color = t.colors.danger
             )
             Spacer(Modifier.height(PacksSectionGap))
+        }
+
+        offlineChapterEntry?.let { entry ->
+            Spacer(Modifier.height(t.spacing.s))
+            entry()
+            Spacer(Modifier.height(t.spacing.m))
         }
 
         if (!browsing) {

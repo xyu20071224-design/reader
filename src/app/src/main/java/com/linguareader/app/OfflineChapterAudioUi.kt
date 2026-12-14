@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
@@ -21,6 +23,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.linguareader.app.components.LinguaSheet
 import com.linguareader.app.components.LinguaTextButton
@@ -65,6 +69,59 @@ internal fun offlineChapterStatusText(item: OfflineChapterItem): String {
         details += stringResource(R.string.offline_chapter_saved_version)
     }
     return details.joinToString(" · ")
+}
+
+/** 离线章节汇总计数。ready 与 status 允许重叠：已有可播放版本的失败/排队项仍算可播。 */
+internal data class OfflineChapterCounts(val ready: Int, val active: Int, val failed: Int, val partial: Int)
+
+internal fun offlineChapterCounts(items: List<OfflineChapterItem>): OfflineChapterCounts = OfflineChapterCounts(
+    ready = items.count { it.canPlay || it.status == OfflineChapterStatus.READY },
+    active = items.count { it.status == OfflineChapterStatus.QUEUED || it.status == OfflineChapterStatus.RUNNING },
+    failed = items.count { it.status == OfflineChapterStatus.FAILED },
+    partial = items.count { it.status == OfflineChapterStatus.PARTIAL && !it.canPlay }
+)
+
+/** 选章面板只在有进行中/失败/待继续时补一行摘要；仅已可播放不重复提示。 */
+internal fun offlineChapterNeedsAttention(counts: OfflineChapterCounts): Boolean =
+    counts.active + counts.failed + counts.partial > 0
+
+/** 资源页/选章面板的离线状态摘要；无任何条目时返回 null（调用方据此不渲染）。 */
+@Composable
+internal fun offlineChapterSummaryText(counts: OfflineChapterCounts): String? {
+    val parts = mutableListOf<String>()
+    if (counts.ready > 0) parts += stringResource(R.string.offline_chapter_summary_ready, counts.ready)
+    if (counts.active > 0) parts += stringResource(R.string.offline_chapter_summary_active, counts.active)
+    if (counts.failed > 0) parts += stringResource(R.string.offline_chapter_summary_failed, counts.failed)
+    if (counts.partial > 0) parts += stringResource(R.string.offline_chapter_summary_partial, counts.partial)
+    return if (parts.isEmpty()) null else parts.joinToString(" · ")
+}
+
+/** 资源页常驻的离线章节摘要卡：让关闭选章面板后的进行中/失败状态仍然可见。 */
+@Composable
+internal fun OfflineChapterSummary(items: List<OfflineChapterItem>, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val counts = offlineChapterCounts(items)
+    val summary = offlineChapterSummaryText(counts) ?: return
+    val t = LocalDesignTokens.current
+    Surface(
+        modifier = modifier.fillMaxWidth().testTag("offline-chapter-summary"),
+        color = t.colors.paperDeep,
+        contentColor = t.colors.ink,
+        shape = t.cardShape
+    ) {
+        Column(Modifier.padding(t.spacing.m), verticalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(t.spacing.s)) {
+                Icon(Icons.Default.Headphones, null, tint = t.colors.accent, modifier = Modifier.size(t.iconSize))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.offline_chapter_library), style = t.typography.body,
+                        fontWeight = FontWeight.Bold, color = t.colors.ink)
+                    Text(summary, style = t.typography.caption,
+                        color = if (counts.failed > 0) t.colors.danger else t.colors.inkSoft)
+                }
+            }
+            LinguaTextButton(stringResource(R.string.offline_chapter_summary_open), onClick = onOpen,
+                modifier = Modifier.align(Alignment.End).testTag("offline-chapter-summary-open"))
+        }
+    }
 }
 
 private val OfflineChapterItem.busy: Boolean

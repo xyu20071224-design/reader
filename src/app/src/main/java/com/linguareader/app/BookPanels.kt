@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import com.linguareader.app.components.LinguaSheet
@@ -22,6 +23,7 @@ import com.linguareader.app.components.SheetDivider
 import com.linguareader.app.data.Book
 import com.linguareader.app.packs.OfflineChapterCoverage
 import com.linguareader.app.skin.LocalDesignTokens
+import com.linguareader.app.tts.OfflineChapterItem
 
 @Composable
 internal fun BookPanelHeader(label: String, onClose: () -> Unit, icon: ImageVector? = null) {
@@ -109,12 +111,19 @@ internal fun BookAudioHome(book: Book, recordings: Int, onChapters: () -> Unit, 
 
 @Composable
 internal fun BookAudioChapters(book: Book, coverage: Map<Int, OfflineChapterCoverage>?, cached: Set<Int>, loading: Boolean,
-    failed: Boolean, retry: () -> Unit, onCache: () -> Unit, onPlay: (Int) -> Unit, onClose: () -> Unit) {
+    failed: Boolean, retry: () -> Unit, onCache: () -> Unit, onPlay: (Int) -> Unit, onClose: () -> Unit,
+    entries: List<OfflineChapterItem> = emptyList()) {
     val t = LocalDesignTokens.current
     LinguaSheet(onClose, contentArrangement = Arrangement.spacedBy(t.spacing.s)) {
         BookPanelHeader(stringResource(R.string.ui_book_select), onClose)
         BookIdentity(book)
         BookAudioStatus((cached + coverage.orEmpty().filterValues { it.complete }.keys).size, true)
+        val counts = offlineChapterCounts(entries)
+        val offlineSummary = if (offlineChapterNeedsAttention(counts)) offlineChapterSummaryText(counts) else null
+        if (offlineSummary != null) {
+            Text(offlineSummary, modifier = Modifier.testTag("book-audio-offline-summary"),
+                style = t.typography.caption, color = if (counts.failed > 0) t.colors.danger else t.colors.inkSoft)
+        }
         if (loading) Text(stringResource(R.string.pack_reading_coverage), style = t.typography.caption)
         if (failed) TextButton(retry) { Text(stringResource(R.string.pack_retry_read)) }
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
