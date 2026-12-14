@@ -1,3 +1,19 @@
+<a id="reader-explain-20261215"></a>
+
+## 2026-12-15 合并另一会话：点按汉字分句解释与按书保存解释设置
+
+- 基线 `6cfc116`；合并提交：`5e4185d`（选段解释偏好与服务商按书保存）、`ed98415`（Android 点按汉字分句打开解释）；文档与记录随后提交。原改动来自另一并行会话的未提交工作树，本会话逐项复核、补文档并统一验证；未改版本号、未发新包。
+- **按书设置（F-153）**：`ReadingExplanationStore` 新增 `ReadingExplanationBookSettings`（详略/文体/材料策略/服务商/是否已配置），保存在该书 `ai/reading-explanations/books/<hash>.json` 的 `settings` 字段；保存设置时保留材料与历史。旧书无 `settings` 时回退旧全局 `defaults()` 且 `configured=false`。`ReaderExplanationSession` 读取按书设置；仅未配置书用旧全局解释服务商 `ReaderExplanationProviderStore.load()` 作初始值；改偏好、选服务商或首次生成都会写入该书且不改写全局默认。已配置书打开解释面板时设置默认收起、仍可手动展开；首次生成/保存后标记已配置。对应文案改为“按本书保存”“只用于本书的选段解释”。
+- **点按汉字解释**：`ReaderCoreJs` 新增 `hanPassageAtPoint`，对 CJK 表意文字（含扩展 A/兼容区）按中英文标点切出所在分句并返回 `{text, block, start, end}`；`pointerup` 中英文查词 `textAtPoint` 仍优先，未命中且 `ReaderBridge.onExplainPassage` 存在时调用桥接（只带本地锚点，不自动请求模型）。`EpubPage` 的桥接把该锚点交给既有 `onExplainSelection`（复用选区解释、证据与历史）；桌面没有该桥时保持原有边缘翻页/工具栏行为。黄金 JS `default.js`/`night-scroll.js` 同步更新；`run-selection-gestures.js` 增补 2 个场景（共 10 个）。
+- **测试（Windows，干净 detached worktree `toolchain/tmp/merge-verify`，判据 XML；证据在 `artifacts/merge-20261215/`）**：
+  - 另一会话在合并前已定向运行并通过：`ReadingExplanationLibraryTest` 9/9、`ReaderSelectionGestureTest` 1/1（10 场景）、`ReaderBootstrapGoldenTest` 5/5、`ReaderJsExecutabilityTest` 2/2、`ReaderExplanationSheetTest` 13/13、`ReaderScriptsTest` 50/50、`ReaderExplanationProviderTest` 6/6；本会话以下全量重跑覆盖上述用例。
+  - `:shared:test` 全量：1,186 项（172 套件；1,184 通过、2 跳过、0 失败）。
+  - `:app:testDebugUnitTest`：整包排除已知 flaky `PackViewModelTest.partialBundleRefreshesLookupAndList` 后 198 套件 / 1,064 项（1,061 通过、3 跳过、0 失败）；`PackViewModelTest` 单跑 3/3；去重合计 1,065 项（1,062 通过、3 跳过、0 失败）。归档 `app-test-results-full/`、`TEST-PackViewModelTest-alone.xml`。
+  - `:desktopApp:test` 全量：155 项（32 套件；153 通过、1 跳过、1 失败），失败仍为已知 Windows 系统语音基线 `DesktopVoiceTest.windowsSystemVoiceRendersDecodableWaveOffline`。
+  - `:app:lintDebug`：0 errors，166 warnings；报告 `lint-results-debug.{html,xml,txt}`。
+- **文档**：`FEATURE_SPEC.md` §3.13/§5.3/§6 同步按书设置、点按汉字分句、英文查词优先与验收口径。
+- **未验证**：真机/模拟器上的实际点按命中（WebView `caretRangeFromPoint`/选区与分句偏移）、解释面板设备展开/收起与真实服务商/模型链路；JS 分句函数本身未用真实 DOM 驱动，Node 测试以 stub 验证事件路由与 10 个手势场景，`ReaderScriptsTest` 校验脚本结构与先后顺序；桌面无点按汉字解释入口（按设计回退旧行为）；APK 构建与 Reader acceptance 未跑。
+
 <a id="p2-20261214"></a>
 
 ## 2026-12-14 P2：EPUB 导航回退、资源页选章反馈、发布判定与错误文案
