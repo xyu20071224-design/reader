@@ -36,12 +36,12 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      # 注意：GitHub runner 上 src/settings.gradle.kts 会跳过阿里云镜像、直连上游；
-      # 只有本地开发才镜像优先。单测步骤不重试，避免掩盖真实回归。
+      # GitHub runner 上 src/settings.gradle.kts 跳过阿里云镜像、直连上游；依赖解析偶发
+      # Maven Central 429 时由 scripts/gradle_with_retry.sh 有限重试，测试断言失败不重试。
       - name: 共享内核与桌面单测
         run: |
           chmod +x gradlew
-          ./gradlew :shared:test :desktopApp:test --continue --stacktrace
+          bash ../scripts/gradle_with_retry.sh :shared:test :desktopApp:test --continue --stacktrace --console=plain
 
       - name: 按模块核对单测 XML 与跳过项
         if: ${{ !cancelled() }}
@@ -102,7 +102,7 @@ jobs:
           exit 0
 
       # 打包步骤对偶发依赖解析/下载失败做有限重试（2026-09-20 windows job 实测 502 后加的兜底），
-      # 不修改仓库配置、也不放宽断言；单测步骤保持不重试。
+      # 不修改仓库配置、也不放宽断言；单测只对依赖解析失败重试，断言失败不重试。
       - name: 构建可分发目录（app-image，三平台通用）
         run: |
           ok=0

@@ -41,7 +41,8 @@ jobs:
 
       - name: 运行单元测试
         # :app 的 JVM 单测 + :shared 的纯逻辑单测一起跑（桌面迁移 M1 起，见根目录 迁移方案-桌面Windows版.md）
-        run: ./gradlew :app:testDebugUnitTest :shared:test --continue --stacktrace
+        # 依赖解析遇 Maven Central 429/网络错误时有限重试；测试断言失败不重试（见 scripts/gradle_with_retry.sh）。
+        run: bash ../scripts/gradle_with_retry.sh :app:testDebugUnitTest :shared:test --continue --stacktrace --console=plain
 
       - name: 按模块核对单测 XML 与跳过项
         if: ${{ !cancelled() }}
@@ -108,8 +109,9 @@ jobs:
           cache: gradle
 
       # 2026-11-25 本地及 CI 已实际通过（0 errors）；后续错误必须阻断。
+      # 依赖解析遇 Maven Central 429/网络错误时有限重试；lint 真实错误不重试。
       - name: 运行 Android Lint
-        run: ./gradlew :app:lintDebug --stacktrace
+        run: bash ../scripts/gradle_with_retry.sh :app:lintDebug --stacktrace --console=plain
 
       - name: 上传 lint 报告
         if: always()
