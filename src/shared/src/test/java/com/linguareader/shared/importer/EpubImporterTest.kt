@@ -123,6 +123,70 @@ class EpubImporterTest {
     }
 
     @Test
+    fun rootLevelTitlePageUsesNavigationTitleAndFragment() {
+        val nav = """<html><body><nav epub:type="toc"><a href="titlepage.xhtml">Title Page</a><a href="titlepage.xhtml#start">Start Reading</a></nav></body></html>"""
+        val xml = opf.replace("chapter1.xhtml", "titlepage.xhtml")
+            .replace("</manifest>", """<item id="nav" href="toc.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>""")
+        val book = EpubImporter(kotlin.io.path.createTempDirectory().toFile()).import(
+            epub("titlepage.xhtml" to chapter, "OEBPS/toc.xhtml" to nav, packageXml = xml)
+        )
+        val ch = book.chapters.single()
+        val chapterFile = File(book.extractedDir, ch.relativePath)
+        assertTrue(chapterFile.isFile)
+        assertEquals("titlepage.xhtml", chapterFile.relativeTo(book.packageDirectory()).invariantSeparatorsPath)
+        assertEquals("Title Page", ch.title)
+        assertEquals(listOf("Title Page", "Start Reading"), ch.sections.map { it.title })
+        assertEquals(listOf("", "start"), ch.sections.map { it.fragment })
+    }
+
+    @Test
+    fun encodedTraversalNavigationTargetsAreIgnored() {
+        val nav = """<html><body><nav epub:type="toc"><a href="..%2F..%2Fescape.xhtml#bad">Escaped slash</a><a href="%2e%2e%2f%2e%2e%2fescape.xhtml#bad">Encoded dots</a><a href="chapter1.xhtml#good">Good Section</a><a href="chapter1.xhtml">Nav Chapter</a></nav></body></html>"""
+        val xml = opf.replace(
+            "</manifest>",
+            """<item id="nav" href="toc.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>"""
+        )
+        val book = EpubImporter(kotlin.io.path.createTempDirectory().toFile()).import(
+            epub("OEBPS/toc.xhtml" to nav, packageXml = xml)
+        )
+        val ch = book.chapters.single()
+        assertEquals("Nav Chapter", ch.title)
+        assertEquals(listOf("Good Section", "Nav Chapter"), ch.sections.map { it.title })
+        assertEquals(listOf("good", ""), ch.sections.map { it.fragment })
+    }
+
+    @Test
+    fun rootLevelNavigationDocumentFallsBackToRoot() {
+        val nav = """<html><body><nav epub:type="toc"><a href="OEBPS/chapter1.xhtml">Nav Chapter</a><a href="OEBPS/chapter1.xhtml#sec">Section One</a></nav></body></html>"""
+        val xml = opf.replace(
+            "</manifest>",
+            """<item id="nav" href="toc.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>"""
+        )
+        val book = EpubImporter(kotlin.io.path.createTempDirectory().toFile()).import(
+            epub("toc.xhtml" to nav, packageXml = xml)
+        )
+        val ch = book.chapters.single()
+        assertEquals("Nav Chapter", ch.title)
+        assertEquals(listOf("Nav Chapter", "Section One"), ch.sections.map { it.title })
+        assertEquals(listOf("", "sec"), ch.sections.map { it.fragment })
+    }
+
+    @Test
+    fun rootLevelNcxFallsBackToRoot() {
+        val ncx = """<?xml version="1.0" encoding="UTF-8"?><ncx><navMap><navPoint><navLabel><text>NCX Chapter</text></navLabel><content src="OEBPS/chapter1.xhtml"/></navPoint><navPoint><navLabel><text>NCX Section</text></navLabel><content src="OEBPS/chapter1.xhtml#n1"/></navPoint></navMap></ncx>"""
+        val xml = opf
+            .replace("<spine>", """<spine toc="ncx">""")
+            .replace("</manifest>", """<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>""")
+        val book = EpubImporter(kotlin.io.path.createTempDirectory().toFile()).import(
+            epub("toc.ncx" to ncx, packageXml = xml)
+        )
+        val ch = book.chapters.single()
+        assertEquals("NCX Chapter", ch.title)
+        assertEquals(listOf("NCX Chapter", "NCX Section"), ch.sections.map { it.title })
+        assertEquals(listOf("", "n1"), ch.sections.map { it.fragment })
+    }
+
+    @Test
     fun rejectsMissingChapterInsteadOfPublishingPartialBook() {
         val xml = opf.replace("</spine>", """<itemref idref="missing"/></spine>""")
         assertFailsWith<IllegalArgumentException> {

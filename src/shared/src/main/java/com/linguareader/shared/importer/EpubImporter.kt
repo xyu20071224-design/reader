@@ -84,13 +84,12 @@ class EpubImporter(private val booksDir: File) {
         val chapters = spineIds.mapIndexed { index, idRef ->
             val item = requireNotNull(manifest[idRef]) { "EPUB 书脊缺少章节定义：$idRef" }
             val href = decodeHref(item.attr("href").substringBefore('#').substringBefore('?'))
-            val declared = File(opfDir, href).canonicalFile
             // Some older packages put a bare XHTML name (often the title page) at
             // the ZIP root. Never reinterpret a directory, URL or traversal path.
-            val file = if (!declared.exists() && opfDir != root &&
-                href.none { it in "/\\:" } && href.substringAfterLast('.', "").lowercase() in setOf("xhtml", "html", "htm")
-            ) File(root, href).canonicalFile else declared
-            require(file.isFile && file.path.startsWith(root.path + File.separator)) { "EPUB 找不到章节：$href" }
+            val file = requireNotNull(resolveBareRootFallback(root, opfDir, href, XHTML_EXTENSIONS)) {
+                "EPUB 找不到章节：$href"
+            }
+            require(file.isFile) { "EPUB 找不到章节：$href" }
             val heading = sanitizeHtml(file)
             val relative = file.relativeTo(root).invariantSeparatorsPath
             val links = sections[relative].orEmpty()
@@ -254,8 +253,9 @@ class EpubImporter(private val booksDir: File) {
 
     private fun navigationEntries(root: File, opfDir: File, href: String?, ncx: Boolean): Map<String, List<ChapterSection>> {
         if (href.isNullOrBlank()) return emptyMap()
-        val file = File(opfDir, decodeHref(href.substringBefore('#'))).canonicalFile
-        if (!file.isFile || !file.path.startsWith(root.path + File.separator)) return emptyMap()
+        val navHref = decodeHref(href.substringBefore('#'))
+        val file = resolveBareRootFallback(root, opfDir, navHref, NAV_DOCUMENT_EXTENSIONS)
+        if (file == null || !file.isFile) return emptyMap()
         val doc = if (ncx) Jsoup.parse(file, null, "", Parser.xmlParser()) else Jsoup.parse(file, null)
         val links = if (ncx) {
             doc.select("navMap navPoint").mapNotNull { point ->
@@ -272,8 +272,11 @@ class EpubImporter(private val booksDir: File) {
         for ((target, title) in links) {
             if (title.isBlank() || target.isBlank() || target.contains("://")) continue
             val path = decodeHref(target.substringBefore('#').substringBefore('?'))
-            val dest = if (path.isEmpty()) file else File(file.parentFile, path).canonicalFile
-            if (!dest.path.startsWith(root.path + File.separator)) continue
+            val dest = if (path.isEmpty()) {
+                file
+            } else {
+                resolveBareRootFallback(root, file.parentFile, path, XHTML_EXTENSIONS) ?: continue
+            }
             val section = ChapterSection(title.trim(), decodeHref(target.substringAfter('#', "")))
             entries.getOrPut(dest.relativeTo(root).invariantSeparatorsPath) { mutableListOf() }.add(section)
         }
@@ -293,8 +296,35 @@ class EpubImporter(private val booksDir: File) {
     private fun decodeHref(value: String): String =
         URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8.name())
 
+    /**
+     * 解析 [baseDir] 下的相对路径 [href]（已 URL 解码、去掉 fragment/query）指向的文件。
+     *
+     * 先在 [baseDir] 下按声明位置 canonical 解析，存在就用；只有声明位置不存在、
+     * [baseDir] 不是 EPUB 根目录、[href] 是不含 `/` `\` `:` 的纯文件名且扩展名在
+     * [extensions] 白名单（忽略大小写）内时，才回退到 [root] 下的同名裸文件。
+     * 结果统一 canonical 归一化并限制在 [root] 内，越界返回 null。
+     */
+    private fun resolveBareRootFallback(
+        root: File,
+        baseDir: File,
+        href: String,
+        extensions: Set<String>,
+    ): File? {
+        val declared = File(baseDir, href).canonicalFile
+        val candidate = when {
+            declared.exists() || baseDir == root -> declared
+            href.any { it in "/\\:" } -> declared
+            href.substringAfterLast('.', "").lowercase() !in extensions -> declared
+            else -> File(root, href).canonicalFile
+        }
+        return candidate.takeIf { it.path.startsWith(root.path + File.separator) }
+    }
+
     private companion object {
         const val ENCRYPTION_UNREADABLE = "无法解析 EPUB 加密信息"
+
+        val XHTML_EXTENSIONS = setOf("xhtml", "html", "htm")
+        val NAV_DOCUMENT_EXTENSIONS = XHTML_EXTENSIONS + "ncx"
 
         val FONT_OBFUSCATION_ALGORITHMS = setOf(
             "http://www.idpf.org/2008/embedding",
