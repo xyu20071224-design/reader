@@ -1,6 +1,6 @@
 # LinguaReader / 语境阅读
 
-开发和验收先查[功能规约第 2–5 节](FEATURE_SPEC.md)，再按提交核对[v2.3.9 发布验证与记录订正](VALIDATION.md#release-v239-20261214)及[主线与集成候选的历史实测结果](VALIDATION.md#reader-baselines-20261212)。同一 Android 版本号可以对应不同提交，桌面支持的格式和听书缓存兼容性也可能不同。
+开发和验收先查[功能规约第 2–5 节](FEATURE_SPEC.md)，再按提交核对[v2.3.9 发布验证与记录订正](VALIDATION.md#release-v239-20261214)、[2026-12-14 P2 修复记录](VALIDATION.md#p2-20261214)及[主线与集成候选的历史实测结果](VALIDATION.md#reader-baselines-20261212)。同一 Android 版本号可以对应不同提交，桌面支持的格式和听书缓存兼容性也可能不同。
 
 面向中文母语学习者的 Android 和桌面英文阅读器。导入、查词、收藏和复习都可以离线使用。AI 翻译、云端朗读和自托管同步按需启用。
 

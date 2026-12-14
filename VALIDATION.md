@@ -1,3 +1,26 @@
+<a id="p2-20261214"></a>
+
+## 2026-12-14 P2：EPUB 导航回退、资源页选章反馈、发布判定与错误文案
+
+- 基线 `51161bc`（P1 文档提交；发布基线仍 `e983afb` = v2.3.9 / versionCode 34）。P2 提交：`59071ad`（卫生：`.codex/` 忽略与平台构建注释）、`dfe89ae`（F4）、`dba9aa0`（F5）、`99fb5e9`（F6/F7）、`f606a89`（英文摘要文案改写避免新增复数 lint 警告）；本节的文档与记忆订正随后提交。未改版本号、未发新包。
+- **F4** `EpubImporter` 抽出 `resolveBareRootFallback`：spine 章节、目录文档（XHTML/NCX）与 nav 目标统一遵循“先按声明目录解析；仅缺失、非根目录、纯文件名且扩展名在白名单时回退 ZIP 根”；仍要求 canonical 位于解压目录内。新增 4 个用例：根目录裸 titlepage 的 nav 标题/片段、根目录 nav XHTML/NCX 回退、编码路径穿越（`..%2F..%2F`、`%2e%2e%2f`）被忽略；`EpubImporterTest` 共 20 项通过。
+- **F5** 资源页（`PackCenter`/`PacksSheet`）新增 `offlineChapterEntry` 槽，浏览（“发现资源”）与管理两种模式都显示选书/选章入口（原先只在管理视图的 `introduction` 中）；`OfflineChapterAudioUi` 新增 `offlineChapterCounts`、`offlineChapterSummaryText` 与 `OfflineChapterSummary` 卡片（可离线播放/缓存中/失败/待继续，可进入离线章节音频管理）。`PackCenter` 汇总展示并新增 `OfflineAudioLibrarySheet` 入口；关闭选章面板后的 `BookAudioChapters` 也显示进行中/失败摘要。新增 `OfflineChapterResourceEntryTest` 7 项。
+- **F6** `SavedTtsChapterStore.hasPublished(bookId, index)` 不再只看 `ACTIVE` 文件存在，改为 ACTIVE 清单可读且全部片段通过校验（与 `list().ready` 一致）；新增 `hasPublished(bookId, chapter)` 与 `open != null` 完全一致。章节文本过期时结构判定仍为 true，播放源选择仍走离线源并在 `open` 失败后暂停提示缺音频（不静默转付费合成）；`SavedTtsChapterStoreTest` 新增缺段/损坏清单/编辑文本断言，共 13 项通过。
+- **F7** 离线保存失败不再直接展示 `localizedMessage`：新增 `offlineChapterErrorText`，按 `SavedTtsSpaceException`（空间/配额/存储）、`SavedVoiceChangedException`、`PackVoiceUnavailableException`、`SavedTtsNoSpeechException`、`OfflineChapterNoticeException` 映射到本地化资源；未知异常统一 `offline_chapter_generation_error` 并仅在日志保留原始异常。新增 zh/en `offline_chapter_no_speech`、`offline_chapter_voice_unavailable`；`OfflineChapterErrorTextTest` 3 项通过。
+- **卫生** `.gitignore` 增加 `.codex/` 并从 `.git/info/exclude` 移除（`git check-ignore` 确认命中）；`platform-build.yml` 注释改为“CI 跳过阿里云镜像、单测不重试、仅打包步骤有限重试”；本地无 stash、仅 `main` 分支与主 worktree，`git fetch --prune` 已同步远端引用；提交身份保持 `xinyanyu <xyu20071224@gmail.com>`。
+- **文案** zh/en 当前各 1,220 键（1,208 string + 12 plurals）；`StringResourceParityTest` 15 项通过；英文摘要 4 条改写为 `Available offline: %1$d` 等，lint 警告总数保持 166。
+
+验证（2026-12-14 晚，Windows，JDK 17.0.20.1，Gradle 8.11.1，离线；在干净 detached worktree `toolchain/tmp/p2-verify` 运行，判据为 XML；证据在 `artifacts/p2-20261214/`）：
+
+- `:shared:test` 全量：1,185 项（172 套件；1,183 通过、2 跳过、0 失败）；`EpubImporterTest` 20/20。
+- `:app:testDebugUnitTest`：整包在已知 flaky `PackViewModelTest.partialBundleRefreshesLookupAndList` 上仍按 P1 口径用临时 init 脚本仅排除该用例：198 套件 / 1,062 项（1,059 通过、3 跳过、0 失败）；`PackViewModelTest` 单跑 3/3 通过；去重合计 1,063 项（1,060 通过、3 跳过、0 失败）。归档 `app-test-results-full/`、`TEST-PackViewModelTest-alone.xml`。
+- 定向：`SavedTtsChapterStoreTest` 13/13、`OfflineChapterResourceEntryTest` 7/7、`OfflineChapterErrorTextTest` 3/3、`StringResourceParityTest` 15/15；归档 `app-targeted-results/`。
+- `:desktopApp:test` 全量：155 项（32 套件；153 通过、1 跳过、1 失败）；失败仍为已知 Windows 系统语音基线 `DesktopVoiceTest.windowsSystemVoiceRendersDecodableWaveOffline`。归档 `desktop-test-results/`。
+- `:app:lintDebug`：0 errors，166 warnings（改写前 170，4 条新增英文复数提示随文案改写消除）；报告 `lint-results-debug.{html,xml,txt}`。
+- 全量套件在 `99fb5e9`（英文摘要改写前）运行；`f606a89` 仅改 4 条英文摘要文案，改后复跑 `StringResourceParityTest` 15/15、`OfflineChapterResourceEntryTest` 7/7 与 lint 0/166。
+- **P1/P2 Actions**：P1 提交 `51161bc` 的 Platform Build（49304988836）success；CI（49304988864）中 JVM 单元测试与资源发布工具检查 success，但 Android Lint job 失败且未上传报告 artifact（匿名无法读取 job 日志；本机 P1/P2 lint 均 0 errors，原因未能从本地复现）。P2 推送 `f606a89` 的 CI（49314022018）与 Platform Build（49314022274）：查询时 CI 的 Android Lint/JVM 单测 in_progress、Platform Build in_progress/queued；最终结果待补记。`reader-acceptance.yml` 仍未覆盖 main。
+- **未验证**：真机/模拟器仪器测试（`TtsSelectedChaptersDeviceTest`、`EpubImporterInstrumentedTest`、资源页选章/摘要 UI 的真实设备交互与读屏）、APK 构建、桌面 JCEF 真实阅读器、真实云 TTS/AI/同步链路；F5 的 Compose 测试未覆盖 `ModalBottomSheet` 叠加层窗口行为（按既有渲染台限制直接测内容体与组件）。
+
 <a id="p1-20261214"></a>
 
 ## 2026-12-14 P1：离线保存修复、F-142 检测、文案对拍与文档订正
