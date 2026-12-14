@@ -63,6 +63,34 @@ data class ReadingExplanationDefaults(
     }
 }
 
+/**
+ * User-configured generation settings for one book.
+ *
+ * Once the reader explicitly saves a choice for a book, every later explanation
+ * in that book reuses it without asking again. [configured] lets the UI know
+ * whether this book still needs its one-time setup.
+ */
+data class ReadingExplanationBookSettings(
+    val detailLevel: String = "medium",
+    val domain: String = ReadingExplanationDomain.CLASSICAL,
+    val materialPolicy: String = ReadingExplanationPolicy.MATERIALS_FIRST,
+    val providerId: String = "",
+    val configured: Boolean = false
+) {
+    fun toJson(): JSONObject = JSONObject().put("detailLevel", detailLevel).put("domain", domain)
+        .put("materialPolicy", materialPolicy).put("providerId", providerId).put("configured", configured)
+
+    companion object {
+        fun fromJson(json: JSONObject) = ReadingExplanationBookSettings(
+            detailLevel = json.optString("detailLevel", "medium"),
+            domain = json.optString("domain", ReadingExplanationDomain.CLASSICAL),
+            materialPolicy = json.optString("materialPolicy", ReadingExplanationPolicy.MATERIALS_FIRST),
+            providerId = json.optString("providerId", ""),
+            configured = json.optBoolean("configured", false)
+        )
+    }
+}
+
 /** Result retains actual source excerpts; materials retain metadata without duplicating full imported texts. */
 data class ReadingExplanationRecord(
     val result: ReadingExplanationResult,
@@ -141,6 +169,28 @@ class ReadingExplanationStore(private val directory: File) : BookScopedStore {
 
     fun saveDefaults(defaults: ReadingExplanationDefaults) = synchronized(lock) {
         writeJson(File(directory, "defaults.json"), defaults.toJson())
+    }
+
+    /**
+     * Per-book settings. Books saved before this field existed fall back to the
+     * legacy global defaults and remain unconfigured for this book.
+     */
+    fun bookSettings(bookId: String): ReadingExplanationBookSettings = synchronized(lock) {
+        val stored = readBook(bookId).optJSONObject("settings")
+        if (stored != null) return@synchronized ReadingExplanationBookSettings.fromJson(stored)
+        val fallback = defaults()
+        ReadingExplanationBookSettings(
+            detailLevel = fallback.detailLevel,
+            domain = fallback.domain,
+            materialPolicy = fallback.materialPolicy,
+            providerId = "",
+            configured = false
+        )
+    }
+
+    fun saveBookSettings(bookId: String, settings: ReadingExplanationBookSettings) = synchronized(lock) {
+        val json = readBook(bookId)
+        writeBook(bookId, json.put("settings", settings.toJson()))
     }
 
     override suspend fun deleteBookData(book: Book) = delete(book.id)

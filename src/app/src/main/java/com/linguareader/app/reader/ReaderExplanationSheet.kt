@@ -73,7 +73,8 @@ internal data class ReaderExplanationUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val status: String? = null,
-    val importedDraft: ReaderExplanationMaterialDraft? = null
+    val importedDraft: ReaderExplanationMaterialDraft? = null,
+    val settingsConfigured: Boolean = false
 )
 
 /** Stateless reading session UI. Temporary detail changes never invoke a generation callback. */
@@ -94,7 +95,16 @@ internal fun ReaderExplanationSheet(
     providerSelector: @Composable () -> Unit = {}
 ) {
     val t = LocalDesignTokens.current
-    var showSettings by remember(state.anchor) { mutableStateOf(state.result == null) }
+    var showSettings by remember(state.anchor) {
+        mutableStateOf(state.result == null && !state.settingsConfigured)
+    }
+    var settingsInitialized by remember(state.anchor) { mutableStateOf(!state.loading) }
+    LaunchedEffect(state.anchor, state.loading) {
+        if (!state.loading && !settingsInitialized) {
+            settingsInitialized = true
+            showSettings = state.result == null && !state.settingsConfigured
+        }
+    }
     var showEditor by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf(ReaderExplanationMaterialDraft()) }
     var submittedMaterial by remember { mutableStateOf<ReaderExplanationMaterialDraft?>(null) }

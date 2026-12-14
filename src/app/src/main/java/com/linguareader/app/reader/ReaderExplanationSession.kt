@@ -38,12 +38,16 @@ internal fun ReaderExplanationSession(
     val providerStore = remember(context) { ReaderExplanationProviderStore(context) }
     var providerId by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    var ui by remember(anchor) { mutableStateOf(ReaderExplanationUiState(anchor, loading = true)) }
+    // While loading, avoid flashing the one-time setup panel for books that
+    // already have saved settings; refresh() replaces this with the real state.
+    var ui by remember(anchor) {
+        mutableStateOf(ReaderExplanationUiState(anchor, loading = true, settingsConfigured = true))
+    }
     var earlierQuestions by remember(anchor) { mutableStateOf<List<String>>(emptyList()) }
 
     suspend fun refresh(reopen: Boolean) {
         val next = withContext(Dispatchers.IO) {
-            val defaults = store.defaults()
+            val settings = store.bookSettings(book.id)
             val materials = store.materials(book.id)
             val history = store.history(book.id).filter { it.result.anchor == anchor }.map {
                 val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it.createdAt))
@@ -58,11 +62,24 @@ internal fun ReaderExplanationSession(
             }
             ReaderExplanationUiState(anchor = anchor, sources = sources,
                 selectedSourceIds = materials.filter { it.selected }.mapTo(HashSet()) { it.id },
-                preferences = ReaderExplanationPreferences(defaults.detailLevel, defaults.domain, defaults.materialPolicy),
+                preferences = ReaderExplanationPreferences(settings.detailLevel, settings.domain, settings.materialPolicy),
+                settingsConfigured = settings.configured,
                 history = history)
         }
         ui = next.copy(result = if (reopen) next.history.firstOrNull()?.result else ui.result,
             importedDraft = ui.importedDraft, loading = ui.loading)
+    }
+
+    suspend fun persistBookSettings(prefs: ReaderExplanationPreferences, provider: String) {
+        withContext(Dispatchers.IO) {
+            store.saveBookSettings(book.id, ReadingExplanationBookSettings(
+                detailLevel = prefs.detail,
+                domain = prefs.domain,
+                materialPolicy = prefs.materialPolicy,
+                providerId = provider,
+                configured = true
+            ))
+        }
     }
 
     fun operation(errorMessage: Int = R.string.reader_explain_store_failed, action: suspend () -> Unit) {
@@ -83,7 +100,12 @@ internal fun ReaderExplanationSession(
 
     LaunchedEffect(anchor) {
         try {
-            providerId = withContext(Dispatchers.IO) { providerStore.load() }
+            // New books seed from the legacy global choice once; after that the
+            // provider is saved and read per book.
+            val stored = withContext(Dispatchers.IO) { store.bookSettings(book.id) }
+            providerId = stored.providerId.ifBlank {
+                if (stored.configured) "" else providerStore.load()
+            }
             refresh(reopen = true)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -96,6 +118,8 @@ internal fun ReaderExplanationSession(
 
     fun generate(question: String, allowInference: Boolean) = operation {
         val prefs = ui.preferences
+        persistBookSettings(prefs, providerId)
+        ui = ui.copy(settingsConfigured = true)
         val previous = if (question.isBlank()) emptyList() else
             (earlierQuestions + listOfNotNull(ui.result?.question?.takeIf(String::isNotBlank))).distinct().takeLast(4)
         val result = ReadingPassageWorkflow.generate(book, anchor, question, prefs.domain, prefs.materialPolicy,
@@ -110,8 +134,8 @@ internal fun ReaderExplanationSession(
     ReaderExplanationSheet(
         state = ui, onDismiss = onDismiss,
         onPreferencesChange = { prefs -> operation {
-            withContext(Dispatchers.IO) { store.saveDefaults(ReadingExplanationDefaults(prefs.detail, prefs.domain, prefs.materialPolicy)) }
-            ui = ui.copy(preferences = prefs)
+            persistBookSettings(prefs, providerId)
+            ui = ui.copy(preferences = prefs, settingsConfigured = true)
         } },
         onToggleSource = { id -> operation {
             withContext(Dispatchers.IO) {
@@ -149,8 +173,9 @@ internal fun ReaderExplanationSession(
         providerSelector = {
             ReaderExplanationProviderPicker(appState.aiSettings, providerId, !ui.loading) { id ->
                 operation {
-                    withContext(Dispatchers.IO) { providerStore.save(id) }
+                    persistBookSettings(ui.preferences, id)
                     providerId = id
+                    ui = ui.copy(settingsConfigured = true)
                 }
             }
         }

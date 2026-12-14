@@ -1014,7 +1014,7 @@
     <string name="reader_explain_short">短</string>
     <string name="reader_explain_medium">中</string>
     <string name="reader_explain_detailed">详</string>
-    <string name="reader_explain_detail_hint">偏好会用于下次阅读。每条解释也可临时切换详略，不重新联网。</string>
+    <string name="reader_explain_detail_hint">偏好会按本书保存并用于下次阅读。每条解释也可临时切换详略，不重新联网。</string>
     <string name="reader_explain_domain">文体</string>
     <string name="reader_explain_classical">古典文本</string>
     <string name="reader_explain_philosophy">哲学文本</string>
@@ -1070,7 +1070,7 @@
     <string name="reader_explain_provider_title">解释服务商</string>
     <string name="reader_explain_provider_follow">跟随当前（%1$s）</string>
     <string name="reader_explain_provider_unavailable">不可用的已选服务商</string>
-    <string name="reader_explain_provider_hint">只用于选段解释，不改变全局服务商；AI 主开关和在线开关仍生效。</string>
+    <string name="reader_explain_provider_hint">只用于本书的选段解释，不改变全局服务商；AI 主开关和在线开关仍生效。</string>
     <string name="reader_explain_provider_missing">此前选择的服务商已删除。请重新选择；确认前仅显示离线原文，不会自动切换其他服务商。</string>
     <string name="reader_explain_provider_offline">AI 主开关或在线开关已关闭；本次仅显示离线原文。</string>
     <string name="reader_explain_provider_unconfigured">该服务商未配置 API Key，本次仅显示离线原文。</string>

@@ -1024,7 +1024,7 @@
     <string name="reader_explain_short">Brief</string>
     <string name="reader_explain_medium">Standard</string>
     <string name="reader_explain_detailed">Detailed</string>
-    <string name="reader_explain_detail_hint">The default applies to future reading. Change detail for an individual explanation without another network request.</string>
+    <string name="reader_explain_detail_hint">Preferences are saved for this book and apply to future reading. Change detail for an individual explanation without another network request.</string>
     <string name="reader_explain_domain">Text type</string>
     <string name="reader_explain_classical">Classical text</string>
     <string name="reader_explain_philosophy">Philosophical text</string>
@@ -1080,7 +1080,7 @@
     <string name="reader_explain_provider_title">Explanation provider</string>
     <string name="reader_explain_provider_follow">Follow current (%1$s)</string>
     <string name="reader_explain_provider_unavailable">Selected provider unavailable</string>
-    <string name="reader_explain_provider_hint">Used only for passage explanations. The global provider stays unchanged, and both AI switches still apply.</string>
+    <string name="reader_explain_provider_hint">Used only for passage explanations in this book. The global provider stays unchanged, and both AI switches still apply.</string>
     <string name="reader_explain_provider_missing">The selected provider was removed. Choose again; until then, only offline excerpts are shown and no other provider is used automatically.</string>
     <string name="reader_explain_provider_offline">The AI master or online switch is off. Only offline excerpts will be shown.</string>
     <string name="reader_explain_provider_unconfigured">This provider has no API key. Only offline excerpts will be shown.</string>

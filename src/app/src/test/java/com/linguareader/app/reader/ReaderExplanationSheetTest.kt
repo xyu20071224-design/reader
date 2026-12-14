@@ -28,6 +28,7 @@ import com.linguareader.shared.ai.ReadingExplanationResult
 import com.linguareader.shared.ai.ReadingExplanationSource
 import com.linguareader.shared.ui.skin.SkinBuiltIns
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -88,6 +89,17 @@ class ReaderExplanationSheetTest {
         show(ReaderExplanationUiState(anchor))
         clickString(R.string.reader_explain_short)
         assertEquals("short", preferenceChanges.single().detail)
+        assertEquals(emptyList<Boolean>(), generations)
+        assertEquals(emptyList<Pair<String, Boolean>>(), followUps)
+    }
+
+    @Test
+    fun configuredBookStartsWithSettingsCollapsedAndCanReopenThem() {
+        show(ReaderExplanationUiState(anchor, settingsConfigured = true))
+        compose.onNodeWithText(context.getString(R.string.reader_explain_default_detail)).assertDoesNotExist()
+        clickString(R.string.reader_explain_settings)
+        compose.onNodeWithText(context.getString(R.string.reader_explain_default_detail)).assertExists()
+        assertTrue(preferenceChanges.isEmpty())
         assertEquals(emptyList<Boolean>(), generations)
         assertEquals(emptyList<Pair<String, Boolean>>(), followUps)
     }

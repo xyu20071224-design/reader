@@ -78,6 +78,35 @@ class ReadingExplanationLibraryTest {
         assertFalse(defaults.toJson().has("allowPhilosophicalInference"))
     }
 
+    @Test fun bookSettingsAreSavedPerBookAndLegacyDefaultsOnlySeedUnconfiguredBooks() {
+        val legacy = ReadingExplanationDefaults("detailed", ReadingExplanationDomain.PHILOSOPHY, ReadingExplanationPolicy.MATERIALS_ONLY)
+        store().saveDefaults(legacy)
+        assertEquals(
+            ReadingExplanationBookSettings("detailed", ReadingExplanationDomain.PHILOSOPHY,
+                ReadingExplanationPolicy.MATERIALS_ONLY, "", configured = false),
+            store().bookSettings("book-a")
+        )
+        val settingsA = ReadingExplanationBookSettings("short", ReadingExplanationDomain.CLASSICAL,
+            ReadingExplanationPolicy.MATERIALS_FIRST, "provider-a", configured = true)
+        val settingsB = ReadingExplanationBookSettings("medium", ReadingExplanationDomain.PHILOSOPHY,
+            ReadingExplanationPolicy.MATERIALS_ONLY, "provider-b", configured = true)
+        store().saveBookSettings("book-a", settingsA)
+        store().saveBookSettings("book-b", settingsB)
+        assertEquals(settingsA, store().bookSettings("book-a"))
+        assertEquals(settingsB, store().bookSettings("book-b"))
+        // Per-book settings never rewrite the legacy global defaults or each other.
+        assertEquals(legacy, store().defaults())
+        // Saving settings keeps this book's materials and history intact.
+        val material = ReadingExplanationMaterial(name = "注本", text = "注释文本")
+        store().saveMaterial("book-a", material)
+        store().append(ReadingExplanationRecord(result("book-a")))
+        store().saveBookSettings("book-a", settingsA.copy(providerId = "provider-c"))
+        assertEquals("provider-c", store().bookSettings("book-a").providerId)
+        assertEquals("注本", store().materials("book-a").single().name)
+        assertEquals(1, store().history("book-a").size)
+        assertFalse(settingsA.toJson().has("allowPhilosophicalInference"))
+    }
+
     @Test fun deletionInvalidatesInFlightGenerationsAcrossStoreInstances() {
         val oldToken = store().generationToken("book")
         store().delete("book")
