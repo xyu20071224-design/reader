@@ -1,3 +1,18 @@
+<a id="release-v240-20261215"></a>
+
+## 2026-12-15 v2.4.0 发布验证
+
+- **发布对象**：附注 tag `v2.4.0`（tag 对象 `b88369e02fa9ec5f66d918a34fe3235c4c3bfaf3`）→ `7097c60413653b436bafb86b1d3664a392048302`（`chore: release LinguaReader v2.4.0 (35)`），`v2.4.0` / versionCode 35。GitHub Release 于 2026-12-14T17:55:50Z（2026-12-15 01:55 +08:00）发布，id `482067385`，draft=false / prerelease=false，`/releases/latest` 返回 `v2.4.0`：[v2.4.0 Release](https://github.com/xyu20071224-design/reader/releases/tag/v2.4.0)。发布后另有文档/记忆提交，tag 不变。
+- **构建**：在干净 detached worktree `toolchain/tmp/reader-release-240`（tag `v2.4.0`；BuildConfig `SOURCE_COMMIT=7097c60...`、`SOURCE_DIRTY=false`）执行 `gradlew --offline --no-daemon --console=plain --max-workers=2 :app:assembleRelease :desktopApp:packageUberJarForCurrentOS`，BUILD SUCCESSFUL in 2m 26s。APK 经 `zipalign -p -f 4` + `apksigner sign`（工作区 `toolchain/guser/.android/debug.keystore`，alias `androiddebugkey`）。本地归档 `artifacts/release-v2.4.0/`（gitignore；含 APK、mapping gz、JAR、lrpack、校验文件、`build-info.txt`、构建/验签/冒烟日志与发布说明）。
+- **资产与校验**（API 共 7 项：6 个发布资产 + `SHA256SUMS`；字节与本地哈希、API digest 全部一致）：
+  - `LinguaReader-v2.4.0.apk` 38,718,499 B；SHA-256 `e5a7108368e3753e73416ab6bbcd0df661fc3e608af68b7be4ab1894ca0e5ec9`。`aapt2`：`com.linguareader.app` / versionCode 35 / versionName 2.4.0 / minSdk 23 / targetSdk 35；`apksigner verify` v1/v2/v3 通过，证书 SHA-256 `ff9db6e100b067e199382025bb9c860cffd8f481aecf992b75cf8421a155836f`（与 v2.3.9 一致）；`zipalign -c -P 16 4` 通过；DEX 含 `hanPassageAtPoint`、`onExplainPassage`、`ReadingExplanationBookSettings`，resources 含本版新增/更新文案；公开下载 APK 的字节数与 SHA-256 与本地一致。
+  - `LinguaReader-v2.4.0.apk.sha256`（90 B，SHA-256 `0d828b6d85b6d79abf4c90493558a0c7f61a9ae8848e7344abbd060ecf304e80`）、`LinguaReader-v2.4.0-mapping.txt.gz`（2,801,331 B，SHA-256 `265c1dab6134afa411dab462fdc0fe98e0cd23b8db4ccd9cd915ffa77d2c9865`；gzip 自 R8 `mapping.txt`，`mapping-configuration.txt` 另行归档）、`SHA256SUMS`（570 B，SHA-256 `6ec51be70a5f66d31069c087532eeb3a7a80175ed84841c42dbd3166366a5d6f`）。
+  - `LinguaReader-v2.4.0-windows-x64.jar` 67,004,600 B，SHA-256 `ac53e6b1188e863d0698704fa433c17f742344d60c4f0f73343d0e7ecc9f72ea`；manifest `Main-Class: com.linguareader.desktop.LinguaReaderAppKt`，含 Windows x86_64 SQLite native；`--selftest` PASS（`books=0 dictionary=absent`）；`--guismoke` PASS（`scope=bookshelf-first-frame readerE2E=false`，隔离 `-Dlr.home`；未跑真实 JCEF 阅读器 E2E）。
+  - `koreader-en-zh-1.0.0.lrpack` 10,352,076 B，SHA-256 `4b0af5a6449ed0eff5e4994016eb6470e0072eeacd96ead3834e7415d38674ea`（与 v2.3.9 相同）；`native-patches.json` 33 B，`{"schemaVersion":1,"patches":[]}`，SHA-256 `cf665599930e3fd5c0be5b9563099f82e95fc3af3e5ef3ba2ccbfec4080000fd`（空目录，无热修复）。
+- **发布内容**：自 `e983afb`（v2.3.9）以来包含 P1（F1–F3 离线保存修复、F-142 固定排版/DRM 检测、文案对拍与文档）、P2（F4 EPUB 导航回退、F5 资源页选章/摘要、F6/F7 发布判定与错误文案、CI 依赖解析重试）以及合并另一会话的 F-153 增强（Android 点按汉字分句解释、解释偏好/服务商按书保存）。详见[合并记录](VALIDATION.md#reader-explain-20261215)与 [P2 记录](VALIDATION.md#p2-20261214)。
+- **验证边界**：本版未在真机或模拟器上安装/运行（AVD `lr35` 仍受 netsim `PermissionDenied` 阻塞；F1–F3 离线保存/配额、F-142 导入、点按汉字解释与解释设置 UI 均只有 JVM/Node/静态验证）；合并后全量本机 JVM：shared 1,186、app 1,065 去重（1,062 通过/3 跳过）、desktop 155（1 项已知 Windows 系统语音失败）、lint 0/166。桌面 JAR 只验证 `--selftest` 与书架首帧 `--guismoke`，未做 JCEF 真实阅读器验收；`reader-acceptance.yml` 未覆盖 main/tag。发布包不应被表述为已完成真机验收。
+- **Actions**：`7097c60` 的 CI（49352735871）三 job 全 success（JVM 单元测试、Android Lint、资源发布工具检查）；Platform Build（49352735749）ubuntu / windows / macOS 三平台全 success（macOS 于 18:02:19Z 完成）。发布后文档提交触发的 Actions 以对应页面为准。
+
 <a id="reader-explain-20261215"></a>
 
 ## 2026-12-15 合并另一会话：点按汉字分句解释与按书保存解释设置

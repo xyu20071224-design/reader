@@ -8,8 +8,8 @@
 
 | 范围 | 代码依据 | 如何使用 |
 | --- | --- | --- |
-| 主线 | [main · e983afb](https://github.com/xyu20071224-design/reader/tree/e983afb868b7d27c671be9781d443b0edcd6822c)，Android 2.3.9（34） | 2026-12-14 复核时的权威主线，已包含历史“集成候选”的能力。发布核验与覆盖边界见[验证日志](VALIDATION.md#release-v239-20261214)。 |
-| 历史快照 | [main · eec1752](https://github.com/xyu20071224-design/reader/tree/eec175244abe6607262f2eebed807d182146b4ac)，Android 2.3.4（29）；[feat/integrate-reader-20261212 · 576d094](https://github.com/xyu20071224-design/reader/tree/576d094e5ecb8bd6a1c65deb3015903e327036a8)，Android 2.3.8（33） | 2026-12-12/13 复核时的快照。当时“集成候选”指相比 eec1752 增加的能力，这些能力其后已并入主线，当前主线包含其能力；旧条目中的“主线/集成”字样按当时口径理解，发布包和设备验收仍按实际提交分别核对。 |
+| 主线 | [v2.4.0 · 7097c60](https://github.com/xyu20071224-design/reader/tree/7097c60413653b436bafb86b1d3664a392048302)，Android 2.4.0（35），tag [v2.4.0](https://github.com/xyu20071224-design/reader/releases/tag/v2.4.0) | 2026-12-15 发布的权威主线，已包含历史“集成候选”、P1/P2 修复与 F-153 增强。发布核验与覆盖边界见[验证日志](VALIDATION.md#release-v240-20261215)。 |
+| 历史快照 | [main · e983afb](https://github.com/xyu20071224-design/reader/tree/e983afb868b7d27c671be9781d443b0edcd6822c)，Android 2.3.9（34）；[main · eec1752](https://github.com/xyu20071224-design/reader/tree/eec175244abe6607262f2eebed807d182146b4ac)，Android 2.3.4（29）；[feat/integrate-reader-20261212 · 576d094](https://github.com/xyu20071224-design/reader/tree/576d094e5ecb8bd6a1c65deb3015903e327036a8)，Android 2.3.8（33） | 2026-12-12～14 复核时的快照。当时“集成候选”指相比 eec1752 增加的能力，这些能力其后已并入主线；旧条目中的“主线/集成”字样按当时口径理解，发布包和设备验收仍按实际提交分别核对。 |
 | 其他工作树 | 查看当前提交、未提交差异和 [Android 构建配置](src/app/build.gradle.kts) | 按实际存在的模块逐项核对。示例见验证日志中的本地 2.3.1（26）对照。版本号不能单独证明包含某项合并。 |
 
 未标注平台的业务规则由支持该功能的客户端共用。WebView、通知栏、系统权限及 SharedPreferences 描述 Android，桌面使用 Compose 和 JCEF，两个平台分别取证。下文的“已实现”指有实现依据。某次验收是否通过须查对应提交的记录。
@@ -730,6 +730,8 @@ Gradle 根目录为 `src/`。Windows 直接从该目录运行测试，使用 JDK
 每次在 [VALIDATION.md](VALIDATION.md) 记录日期、提交及工作树差异、平台与夹具、命令或工作流、预期与实测、证据位置、失败或跳过原因和未覆盖项。功能实现状态、该版验证结果和发布状态分别记录。
 
 ## 6. 变更记录
+
+2026-12-15　发布 v2.4.0（versionCode 35，tag `7097c60`）：包含 P1/P2 修复、F-153 点按汉字分句解释与按书解释设置；发布核验见[验证日志](VALIDATION.md#release-v240-20261215)。
 
 2026-12-15　F-153：Android 正文点按汉字按标点切出分句并打开解释（英文查词优先，点按不自动生成）；详略、文体、材料策略与解释服务商改为按书保存，已配置书默认收起设置，旧全局默认与旧服务商只作未配置书初始值。
 
