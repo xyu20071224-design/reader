@@ -74,6 +74,8 @@ toolchain/
 
 # AI assistant local artifacts
 .agents/
+# Local Codex CLI config (machine-specific)
+.codex/
 
 # Unrelated local experiment page
 silkweaver/

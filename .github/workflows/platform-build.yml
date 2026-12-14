@@ -36,9 +36,8 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      # Gradle 的仓库列表把阿里云镜像放在最前（仓库既定配置，不改），镜像是 CDN，
-      # 偶发 502 会让整次解析失败（2026-09-20 windows job 实测）。故对每条 Gradle
-      # 命令做有限重试，而不是改仓库配置或放宽断言。
+      # 注意：GitHub runner 上 src/settings.gradle.kts 会跳过阿里云镜像、直连上游；
+      # 只有本地开发才镜像优先。单测步骤不重试，避免掩盖真实回归。
       - name: 共享内核与桌面单测
         run: |
           chmod +x gradlew
@@ -102,6 +101,8 @@ jobs:
           rm -f report_failures.py
           exit 0
 
+      # 打包步骤对偶发依赖解析/下载失败做有限重试（2026-09-20 windows job 实测 502 后加的兜底），
+      # 不修改仓库配置、也不放宽断言；单测步骤保持不重试。
       - name: 构建可分发目录（app-image，三平台通用）
         run: |
           ok=0
