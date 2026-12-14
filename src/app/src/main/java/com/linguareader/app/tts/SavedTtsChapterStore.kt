@@ -35,6 +35,8 @@ internal class SavedTtsSpaceException(
     val quotaExceeded: Boolean = false
 ) : IOException("Not enough space for offline audio")
 internal class SavedVoiceChangedException : IOException("Saved voice configuration changed")
+/** 章节没有任何可朗读文本；由 UI 层映射为本地化提示，不直接展示英文异常消息。 */
+internal class SavedTtsNoSpeechException : IllegalArgumentException("Chapter has no speech")
 
 /** The manifest is the user's selection. Publishing a new manifest never invalidates the old one mid-save. */
 internal class SavedTtsChapterStore(
@@ -131,7 +133,19 @@ internal class SavedTtsChapterStore(
         return SavedTtsChapterAudio(frozen, plan.parts.associate { (it.sentence to it.segment) to it.file(dir) })
     }
 
-    fun hasPublished(bookId: String, index: Int): Boolean = File(cache.savedDirectory(bookId, index), ACTIVE).isFile
+    /**
+     * 是否有可用的已发布录音：ACTIVE 计划可读且全部片段通过校验（与 list() 的 ready 一致）。
+     * 只检查 ACTIVE 文件存在会在清单损坏、缺段时误报；与当前章节文本/分段是否匹配由
+     * [open] / [matchesContent] 判定（[hasPublished] 的章节重载等价于 open != null）。
+     */
+    fun hasPublished(bookId: String, index: Int): Boolean {
+        val dir = cache.savedDirectory(bookId, index)
+        val plan = read(dir, ACTIVE) ?: return false
+        return plan.complete(dir)
+    }
+
+    /** 与 [open] 完全一致：内容、说话人分段与完整哈希都匹配当前章节。 */
+    fun hasPublished(bookId: String, chapter: TtsChapter): Boolean = open(bookId, chapter) != null
 
     fun completedVersion(bookId: String, chapter: TtsChapter): SavedTtsChapterInfo? {
         val dir = cache.savedDirectory(bookId, chapter.chapterIndex)
@@ -171,7 +185,7 @@ internal class SavedTtsChapterStore(
             if (previous != null && previous.engine != engine) throw SavedVoiceChangedException()
             val frozen = if (previous == null) chapter else chapter.copy(speakers = previous.speakers)
             val utterances = frozen.utterances
-            require(utterances.isNotEmpty()) { "Chapter has no speech" }
+            if (utterances.isEmpty()) throw SavedTtsNoSpeechException()
             val inputs = utterances.map { part -> backend.sourceFor(frozen, part) }
             val configs = mutableMapOf<String, String>()
             val parts = utterances.mapIndexed { index, part ->

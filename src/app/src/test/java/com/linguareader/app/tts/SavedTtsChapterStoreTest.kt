@@ -300,4 +300,47 @@ class SavedTtsChapterStoreTest {
         store().save(book, second, backend, "engine", { "default" }, 0)
         assertEquals("audio:default:A separate sentence.", store().open(book.id, second)?.fileFor(0, 0)?.readText())
     }
+
+    @Test fun hasPublishedMatchesReadyAndOpenForCorruptMissingAndEditedChapters() = runBlocking<Unit> {
+        val backend = Backend()
+        val store = store()
+        store.save(book, first, backend, "engine", { "one" }, 0)
+        assertTrue(store.hasPublished(book.id, first.chapterIndex))
+        assertTrue(store.hasPublished(book.id, first))
+        val dir = TtsAudioCache(app).forCurrentProfile().savedDirectory(book.id, first.chapterIndex)
+        val segment = File(dir, "audio").listFiles().orEmpty().first { it.extension == "mp3" }
+        assertTrue(segment.delete())
+        assertFalse(store.hasPublished(book.id, first.chapterIndex), "缺段时不能仅凭 ACTIVE 文件就报告已发布")
+        assertFalse(store.list(book.id).single().ready)
+        assertNull(store.open(book.id, first))
+
+        store.save(book, first, backend, "engine", { "one" }, 0)
+        assertTrue(store.hasPublished(book.id, first.chapterIndex))
+        assertTrue(store.hasPublished(book.id, first))
+        assertEquals(3, backend.calls.size)
+
+        val active = File(dir, "saved-v${com.linguareader.shared.tts.TtsPipelineContract.VERSION}.json")
+        val valid = active.readText()
+        active.writeText("{not valid json")
+        assertFalse(store.hasPublished(book.id, first.chapterIndex), "损坏的 ACTIVE 清单不能报告已发布")
+        assertFalse(store.list(book.id).single().ready)
+        assertNull(store.open(book.id, first))
+        active.writeText(valid)
+        assertTrue(store.hasPublished(book.id, first.chapterIndex))
+
+        val edited = first.copy(blocks = listOf("Different text."))
+        assertTrue(store.hasPublished(book.id, first.chapterIndex), "结构性判定不看章节文本，仍与 list().ready 一致")
+        assertFalse(store.hasPublished(book.id, edited), "内容不匹配时章节级判定与 open 一致为 false")
+        assertFalse(store.matchesContent(book.id, edited))
+        assertNull(store.open(book.id, edited))
+    }
+
+    @Test fun emptySpeechIsRejectedWithTypedException() = runBlocking<Unit> {
+        val backend = Backend()
+        val empty = TtsChapter(0, "Empty", emptyList())
+        assertFailsWith<SavedTtsNoSpeechException> {
+            store().save(book, empty, backend, "engine", { "one" }, 0)
+        }
+        assertTrue(backend.calls.isEmpty())
+    }
 }

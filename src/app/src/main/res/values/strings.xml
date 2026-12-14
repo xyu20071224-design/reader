@@ -1115,6 +1115,13 @@
     <string name="offline_chapter_delete_error">未能删除这章音频。请稍后再试。</string>
     <string name="offline_chapter_storage_full">设备空间不足，请清理存储后重试。</string>
     <string name="offline_chapter_voice_changed">合成设置已更改。恢复原设置后可继续，也可以使用当前音色重新生成本章。</string>
+    <string name="offline_chapter_no_speech">这一章没有可朗读的文本。</string>
+    <string name="offline_chapter_voice_unavailable">所选音色当前不可用，请更换音色或重新安装音色包后重试。</string>
+    <string name="offline_chapter_summary_ready">%1$d 章可离线播放</string>
+    <string name="offline_chapter_summary_active">%1$d 章正在缓存</string>
+    <string name="offline_chapter_summary_failed">%1$d 章缓存失败</string>
+    <string name="offline_chapter_summary_partial">%1$d 章待继续</string>
+    <string name="offline_chapter_summary_open">管理离线章节</string>
     <string name="lookup_dictionary_meaning">词典释义</string>
     <string name="lookup_source_sentence">原书例句</string>
     <string name="lookup_other_senses">其他词义</string>

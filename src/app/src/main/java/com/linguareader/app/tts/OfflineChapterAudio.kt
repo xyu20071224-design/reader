@@ -2,6 +2,7 @@ package com.linguareader.app.tts
 
 import android.content.Context
 import android.content.Intent
+import android.text.format.Formatter
 import androidx.core.content.ContextCompat
 import com.linguareader.app.R
 import com.linguareader.app.data.Book
@@ -26,6 +27,30 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class OfflineChapterStatus { QUEUED, RUNNING, PARTIAL, READY, FAILED }
+
+/** 已是本地化用户文案的失败（例如书籍变更、未配置引擎）；不经过异常类型映射。 */
+internal class OfflineChapterNoticeException(message: String) : Exception(message)
+
+/**
+ * 按异常类型映射为用户可见的本地化失败原因。未知异常一律使用通用文案，
+ * 不直接把底层/后端英文 `localizedMessage` 暴露到界面。
+ */
+internal fun offlineChapterErrorText(context: Context, error: Throwable): String = when (error) {
+    is SavedTtsSpaceException -> when {
+        error.additionalBytes > 0 -> context.getString(
+            R.string.offline_chapter_space,
+            Formatter.formatFileSize(context, error.additionalBytes)
+        )
+        error.quotaExceeded -> context.getString(R.string.offline_chapter_quota_full)
+        else -> context.getString(R.string.offline_chapter_storage_full)
+    }
+    is SavedVoiceChangedException -> context.getString(R.string.offline_chapter_voice_changed)
+    is PackVoiceUnavailableException -> context.getString(R.string.offline_chapter_voice_unavailable)
+    is SavedTtsNoSpeechException -> context.getString(R.string.offline_chapter_no_speech)
+    is OfflineChapterNoticeException -> error.message?.takeIf { it.isNotBlank() }
+        ?: context.getString(R.string.offline_chapter_generation_error)
+    else -> context.getString(R.string.offline_chapter_generation_error)
+}
 
 internal data class OfflineChapterItem(
     val bookId: String,
@@ -80,6 +105,10 @@ internal class OfflineChapterAudio private constructor(private val context: Cont
         it.networkAiEnabled && it.mode != TtsEngineMode.SYSTEM && it.isConfigured
     }
 
+    /**
+     * 播放源选择用：是否存在结构完整的已发布录音。当前章节文本是否匹配由 open()/readInventory
+     * 校验；内容过期时仍先走离线源并给出缺音频提示，避免普通播放静默转为付费合成。
+     */
     fun hasPublished(bookId: String, index: Int): Boolean = store.hasPublished(bookId, index)
 
     fun refresh() {
@@ -214,7 +243,7 @@ internal class OfflineChapterAudio private constructor(private val context: Cont
                 try {
                     val result = withContext(Dispatchers.IO) {
                         val book = LibraryRepository(context).loadBooks().firstOrNull { it.id == r.key.book && it.addedAt == r.addedAt && owns(it) }
-                            ?: throw IllegalStateException(context.getString(R.string.offline_chapter_book_changed))
+                            ?: throw OfflineChapterNoticeException(context.getString(R.string.offline_chapter_book_changed))
                         generate(book, r.key.index, r.rebuild) { done, total ->
                             scope.launch {
                                 if (requests[r.key] === r && r.item.status == OfflineChapterStatus.RUNNING) {
@@ -238,14 +267,11 @@ internal class OfflineChapterAudio private constructor(private val context: Cont
                     throw e
                 } catch (e: Exception) {
                     if (requests[r.key] === r) r.item = r.item.copy(status = OfflineChapterStatus.FAILED,
-                        error = when {
-                            e is SavedTtsSpaceException && e.additionalBytes > 0 -> context.getString(R.string.offline_chapter_space,
-                                android.text.format.Formatter.formatFileSize(context, e.additionalBytes))
-                            e is SavedTtsSpaceException && e.quotaExceeded -> context.getString(R.string.offline_chapter_quota_full)
-                            e is SavedTtsSpaceException -> context.getString(R.string.offline_chapter_storage_full)
-                            e is SavedVoiceChangedException -> context.getString(R.string.offline_chapter_voice_changed)
-                            else -> e.localizedMessage ?: context.getString(R.string.offline_chapter_generation_error)
-                        })
+                        error = offlineChapterErrorText(context, e))
+                    if (e !is SavedTtsSpaceException && e !is SavedVoiceChangedException &&
+                        e !is PackVoiceUnavailableException && e !is SavedTtsNoSpeechException && e !is OfflineChapterNoticeException) {
+                        android.util.Log.w("OfflineChapterAudio", "Offline chapter save failed", e)
+                    }
                 } finally {
                     if (requests[r.key] === r && r.item.status == OfflineChapterStatus.RUNNING) {
                         r.item = r.item.copy(status = OfflineChapterStatus.QUEUED)
@@ -267,7 +293,7 @@ internal class OfflineChapterAudio private constructor(private val context: Cont
         if (!rebuild) store.completedVersion(book.id, chapter)?.let { return it }
         val settings = CloudTtsSettings.load(context)
         val backend = configuredCloudBackend(context, settings)
-            ?: throw IllegalStateException(context.getString(R.string.offline_chapter_engine_required))
+            ?: throw OfflineChapterNoticeException(context.getString(R.string.offline_chapter_engine_required))
         val useMap = MultiVoiceSupport.multiVoiceActive(settings)
         val map = if (useMap) {
             val tags = MultiVoiceSupport.speakerTagRepository(context).cachedSpeakers(book.id, index, chapter.sentenceCount, book)
