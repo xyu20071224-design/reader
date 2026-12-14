@@ -62,6 +62,30 @@ class EpubImporterTest {
         return file
     }
 
+    private val idpfFontObfuscation = "http://www.idpf.org/2008/embedding"
+    private val adobeFontObfuscation = "http://ns.adobe.com/pdf/enc#RC"
+
+    private fun encryptionXml(vararg algorithms: String?): String = buildString {
+        append("""<?xml version="1.0" encoding="UTF-8"?>""")
+        append("""<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">""")
+        algorithms.forEachIndexed { index, algorithm ->
+            append("<enc:EncryptedData>")
+            if (algorithm != null) append("""<enc:EncryptionMethod Algorithm="$algorithm"/>""")
+            append("""<enc:CipherData><enc:CipherReference URI="OEBPS/fonts/font$index.otf"/></enc:CipherData>""")
+            append("</enc:EncryptedData>")
+        }
+        append("</encryption>")
+    }
+
+    private fun rejectedImport(file: File): String {
+        val booksDir = File.createTempFile("books-", "").let { it.delete(); it.mkdirs(); it }
+        val error = assertFailsWith<IllegalArgumentException> {
+            EpubImporter(booksDir).import(file)
+        }
+        assertTrue(booksDir.listFiles().orEmpty().isEmpty(), "失败后不应留下半成品目录")
+        return error.message.orEmpty()
+    }
+
     @Test
     fun rootLevelTitlePageIsUsedOnlyWhenTheDeclaredBareChapterIsMissing() {
         val importer = EpubImporter(kotlin.io.path.createTempDirectory().toFile())
@@ -129,5 +153,117 @@ class EpubImporterTest {
         }
         assertTrue(error.message.orEmpty().contains("EPUB"), error.message.orEmpty())
         assertTrue(!File(booksDir.parentFile, "escape.txt").exists())
+    }
+
+    @Test
+    fun `fixed layout rendition layout meta is rejected`() {
+        val xml = opf.replace(
+            "</metadata>",
+            """<meta property=" RENDITION:LAYOUT "> Pre-Paginated </meta></metadata>"""
+        )
+        val message = rejectedImport(epub(packageXml = xml))
+        assertTrue("固定排版" in message, message)
+    }
+
+    @Test
+    fun `apple fixed layout meta is rejected`() {
+        val xml = opf.replace(
+            "</metadata>",
+            """<meta name="Fixed-Layout" content=" True "/></metadata>"""
+        )
+        val message = rejectedImport(epub(packageXml = xml))
+        assertTrue("固定排版" in message, message)
+    }
+
+    @Test
+    fun `manifest item fixed layout property is rejected`() {
+        val xml = opf.replace(
+            """<item id="c1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>""",
+            """<item id="c1" href="chapter1.xhtml" media-type="application/xhtml+xml" properties="custom  rendition:layout-pre-paginated"/>"""
+        )
+        val message = rejectedImport(epub(packageXml = xml))
+        assertTrue("固定排版" in message, message)
+    }
+
+    @Test
+    fun `reflowable rendition is still imported`() {
+        val xml = opf.replace(
+            "</metadata>",
+            """<meta property="rendition:layout">reflowable</meta><meta name="fixed-layout" content="false"/></metadata>"""
+        )
+        val booksDir = File.createTempFile("books-", "").let { it.delete(); it.mkdirs(); it }
+        val book = EpubImporter(booksDir).import(epub(packageXml = xml))
+        assertEquals("The Lantern", book.title)
+        assertEquals("Chapter One", book.chapters.single().title)
+    }
+
+    @Test
+    fun `drm encrypted chapter is rejected`() {
+        val aes = """<?xml version="1.0" encoding="UTF-8"?>
+            <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+              <enc:EncryptedData>
+                <enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/>
+                <enc:CipherData><enc:CipherReference URI="OEBPS/chapter1.xhtml"/></enc:CipherData>
+              </enc:EncryptedData>
+            </encryption>""".trimIndent()
+        val message = rejectedImport(epub("META-INF/encryption.xml" to aes))
+        assertTrue("DRM" in message, message)
+        assertTrue("受 DRM 保护" in message, message)
+    }
+
+    @Test
+    fun `drm mixed with font obfuscation is rejected`() {
+        val xml = encryptionXml(idpfFontObfuscation, "http://www.w3.org/2001/04/xmlenc#aes128-cbc")
+        val message = rejectedImport(epub("META-INF/encryption.xml" to xml))
+        assertTrue("DRM" in message, message)
+    }
+
+    @Test
+    fun `font obfuscation only encryption is still imported`() {
+        val booksDir = File.createTempFile("books-", "").let { it.delete(); it.mkdirs(); it }
+        val book = EpubImporter(booksDir).import(
+            epub("META-INF/encryption.xml" to encryptionXml(idpfFontObfuscation, adobeFontObfuscation))
+        )
+        assertEquals("The Lantern", book.title)
+        assertEquals("Chapter One", book.chapters.single().title)
+    }
+
+    @Test
+    fun `missing encryption algorithm is rejected`() {
+        val xml = """<?xml version="1.0" encoding="UTF-8"?>
+            <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+              <EncryptedData>
+                <CipherData><CipherReference URI="OEBPS/chapter1.xhtml"/></CipherData>
+              </EncryptedData>
+            </encryption>""".trimIndent()
+        val message = rejectedImport(epub("META-INF/encryption.xml" to xml))
+        assertTrue("无法解析 EPUB 加密信息" in message, message)
+    }
+
+    @Test
+    fun `malformed encryption xml is rejected`() {
+        val xml = """<?xml version="1.0" encoding="UTF-8"?>
+            <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+              <EncryptedData><EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"
+            """.trimIndent()
+        val message = rejectedImport(epub("META-INF/encryption.xml" to xml))
+        assertTrue("无法解析 EPUB 加密信息" in message, message)
+    }
+
+    @Test
+    fun `empty encryption xml is rejected`() {
+        val xml = """<?xml version="1.0" encoding="UTF-8"?>
+            <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"/>
+            """.trimIndent()
+        val message = rejectedImport(epub("META-INF/encryption.xml" to xml))
+        assertTrue("无法解析 EPUB 加密信息" in message, message)
+    }
+
+    @Test
+    fun `unknown encryption algorithm is rejected`() {
+        val message = rejectedImport(
+            epub("META-INF/encryption.xml" to encryptionXml("http://example.com/custom-encryption"))
+        )
+        assertTrue("DRM" in message, message)
     }
 }

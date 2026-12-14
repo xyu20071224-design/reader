@@ -6,10 +6,21 @@ import com.linguareader.shared.data.Chapter
 import com.linguareader.shared.data.ChapterSection
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 import org.jsoup.parser.Parser
+import org.w3c.dom.Document as DomDocument
+import org.w3c.dom.Element as DomElement
+import org.w3c.dom.Node
+import org.xml.sax.ErrorHandler
+import org.xml.sax.InputSource
+import org.xml.sax.SAXParseException
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.StringReader
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
 
 class EpubImporter(private val booksDir: File) {
     /** [source] 由调用方负责生命周期（Android facade 传临时拷贝并自删；桌面传原文件）。 */
@@ -46,6 +57,7 @@ class EpubImporter(private val booksDir: File) {
         // Android exposes the same sandbox through /data/user/0 and /data/data.
         // Normalize once so relative chapter paths never contain ".." segments.
         val root = inputRoot.canonicalFile
+        rejectDrmProtectedContent(root)
         val container = File(root, "META-INF/container.xml")
         require(container.exists()) { "缺少 META-INF/container.xml" }
         val containerDoc = Jsoup.parse(container, "UTF-8", "", Parser.xmlParser())
@@ -57,6 +69,7 @@ class EpubImporter(private val booksDir: File) {
         require(packageFile.path.startsWith(root.canonicalPath + File.separator)) { "OPF 路径不安全" }
 
         val opf = Jsoup.parse(packageFile, "UTF-8", "", Parser.xmlParser())
+        rejectFixedLayout(opf)
         val title = textOf(opf, "dc|title", "title").ifBlank { "未命名图书" }
         val author = textOf(opf, "dc|creator", "creator").ifBlank { "未知作者" }
         val opfDir = packageFile.parentFile ?: root
@@ -108,6 +121,112 @@ class EpubImporter(private val booksDir: File) {
             addedAt = System.currentTimeMillis()
         )
     }
+
+    /** 固定排版 EPUB 无法按流式重排阅读；命中任一 EPUB/Apple 约定即拒绝。 */
+    private fun rejectFixedLayout(opf: Document) {
+        for (element in opf.allElements) {
+            when (tagLocalName(element)) {
+                "meta" -> {
+                    if (element.attr("property").trim().equals("rendition:layout", ignoreCase = true) &&
+                        element.text().trim().equals("pre-paginated", ignoreCase = true)
+                    ) {
+                        throw IllegalArgumentException("该 EPUB 为固定排版（rendition:layout=pre-paginated），暂不支持导入")
+                    }
+                    if (element.attr("name").trim().equals("fixed-layout", ignoreCase = true) &&
+                        element.attr("content").trim().equals("true", ignoreCase = true)
+                    ) {
+                        throw IllegalArgumentException("该 EPUB 为固定排版（fixed-layout=true），暂不支持导入")
+                    }
+                }
+                "item" -> {
+                    val tokens = element.attr("properties").trim().split(Regex("\\s+"))
+                    if (tokens.any { it.equals("rendition:layout-pre-paginated", ignoreCase = true) }) {
+                        throw IllegalArgumentException("该 EPUB 为固定排版（rendition:layout-pre-paginated），暂不支持导入")
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 读取 META-INF/encryption.xml：只允许字体混淆，其余加密一律按 DRM 拒绝。
+     * 用严格的 XML 解析器（而非容错的 Jsoup XML 解析）才能把畸形/截断的
+     * encryption.xml 判为「无法解析」，避免畸形结构被静默当成「无加密」。
+     */
+    private fun rejectDrmProtectedContent(root: File) {
+        val encryptionFile = File(root, "META-INF/encryption.xml")
+        if (!encryptionFile.exists()) return
+        if (!encryptionFile.isFile) throw IllegalArgumentException(ENCRYPTION_UNREADABLE)
+        val bytes = runCatching { encryptionFile.readBytes() }
+            .getOrElse { throw IllegalArgumentException(ENCRYPTION_UNREADABLE, it) }
+        // OCF 的 encryption.xml 不需要 DTD；含 DTD/实体声明的文件按无法解析处理，避免实体解析。
+        if (bytes.toString(StandardCharsets.UTF_8).contains(Regex("<!DOCTYPE|<!ENTITY", RegexOption.IGNORE_CASE))) {
+            throw IllegalArgumentException(ENCRYPTION_UNREADABLE)
+        }
+        val document = runCatching { parseEncryptionXml(bytes) }
+            .getOrElse { throw IllegalArgumentException(ENCRYPTION_UNREADABLE, it) }
+        val encryption = document.documentElement ?: throw IllegalArgumentException(ENCRYPTION_UNREADABLE)
+        if (xmlLocalName(encryption) != "encryption") throw IllegalArgumentException(ENCRYPTION_UNREADABLE)
+        val entries = childElements(encryption)
+        if (entries.isEmpty() || entries.any { xmlLocalName(it) != "encrypteddata" }) {
+            throw IllegalArgumentException(ENCRYPTION_UNREADABLE)
+        }
+        for (entry in entries) {
+            val methods = childElements(entry).filter { xmlLocalName(it) == "encryptionmethod" }
+            if (methods.isEmpty()) throw IllegalArgumentException(ENCRYPTION_UNREADABLE)
+            for (method in methods) {
+                val algorithm = attributeIgnoringCase(method, "Algorithm")?.trim().orEmpty()
+                if (algorithm.isEmpty()) throw IllegalArgumentException(ENCRYPTION_UNREADABLE)
+                if (algorithm !in FONT_OBFUSCATION_ALGORITHMS) {
+                    throw IllegalArgumentException("该 EPUB 受 DRM 保护，暂不支持导入")
+                }
+            }
+        }
+    }
+
+    private fun parseEncryptionXml(bytes: ByteArray): DomDocument {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = false
+            runCatching { isExpandEntityReferences = false }
+            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+        }
+        return factory.newDocumentBuilder().apply {
+            setEntityResolver { _, _ -> InputSource(StringReader("")) }
+            setErrorHandler(object : ErrorHandler {
+                override fun warning(exception: SAXParseException) = Unit
+                override fun error(exception: SAXParseException) { throw exception }
+                override fun fatalError(exception: SAXParseException) { throw exception }
+            })
+        }.parse(ByteArrayInputStream(bytes))
+    }
+
+    private fun childElements(node: Node): List<DomElement> {
+        val result = mutableListOf<DomElement>()
+        val children = node.childNodes
+        for (index in 0 until children.length) {
+            (children.item(index) as? DomElement)?.let(result::add)
+        }
+        return result
+    }
+
+    private fun attributeIgnoringCase(element: DomElement, name: String): String? {
+        val attributes = element.attributes
+        for (index in 0 until attributes.length) {
+            val attribute = attributes.item(index)
+            val local = attribute.localName ?: attribute.nodeName.substringAfter(':')
+            if (local.equals(name, ignoreCase = true)) return attribute.nodeValue
+        }
+        return null
+    }
+
+    private fun xmlLocalName(node: Node): String =
+        (node.localName ?: node.nodeName).substringAfter(':').lowercase()
+
+    private fun tagLocalName(element: Element): String =
+        element.tagName().substringAfter(':').lowercase()
 
     private fun sanitizeHtml(file: File): String? {
         val doc = Jsoup.parse(file, "UTF-8")
@@ -174,4 +293,12 @@ class EpubImporter(private val booksDir: File) {
     private fun decodeHref(value: String): String =
         URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8.name())
 
+    private companion object {
+        const val ENCRYPTION_UNREADABLE = "无法解析 EPUB 加密信息"
+
+        val FONT_OBFUSCATION_ALGORITHMS = setOf(
+            "http://www.idpf.org/2008/embedding",
+            "http://ns.adobe.com/pdf/enc#RC"
+        )
+    }
 }
