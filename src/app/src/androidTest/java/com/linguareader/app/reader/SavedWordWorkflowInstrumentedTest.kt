@@ -6,9 +6,11 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -19,9 +21,11 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.linguareader.app.MainActivity
+import com.linguareader.app.ReaderTapTarget
 import com.linguareader.app.R
 import com.linguareader.app.UiTags
 import com.linguareader.app.data.AndroidAppContext
+import com.linguareader.app.tapRestoredSetting
 import com.linguareader.shared.data.*
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -146,9 +150,18 @@ class SavedWordWorkflowInstrumentedTest {
     private val pane get() = hasAnyAncestor(hasTestTag(UiTags.READER_LOOKUP_SHEET))
     private fun awaitAction(resource: Int) {
         val selector = hasText(context.getString(resource)) and isEnabled() and pane
-        compose.waitUntil(10_000) { compose.onAllNodes(selector).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil("Enabled lookup action is on screen", 10_000) {
+            compose.onAllNodes(selector).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onNode(selector).isDisplayed()
+        }
     }
-    private fun clickAction(resource: Int) { awaitAction(resource); compose.onNode(hasText(context.getString(resource)) and isEnabled() and pane).performClick() }
+    private fun clickAction(resource: Int) {
+        awaitAction(resource)
+        val label = context.getString(resource)
+        // The lookup sheet can still be moving when its action first becomes enabled.
+        compose.onNode(hasText(label) and isEnabled() and pane).assertIsDisplayed()
+        compose.tapRestoredSetting(label)
+    }
     private fun dismissLookup() {
         instrumentation.uiAutomation.executeShellCommand("input keyevent 4").use { ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(UiTags.READER_LOOKUP_SHEET).fetchSemanticsNodes().isEmpty() }
@@ -158,13 +171,12 @@ class SavedWordWorkflowInstrumentedTest {
     }
     private fun tap(scenario: ActivityScenario<MainActivity>, word: String) {
         var point: Pair<Int, Int>? = null
+        val target = ReaderTapTarget()
         val deadline = SystemClock.uptimeMillis() + 10_000
         while (point == null && SystemClock.uptimeMillis() < deadline) {
             val done = CountDownLatch(1)
             scenario.onActivity { activity ->
                 val web = find(activity.window.decorView)!!
-                val origin = IntArray(2).also(web::getLocationOnScreen)
-                val scale = web.scale
                 web.evaluateJavascript("""
                     (() => {
                       const wanted = ${JSONObject.quote(word)};
@@ -179,14 +191,13 @@ class SavedWordWorkflowInstrumentedTest {
                           const x = r.left+r.width/2, y = r.top+r.height/2;
                           const hit = window.lrLookupAt(x,y,false);
                           if (hit && hit.word.toLowerCase() === wanted.toLowerCase())
-                            return JSON.stringify({x:x,y:y});
+                            return JSON.stringify({x, y, visualWidth: window.visualViewport?.width || innerWidth});
                         }
                       }
                       return null;
                     })()
                 """.trimIndent()) { raw ->
-                    val value = JSONTokener(raw ?: "null").nextValue()
-                    if (value is String) JSONObject(value).let { point = (origin[0] + it.getDouble("x") * scale).toInt() to (origin[1] + it.getDouble("y") * scale).toInt() }
+                    point = target.sample(web, raw)
                     done.countDown()
                 }
             }

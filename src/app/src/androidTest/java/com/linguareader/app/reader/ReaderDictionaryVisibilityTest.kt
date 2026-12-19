@@ -4,9 +4,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import com.linguareader.app.R
+import com.linguareader.app.UiTags
 import com.linguareader.app.ai.AiLookupResult
 import com.linguareader.app.data.ContextualDictionaryEntry
 import com.linguareader.app.data.WordLookup
@@ -117,6 +121,8 @@ class ReaderDictionaryVisibilityTest {
             }!!
             org.junit.Assert.assertEquals(entry.senses[8].text, result.wordAlignment!!.sourceSense)
             showLookup(entry = entry, translation = result, request = request) {}
+            // A real drag expands the partially open sheet before its child can scroll the last rows into view.
+            compose.onNodeWithTag(UiTags.READER_LOOKUP_SHEET).performTouchInput { swipeUp() }
             compose.onNodeWithText(context.getString(R.string.reader_alignment_sense_source, "walk"))
                 .performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(entry.senses[8].text).performScrollTo().assertIsDisplayed()

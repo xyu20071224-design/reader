@@ -634,8 +634,11 @@ class ReaderAcceptanceTest {
                 composeRule.onAllNodes(hasText(add) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText(add).assertIsDisplayed().performClick()
-            composeRule.waitUntil(5_000) {
-                runBlocking { repository.load().any { it.id == unlistedWord } }
+            // Disk publication precedes the ViewModel update. Recreate only once the
+            // foreground sheet has switched to its enabled remove action too.
+            composeRule.waitUntil("Saved word and remove action are ready", 5_000) {
+                runBlocking { repository.load().any { it.id == unlistedWord } } &&
+                    composeRule.onAllNodes(hasText(remove) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
             val saved = runBlocking { repository.load().first { it.id == unlistedWord } }
             assertTrue(saved.headword == unlistedWord && saved.sentence.contains(unlistedWord))
@@ -644,12 +647,13 @@ class ReaderAcceptanceTest {
             composeRule.waitUntil(15_000) {
                 composeRule.onAllNodes(hasText(remove) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
-            // performClick injects a touch. Wait for the restored sheet to finish moving
-            // before using its button's screen coordinates.
+            // Wait for the restored sheet window, then send exactly one physical tap.
             composeRule.waitForIdle()
-            composeRule.onNodeWithText(remove).assertIsDisplayed().performClick()
-            composeRule.waitUntil(5_000) {
-                runBlocking { repository.load().none { it.id == unlistedWord } }
+            composeRule.onNodeWithText(remove).assertIsDisplayed()
+            composeRule.tapRestoredSetting(remove)
+            composeRule.waitUntil("Single tap removes the word on disk and restores Add", 5_000) {
+                runBlocking { repository.load().none { it.id == unlistedWord } } &&
+                    composeRule.onAllNodes(hasText(add) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText(add).assertIsDisplayed()
         }
@@ -661,6 +665,9 @@ class ReaderAcceptanceTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             openBook()
             composeRule.onNodeWithContentDescription(context.getString(R.string.reader_settings_title)).performClick()
+            val parentTitle = composeRule.onNodeWithText(context.getString(R.string.ui_reader_typography_title))
+            composeRule.waitUntil("Typography is visible", 5_000) { parentTitle.isDisplayed() }
+            composeRule.onNodeWithText(context.getString(R.string.ui_reader_more_settings)).performScrollTo().performClick()
             for ((entryId, sectionId) in listOf(
                 R.string.review_pace_section to R.string.review_reminder_section,
                 R.string.tts_settings_title to R.string.tts_engine_section
@@ -669,8 +676,7 @@ class ReaderAcceptanceTest {
                 entry.performScrollTo().performClick()
                 val childSection = composeRule.onNodeWithText(context.getString(sectionId))
                 composeRule.waitUntil("Child settings are visible", 5_000) { childSection.isDisplayed() }
-                androidx.test.espresso.Espresso.pressBack()
-                val parentTitle = composeRule.onNodeWithText(context.getString(R.string.reader_settings_title))
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
                 composeRule.waitUntil("Returned to the original settings row without scrolling", 5_000) {
                     parentTitle.isDisplayed() && entry.isDisplayed()
                 }

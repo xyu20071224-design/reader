@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -20,7 +21,6 @@ import com.linguareader.app.data.Chapter
 import com.linguareader.app.data.VocabularyRepository
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
-import org.json.JSONTokener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -65,6 +65,11 @@ class PhraseSaveFeedbackInstrumentedTest {
                 compose.onNodeWithText(book.title).performClick()
                 compose.waitForIdle()
                 tapVisibleWord(scenario, word)
+                val tapped = hasText(word) and hasAnyAncestor(hasTestTag(UiTags.READER_LOOKUP_SHEET))
+                compose.waitUntil("Tapped word is visible in the lookup sheet", 15_000) {
+                    compose.onAllNodes(tapped).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNode(tapped).assertIsDisplayed()
                 if (primaryPhrase) {
                     compose.waitUntil(15_000) {
                         compose.onAllNodesWithText(context.getString(R.string.reader_back_to_word)).fetchSemanticsNodes().isNotEmpty()
@@ -103,7 +108,9 @@ class PhraseSaveFeedbackInstrumentedTest {
                 screenshot("word-view-$word.png")
                 compose.onNodeWithText(context.getString(R.string.reader_view)).performClick()
                 compose.onNodeWithText(context.getString(R.string.common_review)).performClick()
-                compose.onNodeWithText(phrase).assertIsDisplayed()
+                val reviewPhrase = compose.onNode(hasText(phrase) and hasAnyAncestor(hasTestTag(UiTags.REVIEW_SHEET)))
+                compose.waitUntil("Saved phrase is visible in the review card", 10_000) { reviewPhrase.isDisplayed() }
+                reviewPhrase.assertIsDisplayed()
                 screenshot("phrase-review-$word.png")
             }
         } finally {
@@ -116,6 +123,7 @@ class PhraseSaveFeedbackInstrumentedTest {
         hasAnyAncestor(hasTestTag(UiTags.READER_LOOKUP_SHEET)))
 
     private fun tapVisibleWord(scenario: ActivityScenario<MainActivity>, word: String) {
+        val target = ReaderTapTarget()
         var point: Pair<Int, Int>? = null
         val deadline = android.os.SystemClock.uptimeMillis() + 15_000
         while (point == null && android.os.SystemClock.uptimeMillis() < deadline) {
@@ -125,8 +133,6 @@ class PhraseSaveFeedbackInstrumentedTest {
                 (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) } else null
             val web = find(activity.window.decorView)
             if (web == null) { latch.countDown(); return@onActivity }
-            val origin = IntArray(2).also(web::getLocationOnScreen)
-            val scale = web.scale
             web.evaluateJavascript("""(() => {
                 if (typeof window.lrLookupAt !== 'function') return null;
                 const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -141,17 +147,13 @@ class PhraseSaveFeedbackInstrumentedTest {
                             const x = r.left+r.width/2, y = r.top+r.height/2;
                             const hit = window.lrLookupAt(x,y,false);
                             if (hit && hit.word.toLowerCase() === ${JSONObject.quote(word)})
-                                return JSON.stringify({x:x,y:y});
+                                return JSON.stringify({x, y, visualWidth: window.visualViewport?.width || innerWidth});
                         }
                     }
                 }
                 return null;
             })()""") { raw ->
-                val value = JSONTokener(raw).nextValue()
-                if (value is String) JSONObject(value).let {
-                    point = (origin[0] + it.getDouble("x") * scale).toInt() to
-                        (origin[1] + it.getDouble("y") * scale).toInt()
-                }
+                point = target.sample(web, raw)
                 latch.countDown()
             }
           }

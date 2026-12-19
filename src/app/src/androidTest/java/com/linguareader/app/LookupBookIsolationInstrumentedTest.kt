@@ -27,7 +27,6 @@ import com.linguareader.app.data.VocabularyRepository
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
-import org.json.JSONTokener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -182,6 +181,7 @@ class LookupBookIsolationInstrumentedTest {
     }
 
     private fun tapVisibleWord(scenario: ActivityScenario<MainActivity>, word: String, marker: String) {
+        val target = ReaderTapTarget()
         var point: Pair<Int, Int>? = null
         val deadline = SystemClock.uptimeMillis() + 15_000
         do {
@@ -189,8 +189,6 @@ class LookupBookIsolationInstrumentedTest {
             scenario.onActivity { activity ->
                 val web = findWebView(activity.window.decorView)
                 if (web == null) { latch.countDown(); return@onActivity }
-                val origin = IntArray(2).also(web::getLocationOnScreen)
-                val scale = web.scale
                 web.evaluateJavascript("""(() => {
                     const content = document.getElementById('lingua-reader-content');
                     if (!content || typeof window.lrLookupAt !== 'function' ||
@@ -208,16 +206,12 @@ class LookupBookIsolationInstrumentedTest {
                             const hit = window.lrLookupAt(x, y, false);
                             if (hit && hit.word.toLowerCase() === ${JSONObject.quote(word)} &&
                                 hit.sentence.includes(${JSONObject.quote(word)}) && hit.paragraph.includes(${JSONObject.quote(marker)}))
-                                return JSON.stringify({x:x, y:y});
+                                return JSON.stringify({x, y, visualWidth: window.visualViewport?.width || innerWidth});
                         }
                     }
                     return null;
                 })()""") { raw ->
-                    val value = JSONTokener(raw).nextValue()
-                    if (value is String) JSONObject(value).let {
-                        point = (origin[0] + it.getDouble("x") * scale).toInt() to
-                            (origin[1] + it.getDouble("y") * scale).toInt()
-                    }
+                    point = target.sample(web, raw)
                     latch.countDown()
                 }
             }

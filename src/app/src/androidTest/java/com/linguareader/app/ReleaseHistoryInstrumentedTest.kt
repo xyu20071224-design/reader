@@ -1,6 +1,7 @@
 package com.linguareader.app
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -39,7 +40,10 @@ class ReleaseHistoryInstrumentedTest {
                 } }
                 compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
                 compose.onNodeWithText(context.getString(R.string.release_history_title)).performScrollTo().performClick()
-                compose.onNodeWithText(context.getString(R.string.release_history_current_missing)).assertIsDisplayed()
+                val current = compose.onNodeWithText(context.getString(R.string.release_history_current_missing))
+                // The sheet can enter the semantics tree before reaching the viewport.
+                compose.waitUntil("Current release status is visible", 5_000) { current.isDisplayed() }
+                current.assertIsDisplayed()
                 compose.onNodeWithText(context.getString(R.string.release_history_all_tab)).performClick()
                 compose.onNodeWithText("v2.3.1").performScrollTo().assertIsDisplayed()
                 assertEquals(null, prefs.getString("read_build", null))

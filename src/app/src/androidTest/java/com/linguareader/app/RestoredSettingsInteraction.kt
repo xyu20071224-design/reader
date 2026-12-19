@@ -4,8 +4,10 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
@@ -13,7 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 
 /** A restored modal can be laid out before its Android window has focus or its sheet stops moving. */
 internal fun ComposeTestRule.tapRestoredSetting(label: String) {
-    onNodeWithText(label).performScrollTo().assertIsEnabled()
+    val button = onNodeWithText(label).performScrollTo().assertIsEnabled()
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val automation = instrumentation.uiAutomation
     var windowId = -1
@@ -21,7 +23,11 @@ internal fun ComposeTestRule.tapRestoredSetting(label: String) {
     var stableSince = 0L
     waitUntil("Foreground button '$label' has stable screen coordinates", 5_000) {
         val node = automation.rootInActiveWindow?.visibleNodeWithLabel(label)
-        if (node == null) {
+        // A cached accessibility node can report the same old coordinates throughout
+        // a sheet transition. Check its live bounds before starting the stability window.
+        if (node == null || !node.refresh() || !node.isVisibleToUser || !node.isEnabled ||
+            !button.isDisplayed()
+        ) {
             previousBounds.setEmpty()
             return@waitUntil false
         }
@@ -32,10 +38,14 @@ internal fun ComposeTestRule.tapRestoredSetting(label: String) {
             windowId = node.windowId
             stableSince = now
         }
-        !bounds.isEmpty && now - stableSince >= 120
+        // As in VocabularyNavigationAcceptanceTest, allow the window transition to settle.
+        !bounds.isEmpty && now - stableSince >= 350
     }
+    instrumentation.waitForIdleSync()
     val downTime = SystemClock.uptimeMillis()
     for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+        // Keep a real press interval, without retrying a missed tap or triggering a long press.
+        if (action == MotionEvent.ACTION_UP) SystemClock.sleep(ViewConfiguration.getTapTimeout() / 2L)
         val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
             previousBounds.exactCenterX(), previousBounds.exactCenterY(), 0)
         try {

@@ -1,6 +1,8 @@
 package com.linguareader.app
 
 import android.os.Process
+import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isSelectable
@@ -10,13 +12,16 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.espresso.Espresso
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -39,6 +44,16 @@ class VocabularyNavigationAcceptanceTest {
     }
 
     private fun text(id: Int) = compose.activity.getString(id)
+
+    // A sheet above another sheet has its own window. Espresso can pick the unfocused
+    // activity below it. Send one system Back, then wait for the outgoing window to detach.
+    private fun backFromDialog(label: String) {
+        compose.waitUntil(5_000) { compose.onNodeWithText(label).isDisplayed() }
+        compose.onNodeWithText(label).assertIsDisplayed()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText(label).assertDoesNotExist()
+    }
 
     private fun openVocabulary() {
         compose.onNodeWithContentDescription(text(R.string.shelf_vocabulary)).performClick()
@@ -68,11 +83,9 @@ class VocabularyNavigationAcceptanceTest {
         compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
         compose.onNodeWithText(text(R.string.settings_storage)).performScrollTo().performClick()
         compose.onNodeWithText(text(R.string.storage_packs_manage)).performScrollTo().performClick()
-        compose.onNodeWithText(text(R.string.packs_install)).assertIsDisplayed()
-        Espresso.pressBack()
-        compose.onNodeWithText(text(R.string.packs_install)).assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.storage_packs_manage)).assertIsDisplayed()
-        Espresso.pressBack()
+        backFromDialog(text(R.string.packs_install))
+        backFromDialog(text(R.string.storage_packs_manage))
+        compose.waitUntil(5_000) { compose.runOnIdle { compose.activity.hasWindowFocus() } }
         compose.onNodeWithText(text(R.string.settings_storage)).assertIsDisplayed()
         Espresso.pressBack()
         compose.onNodeWithTag(UiTags.SHELF_SETTINGS).assertIsDisplayed()
@@ -103,12 +116,23 @@ class VocabularyNavigationAcceptanceTest {
     fun syncDetailsReturnToTheSameSettingsDraftAndScrollPosition() {
         compose.onNodeWithTag(UiTags.SHELF_SETTINGS).performClick()
         compose.onNodeWithText(text(R.string.sync_entry)).performScrollTo().performClick()
-        compose.onNode(hasSetTextAction() and hasText(text(R.string.sync_username_label)))
-            .performTextReplacement("draft-user")
-        compose.onNodeWithText(text(R.string.sync_detail_entry)).performScrollTo().performClick()
-        compose.onNodeWithText(text(R.string.sync_detail_title)).assertIsDisplayed()
-        Espresso.pressBack()
-        compose.onNodeWithText(text(R.string.sync_detail_title)).assertDoesNotExist()
+        val username = compose.onNode(hasSetTextAction() and hasText(text(R.string.sync_username_label)))
+        username.performTextReplacement("draft-user")
+        // imePadding resizes this scrollable dialog after the text edit. A touch while
+        // it is moving can land on the keyboard instead of the details row.
+        val entry = compose.onNodeWithText(text(R.string.sync_detail_entry))
+        var bounds = entry.performScrollTo().fetchSemanticsNode().boundsInWindow
+        var stableSince = SystemClock.uptimeMillis()
+        compose.waitUntil(5_000) {
+            val current = entry.fetchSemanticsNode().boundsInWindow
+            if (current != bounds || !entry.isDisplayed()) {
+                bounds = entry.performScrollTo().fetchSemanticsNode().boundsInWindow
+                stableSince = SystemClock.uptimeMillis()
+            }
+            SystemClock.uptimeMillis() - stableSince >= 350
+        }
+        entry.assertIsDisplayed().performClick()
+        backFromDialog(text(R.string.sync_detail_title))
         compose.onNodeWithText(text(R.string.sync_detail_entry)).assertIsDisplayed()
         compose.onNode(hasSetTextAction() and hasText("draft-user")).assertExists()
     }

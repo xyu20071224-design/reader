@@ -12,6 +12,8 @@ class LaunchPromptUiTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    private val context get() = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+
     @Test
     fun greetingDialogShowsSceneCardForMorning() {
         composeRule.setContent {
@@ -21,10 +23,10 @@ class LaunchPromptUiTest {
             )
         }
 
-        composeRule.onNodeWithText("清晨").assertIsDisplayed()
-        composeRule.onNodeWithText("5–11 点").assertIsDisplayed()
-        composeRule.onNodeWithText("被崭新的一天唤醒，迎接美好的朝阳").assertIsDisplayed()
-        composeRule.onNodeWithText("开始阅读").assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.launch_greeting_dawn_title)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.launch_greeting_hours_dawn)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.launch_greeting_dawn_message)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.launch_greeting_start)).assertIsDisplayed()
     }
 
     @Test
@@ -36,15 +38,14 @@ class LaunchPromptUiTest {
             )
         }
 
-        composeRule.onNodeWithText("深夜").assertIsDisplayed()
-        composeRule.onNodeWithText("22–4 点").assertIsDisplayed()
-        composeRule.onNodeWithText("忙碌的人们陷入好梦，窗外是闪烁的星河").assertIsDisplayed()
-        composeRule.onNodeWithText("开始阅读").assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.launch_greeting_night_title)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.launch_greeting_hours_night)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.launch_greeting_night_message)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.launch_greeting_start)).assertIsDisplayed()
     }
 
     @Test
     fun updateDialogShowsOneTimeReleaseNotes() {
-        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
         val note = updateNoteFor(5, "1.2.0")
         composeRule.setContent {
             LaunchPromptDialog(

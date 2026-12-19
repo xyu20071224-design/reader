@@ -13,25 +13,25 @@ class BookshelfSmokeTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
+    private fun text(id: Int) = composeRule.activity.getString(id)
+
     @Test
     fun bookshelfOffersEpubImport() {
         dismissLaunchPromptIfShown()
-        // 书架顶栏只放书/词计数、不放应用名（BookshelfScreen.kt:233 有意为之），
+        // 书架顶栏只放书/词计数、不放应用名，
         // 空书架才是「书架已就绪」的可见标志。
-        composeRule.onNodeWithText("从一本英文书开始").assertIsDisplayed()
-        // 「导入」自 2026-09 起是图标入口，名字只在 contentDescription（BookshelfScreen.kt:292）。
-        composeRule.onNodeWithContentDescription("导入").assertIsDisplayed()
+        composeRule.onNodeWithText(text(R.string.shelf_empty_title)).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(text(R.string.shelf_import)).assertIsDisplayed()
     }
 
     @Test
     fun bookshelfCanOpenVocabulary() {
         dismissLaunchPromptIfShown()
-        // 书架/生词本切换是图标按钮，名字只在 contentDescription（BookshelfScreen.kt:295-302）。
-        composeRule.onNodeWithContentDescription("生词本").performClick()
+        composeRule.onNodeWithContentDescription(text(R.string.shelf_vocabulary)).performClick()
 
-        composeRule.onNodeWithText("我的生词").assertIsDisplayed()
-        composeRule.onNodeWithText("复习").assertIsDisplayed()
-        composeRule.onNodeWithText("导出").assertIsDisplayed()
+        composeRule.onNodeWithText(text(R.string.vocab_title)).assertIsDisplayed()
+        composeRule.onNodeWithText(text(R.string.common_review)).assertIsDisplayed()
+        composeRule.onNodeWithText(text(R.string.vocab_export)).assertIsDisplayed()
     }
 
     /**
@@ -43,11 +43,12 @@ class BookshelfSmokeTest {
      */
     private fun dismissLaunchPromptIfShown() {
         composeRule.waitForIdle()
+        val buttons = listOf(text(R.string.launch_greeting_start), text(R.string.common_got_it))
+        val emptyTitle = text(R.string.shelf_empty_title)
         val deadline = System.currentTimeMillis() + 5_000
         while (System.currentTimeMillis() < deadline) {
-            // device 实测：冷启更新提示的确认按钮文案是「开始使用」，不是「知道了」。
-            if (clickAnyIfPresent(listOf("开始使用", "开始阅读", "知道了"))) return
-            if (composeRule.onAllNodesWithText("从一本英文书开始").fetchSemanticsNodes().isNotEmpty()) return
+            if (clickAnyIfPresent(buttons)) return
+            if (composeRule.onAllNodesWithText(emptyTitle).fetchSemanticsNodes().isNotEmpty()) return
             Thread.sleep(50)
         }
         throw AssertionError("启动弹窗在 5s 内既没有出现、也没有消失")
