@@ -24,6 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.json.JSONObject
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -226,6 +227,15 @@ class DesktopVoiceTest {
         AudioSystem.getAudioInputStream(bytes.inputStream()).use { audio ->
             assertTrue(audio.frameLength > 0)
             assertTrue(audio.format.sampleRate >= 8_000)
+            assertTrue("System voice returned silence", audio.readBytes().any { it.toInt() != 0 })
+        }
+    }
+
+    @Test fun windowsSystemVoiceRejectsUnknownVoiceRatherThanSubstitutingTheDefault() {
+        val settings = DesktopCloudTtsSettings(provider = DesktopTtsProvider.SYSTEM)
+        org.junit.Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows", true))
+        org.junit.Assert.assertThrows(IOException::class.java) {
+            settings.synthesizeAudio("Sample", "LinguaReader-unavailable-voice-4a9d")
         }
     }
 }

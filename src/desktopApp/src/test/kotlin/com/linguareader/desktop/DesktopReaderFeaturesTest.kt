@@ -15,6 +15,19 @@ import java.io.File
 class DesktopReaderFeaturesTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun docxScriptsStayDistinctInSpeechAndTapsUseTheRenderedLeaf() = runBlocking {
+        val chapter = temp.newFile("math.xhtml")
+        chapter.writeText("""<body class="lr-docx-v2"><p>X<sub>12</sub><sup>3</sup></p><p>X123</p></body>""")
+        val book = Book("math", "Math", "", temp.root.path, null,
+            listOf(Chapter("Math", chapter.name)), 1, sourceFormat = "docx")
+        val loaded = loadDesktopTtsChapter(book, 0)
+        assertEquals(listOf("X₁₂³", "X123"), loaded.blocks)
+        assertEquals(0 to 0, loaded.desktopTapLocation(0, "X123", 1))
+        assertEquals(1 to 0, loaded.desktopTapLocation(1, "X123", 1))
+        val epub = loadDesktopTtsChapter(book.copy(sourceFormat = "epub"), 0)
+        assertEquals(listOf("X123", "X123"), epub.blocks)
+    }
+
     @Test fun tappedRepeatedTextUsesItsExactLeafAndSentenceOffsets() = runBlocking {
         val chapter = File(temp.root, "chapter.xhtml").apply {
             writeText("""

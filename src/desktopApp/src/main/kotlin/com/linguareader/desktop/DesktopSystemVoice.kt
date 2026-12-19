@@ -5,6 +5,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+import javax.sound.sampled.AudioSystem
+import javax.sound.sampled.UnsupportedAudioFileException
 
 internal object DesktopSystemVoice {
     private val os = System.getProperty("os.name").lowercase()
@@ -25,6 +27,7 @@ internal object DesktopSystemVoice {
     val available: Boolean get() = executable != null
 
     fun render(text: String, voice: String, request: PlaybackRequest): ByteArray {
+        check(!request.cancelled) { "Playback stopped" }
         val engine = executable ?: throw IOException("系统未安装可用的语音引擎")
         val dir = Files.createTempDirectory("linguareader-speech-").toFile()
         val input = File(dir, "speech.txt")
@@ -54,16 +57,33 @@ internal object DesktopSystemVoice {
                     if (!process.waitFor(90, TimeUnit.SECONDS) || process.exitValue() != 0 || output.length() <= 44) {
                         throw IOException("系统语音生成失败")
                     }
-                    output.readBytes()
+                    output.readBytes().also { if (windows) validateWindowsWave(it) }
                 }
             } finally {
-                if (process.isAlive) process.destroyForcibly()
+                // Windows keeps the output and log locked until the child actually exits.
+                if (process.isAlive) process.destroyForcibly().waitFor(2, TimeUnit.SECONDS)
             }
         } finally {
             input.delete()
             output.delete()
             errorOutput.delete()
             dir.delete()
+        }
+    }
+
+    // Some Windows engines can produce a 46-byte WAV header with no PCM payload.
+    // Reading the frames also catches a truncated stream with a plausible header.
+    internal fun validateWindowsWave(bytes: ByteArray) {
+        try {
+            AudioSystem.getAudioInputStream(bytes.inputStream()).use { audio ->
+                val size = audio.format.frameSize
+                if (size <= 0 || audio.frameLength <= 0 ||
+                    audio.skip(audio.frameLength * size) != audio.frameLength * size) {
+                    throw IOException("系统语音返回了不完整的音频")
+                }
+            }
+        } catch (e: UnsupportedAudioFileException) {
+            throw IOException("系统语音返回了无法识别的音频", e)
         }
     }
 

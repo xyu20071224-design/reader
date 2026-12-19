@@ -11,6 +11,39 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TtsTextExtractorTest {
+    @Test fun complexDocxSpeechOffsetsReturnToTheRenderedTextAfterScriptExpansion() {
+        val html = """<body class="lr-docx-v2"><p><sub>βz</sub> is a term. Next sentence.</p></body>"""
+        val chapter = TtsTextExtractor().chapter(bookWith(html).copy(sourceFormat = "docx"), 0)
+        val rendered = "βz is a term. Next sentence."
+        val next = rendered.indexOf("Next")
+        assertEquals(listOf("_(βz) is a term. Next sentence."), chapter.blocks)
+        assertEquals(1 to 0, chapter.utteranceAt(rendered, next))
+        assertEquals(Triple(0, next, "Next sentence.".length), chapter.sentenceLocation(1))
+        assertEquals(Triple(0, 0, "βz is a term.".length), chapter.sentenceLocation(0))
+    }
+
+    @Test fun docxSpeechDistinguishesScriptsAndLeavesOtherFormatsAlone() {
+        val body = "<p>X<sub>12</sub><sup>3</sup></p><p>X123</p>"
+        val book = bookWith("""<body class="lr-docx-v2">$body</body>""").copy(sourceFormat = "docx")
+        val chapter = TtsTextExtractor().chapter(book, 0)
+        assertEquals(listOf("X₁₂³", "X123"), chapter.blocks)
+        assertEquals(listOf("X₁₂³", "X123"), chapter.sentences)
+        assertEquals(Triple(1, 0, 4), chapter.sentenceLocation(1))
+        val epub = book.copy(sourceFormat = "epub")
+        assertEquals(listOf("X123", "X123"), TtsTextExtractor().chapter(epub, 0).blocks)
+        val legacy = bookWith("<body>$body</body>").copy(sourceFormat = "docx")
+        assertEquals(listOf("X123", "X123"), TtsTextExtractor().chapter(legacy, 0).blocks)
+    }
+
+    @Test fun sameBookAndIndexReadNewRevisionAfterDocxUpgrade() {
+        val old = bookWith("<body><p>P(a)</p></body>")
+        val extractor = TtsTextExtractor()
+        assertEquals(listOf("P(a)"), extractor.chapter(old, 0).blocks)
+        File(old.extractedDir, "revision.xhtml").writeText("<body><p>¬P(a)</p></body>")
+        val updated = old.copy(chapters = listOf(Chapter("Updated", "revision.xhtml")))
+        assertEquals(listOf("¬P(a)"), extractor.chapter(updated, 0).blocks)
+    }
+
     @Test
     fun extractsBlocksAndSentencesFromChapterHtml() {
         val book = bookWith(

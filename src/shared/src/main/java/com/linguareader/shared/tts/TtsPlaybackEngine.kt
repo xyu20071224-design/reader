@@ -138,7 +138,9 @@ class TtsPlaybackEngine(
         override fun onPlannedRange(utteranceId: String, blockIndex: Int, offset: Int, length: Int) {
             scope.launch {
                 if (utteranceId == utteranceIdFor(chapterIndex, sentenceIndex, segmentIndex, speakAttempt) && playing) {
-                    updateState { it.copy(highlightBlockIndex = blockIndex, highlightOffset = offset, highlightLength = length) }
+                    val start = chapter?.readerOffset(blockIndex, offset) ?: offset
+                    val end = chapter?.readerOffset(blockIndex, offset + length) ?: (offset + length)
+                    updateState { it.copy(highlightBlockIndex = blockIndex, highlightOffset = start, highlightLength = end - start) }
                 }
             }
         }
@@ -759,6 +761,8 @@ class TtsPlaybackEngine(
         val planned = synthesizer as? PlannedTtsSynthesizer
         val mode = prosodyConfiguration.policy.mode
         val unsupported = mode == ProsodyPlanner.Mode.PHRASES && planned == null
+        val start = currentChapter.readerOffset(utterance.blockIndex, utterance.offset)
+        val end = currentChapter.readerOffset(utterance.blockIndex, utterance.offset + utterance.length)
         updateState {
             it.copy(
                 bookId = currentBook.id,
@@ -767,8 +771,8 @@ class TtsPlaybackEngine(
                 sentenceCount = currentChapter.sentenceCount,
                 currentSentence = currentChapter.sentences[sentenceIndex],
                 highlightBlockIndex = utterance.blockIndex,
-                highlightOffset = utterance.offset,
-                highlightLength = utterance.length,
+                highlightOffset = start,
+                highlightLength = end - start,
                 isPlaying = true,
                 prosodyEffectiveMode = if (unsupported) ProsodyPlanner.Mode.ORIGINAL else mode,
                 prosodyFallbackReason = when {

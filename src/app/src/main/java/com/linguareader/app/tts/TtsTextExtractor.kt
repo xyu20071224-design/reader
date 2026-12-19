@@ -2,8 +2,6 @@ package com.linguareader.app.tts
 
 import com.linguareader.shared.data.Book
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Document
-import org.jsoup.nodes.Element
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -18,19 +16,18 @@ typealias TtsChapter = com.linguareader.shared.tts.TtsChapter
 class TtsTextExtractor {
     // Concurrent: chapters are extracted on the IO dispatcher while the M2
     // speaker tagger writes refined tags back from its own coroutine.
-    private val cache = ConcurrentHashMap<Pair<String, Int>, TtsChapter>()
+    private data class Entry(val file: File, val chapter: TtsChapter)
+    private val cache = ConcurrentHashMap<Pair<String, Int>, Entry>()
 
     fun chapter(book: Book, chapterIndex: Int): TtsChapter {
         val key = book.id to chapterIndex
-        cache[key]?.let { return it }
         val safeIndex = chapterIndex.coerceIn(0, book.chapters.lastIndex.coerceAtLeast(0))
         val chapter = book.chapters[safeIndex]
-        val document = Jsoup.parse(File(book.extractedDir, chapter.relativePath), "UTF-8")
-        val blocks = leafBlocks(document)
-            .map { it.text().replace(Regex("\\s+"), " ").trim() }
-            .filter { it.isNotBlank() }
-        val speakers = SpeakerRuleTagger.tag(blocks, SentenceSplitter.TTS_MAX_SENTENCE_CHARS)
-        return TtsChapter(safeIndex, chapter.title, blocks, speakers).also { cache[key] = it }
+        val file = File(book.extractedDir, chapter.relativePath)
+        cache[key]?.takeIf { it.file == file }?.let { return it.chapter }
+        val document = Jsoup.parse(file, "UTF-8")
+        return TtsChapter.fromDocument(safeIndex, chapter.title, document, book.sourceFormat, BLOCK_SELECTOR)
+            .also { cache[key] = Entry(file, it) }
     }
 
     fun clear() {
@@ -45,23 +42,7 @@ class TtsTextExtractor {
     fun applySpeakers(bookId: String, chapterIndex: Int, speakers: List<String>) {
         val key = bookId to chapterIndex
         val cached = cache[key] ?: return
-        cache[key] = cached.withSpeakers(speakers)
-    }
-
-    private fun leafBlocks(document: Document): List<Element> {
-        val candidates = document.select(BLOCK_SELECTOR)
-        // Leaf = no *descendant* matches BLOCK_SELECTOR. This must match the
-        // reader JS `!el.querySelector(TTS_BLOCK_SELECTOR)` (querySelector only
-        // looks at descendants, never the element itself).
-        //
-        // NOTE: Jsoup's Element.select(css) DOES include the element itself
-        // when it matches, so `candidate.select(...).isEmpty()` would be false
-        // for every candidate and filter them all out. Check that any match is
-        // only the candidate itself instead, so a block whose descendants are
-        // all inline (e.g. <div><span>text</span></div>) stays a leaf.
-        return candidates.filter { candidate ->
-            candidate.select(BLOCK_SELECTOR).all { it === candidate }
-        }
+        cache.replace(key, cached, cached.copy(chapter = cached.chapter.withSpeakers(speakers)))
     }
 
     companion object {

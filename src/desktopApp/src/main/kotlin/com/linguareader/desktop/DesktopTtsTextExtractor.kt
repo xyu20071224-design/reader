@@ -1,8 +1,6 @@
 package com.linguareader.desktop
 
 import com.linguareader.shared.data.Book
-import com.linguareader.shared.tts.SentenceSplitter
-import com.linguareader.shared.tts.SpeakerRuleTagger
 import com.linguareader.shared.tts.TtsChapter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -17,17 +15,13 @@ internal suspend fun loadDesktopTtsChapter(book: Book, chapterIndex: Int): TtsCh
     withContext(Dispatchers.IO) {
         val chapter = book.chapters[chapterIndex]
         val document = Jsoup.parse(File(book.extractedDir, chapter.relativePath), "UTF-8")
-        val blocks = document.select(DESKTOP_TTS_BLOCK_SELECTOR)
-            .filter { candidate -> candidate.select(DESKTOP_TTS_BLOCK_SELECTOR).all { it === candidate } }
-            .map { it.text().replace(Regex("\\s+"), " ").trim() }
-            .filter { it.isNotBlank() }
-        val speakers = SpeakerRuleTagger.tag(blocks, SentenceSplitter.TTS_MAX_SENTENCE_CHARS)
-        TtsChapter(chapterIndex, chapter.title, blocks, speakers)
+        TtsChapter.fromDocument(chapterIndex, chapter.title, document, book.sourceFormat, DESKTOP_TTS_BLOCK_SELECTOR)
     }
 
 internal fun TtsChapter.desktopTapLocation(blockIndex: Int, text: String, offset: Int): Pair<Int, Int>? {
-    if (blocks.getOrNull(blockIndex) != text) return utteranceAt(text, offset)
+    if (readerBlock(blockIndex) != text) return utteranceAt(text, offset)
+    val spokenOffset = speechOffset(blockIndex, offset)
     val utterancesAtBlock = utterances.filter { it.blockIndex == blockIndex }
-    return (utterancesAtBlock.firstOrNull { offset < it.offset + it.length } ?: utterancesAtBlock.lastOrNull())
+    return (utterancesAtBlock.firstOrNull { spokenOffset < it.offset + it.length } ?: utterancesAtBlock.lastOrNull())
         ?.let { it.sentenceIndex to it.segmentIndex }
 }

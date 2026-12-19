@@ -1,5 +1,8 @@
 package com.linguareader.shared.tts
 
+import com.linguareader.shared.importer.flattenDocxScripts
+import org.jsoup.nodes.Document
+
 // 桌面迁移 M2 刀9：TtsChapter 自 TtsTextExtractor.kt 逐字下沉（Log.w→println，桌面无 android.util.Log）。
 /**
  * Plain text for one chapter, split into sentences for TTS playback.
@@ -14,7 +17,10 @@ data class TtsChapter(
     val blocks: List<String>,
     /** Per-sentence speaker tags, parallel to [sentences] (M1 multi-voice).
      *  Empty means every sentence is "narrator" (pre-M1 caches, no tagger). */
-    val speakers: List<String> = emptyList()
+    val speakers: List<String> = emptyList(),
+    /** The reader retains actual sub/sup tags. Its text and offsets can differ from speech. */
+    private val renderedBlocks: List<String>? = null,
+    private val insertedCharacters: Map<Int, List<Int>> = emptyMap()
 ) {
     private val sentencesByBlock: List<List<String>> =
         blocks.map { SentenceSplitter.split(it, SentenceSplitter.TTS_MAX_SENTENCE_CHARS) }
@@ -38,7 +44,46 @@ data class TtsChapter(
 
     companion object {
         private const val TAG = "TtsChapter"
+
+        /** Both platforms pass a detached chapter. Keep the exact same leaves before and after conversion. */
+        fun fromDocument(index: Int, title: String, document: Document, format: String, selector: String): TtsChapter {
+            val spaces = Regex("\\s+")
+            val leaves = document.select(selector).filter { leaf -> leaf.select(selector).all { it === leaf } }
+            fun text() = leaves.map { it.text().replace(spaces, " ").trim() }
+            val rendered = text()
+            val docx = format == "docx" && document.body().hasClass("lr-docx-v2") && document.selectFirst("sub,sup") != null
+            val inserted = mutableMapOf<Int, List<Int>>()
+            val visible = rendered.filter(String::isNotEmpty)
+            val blocks = if (!docx) visible else {
+                // U+FFFF is illegal in chapter XML and survives trim() at the start of a block.
+                val marker = '\uFFFF'
+                flattenDocxScripts(document, marker.toString())
+                text().filterIndexed { i, _ -> rendered[i].isNotEmpty() }.mapIndexed { i, marked ->
+                    if (marker !in marked) marked else {
+                        val positions = mutableListOf<Int>()
+                        val spoken = buildString {
+                            for (c in marked) if (c == marker) positions.add(length) else append(c)
+                        }
+                        inserted[i] = positions
+                        spoken
+                    }
+                }
+            }
+            val speakers = SpeakerRuleTagger.tag(blocks, SentenceSplitter.TTS_MAX_SENTENCE_CHARS)
+            return TtsChapter(index, title, blocks, speakers, if (docx) visible else null, inserted)
+        }
     }
+
+    fun readerBlock(index: Int): String? = (renderedBlocks ?: blocks).getOrNull(index)
+
+    fun speechOffset(index: Int, offset: Int): Int {
+        var result = offset
+        for (extra in insertedCharacters[index].orEmpty()) if (extra <= result) result++ else break
+        return result
+    }
+
+    internal fun readerOffset(index: Int, offset: Int): Int =
+        offset - insertedCharacters[index].orEmpty().count { it < offset }
 
     // ── 朗读片段（句内发言/旁白分离） ─────────────────────────────────────
 
@@ -214,7 +259,10 @@ data class TtsChapter(
                         )
                         return null
                     }
-                    if (i == remaining) return Triple(blockIndex, found, sentence.length)
+                    if (i == remaining) {
+                        val start = readerOffset(blockIndex, found)
+                        return Triple(blockIndex, start, readerOffset(blockIndex, found + sentence.length) - start)
+                    }
                     cursor = found + sentence.length
                 }
             }
@@ -232,15 +280,16 @@ data class TtsChapter(
     private fun locateBlock(blockText: String, blockOffset: Int): Pair<Int, Int>? {
         val normalized = blockText.replace(Regex("\\s+"), " ").trim()
         if (normalized.isEmpty()) return null
-        blocks.indexOfFirst { it == normalized }.takeIf { it >= 0 }?.let {
-            return it to blockOffset
+        val reader = renderedBlocks ?: blocks
+        reader.indexOfFirst { it == normalized }.takeIf { it >= 0 }?.let {
+            return it to speechOffset(it, blockOffset)
         }
-        val contained = blocks.mapIndexedNotNull { index, block ->
+        val contained = reader.mapIndexedNotNull { index, block ->
             val at = normalized.indexOf(block)
             if (at >= 0) Triple(index, at, at + block.length) else null
         }
         val hit = contained.firstOrNull { blockOffset in it.second until it.third }
-        val leaf = hit ?: contained.maxByOrNull { blocks[it.first].length } ?: return null
-        return leaf.first to (blockOffset - leaf.second)
+        val leaf = hit ?: contained.maxByOrNull { reader[it.first].length } ?: return null
+        return leaf.first to speechOffset(leaf.first, blockOffset - leaf.second)
     }
 }
