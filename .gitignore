@@ -72,8 +72,17 @@ artifacts/
 # Local build toolchain (JDK + Android SDK + gradle home), moved into the workspace 2026-09-01
 toolchain/
 
-# AI assistant local artifacts
+# Share only reviewed project notes. Keep machine-specific memory private.
 .agents/
+!/.agents/
+/.agents/*
+!/.agents/STATUS.md
+!/.agents/ISSUES.md
+!/.agents/memory/
+/.agents/memory/*
+!/.agents/memory/SHARED.md
+# APKs, local build registry, locks and transaction files
+/deliveries/apk/
 # Local Codex CLI config (machine-specific)
 .codex/
 
