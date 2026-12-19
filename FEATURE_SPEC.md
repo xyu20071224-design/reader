@@ -68,7 +68,7 @@ LinguaReader 是一款面向中文母语学习者的离线英文阅读器。主�
 | F-150 | 听书 | 播放、选起点、跟随和续听 |
 | F-151 | 语音引擎 | 系统、自建与 MiMo，按端验证 |
 | F-152 | 多角色听书 | 规则归属、可选标注和音色映射 |
-| F-153 | 文言文与哲学选段解释 | 集成双端。来源、授权、离线历史与人工评读 |
+| F-153 | 文言文与哲学选段解释 | Android 点按汉字解释整句，优先复用历史，无匹配时自动生成。桌面手动生成与追问。双端支持离线复看 |
 | F-154 | 指定章节离线听书 | Android 目录、听书栏及资源页选章，集成增加桌面 |
 | F-160 | 资源包与存储 | 按端分别验证安装、消费、卸载与清理 |
 | F-161 | 自托管同步 | 双端。账号隔离、原书传输与删除传播 |
@@ -395,7 +395,7 @@ word,phonetic,meaning,ai_meaning,ai_source,ai_explanation,sentence,book,chapter,
 | EPUB | 支持无 DRM 的可重排图书，按书脊顺序读取章节。优先使用 OPF 相对路径。仅当该路径不存在且引用为不含目录的 XHTML、HTML 或 HTM 文件名时，才尝试压缩包根目录的同名文件；目录导航目标与目录文档（XHTML/NCX）本身也按同一规则回退。章节、目录与导航目标都必须位于解压目录内。固定排版判定为 OPF 元数据 `rendition:layout=pre-paginated`、Apple `fixed-layout=true` 或 manifest item 声明 `rendition:layout-pre-paginated`；内容 DRM 判定为 `META-INF/encryption.xml` 中存在非字体混淆的加密条目（仅允许 `http://www.idpf.org/2008/embedding` 与 `http://ns.adobe.com/pdf/enc#RC` 两种字体混淆，其他算法或无法解析均拒绝）。命中固定排版或 DRM 时导入失败并给出原因（固定排版 / DRM / 加密） | Android、桌面 |
 | TXT | 检测编码，按章节标题行与空行分段，转 HTML | Android、桌面 |
 | FB2 | 保留正文插图、表格和注释。Android 支持从注号跳转和返回 | Android、桌面 |
-| DOCX | 未加密文档保留标题、编号、表格和嵌入图像。核对有预览或缓存数据的受支持图表 | Android、桌面 |
+| DOCX | 未加密文档保留标题、编号、表格和嵌入图像。核对有预览或缓存数据的受支持图表。听书和选段解释的本书证据应区分上下标与普通文本，例如 X₁₂³ 和 X123。听书高亮和点按定位沿用原文坐标 | Android、桌面 |
 | 文字版或混合 PDF | 最多 1,000 页。Android 提取文字层并可从段落查看原页，缩放、翻页、关闭后回到正文 | Android 主线，桌面见下一行 |
 | 桌面 PDF（集成） | 最多 1,000 页，保留原件，按页建立章节。原页可缩放、翻页，有文字坐标时可点词和回到收藏处。含旋转页面时核对点击坐标 | 集成桌面 |
 | 纯扫描 PDF | Android 无可提取文字时拒绝。集成桌面允许查看原页，无文字层时不承诺点词或 OCR | 按平台区分 |
@@ -492,24 +492,36 @@ Android 多角色默认关闭。自建兼容服务和 MiMo 支持多角色，系
 
 ### 3.13 文言文与哲学选段解释（F-153）
 
-读者在 Android 正文中选中文字后，点系统选区菜单的「解释选段」；点词面板也能打开整句。Android 正文中直接点按汉字（CJK 统一表意文字及扩展 A/兼容区）时，按中文/英文标点切出所在分句并打开解释面板；英文点词仍优先走查词，点按只带本地锚点、不自动发起模型请求。桌面 Chromium 阅读器支持拖选后点「解释选段」，纯文本模式可以点选一句。阅读器保持原位置，出处在同一阅读会话中展开。
+**Android（当前工作树，尚未发布）**
 
-上下文设计借鉴了 IDE 中选中代码、显式附加文件与工作区检索的配合。这里的对应物是固定选段、读者勾选的注疏和本地检索到的相关段落。每次请求保留实际使用的摘录；追问只带入此前的问题，再按当前材料设置取证。书级摘要和术语另行标注，仅辅助理解提问。[VS Code 上下文设计](https://code.visualstudio.com/docs/chat/copilot-chat-context)
+- **取文。** 点按正文汉字（CJK 统一表意文字、扩展 A 及兼容区）取所在句。以段落和 `。！？!?；;` 为界，保留句内逗号、顿号和冒号，去掉两端空白及句末分隔符。PDF 重排正文和中文脚注均可取句，脚注锚点与本书证据按相同顺序编号。超长句围绕点按位置截取，最多 4,000 个 UTF-16 代码单元，不跨句、不拆开代理对。英文点词仍优先查词。手动选中文字后点系统菜单「解释选段」保留所选范围，点词面板也可打开整句。
+- **打开面板。** 各入口都先按书、章、原文和位置精确匹配锚点。命中时直接显示最新一条历史解释，不联网。读取成功但未命中时，本次打开自动尝试生成一次，无需再点「生成」。旧分句与新整句锚点不同，不能仅凭文字重叠复用。读取失败时显示错误。
+- **联网与降级。** 仅在 AI 总开关和服务开关均开启、所选服务商可用时，自动生成或手动重试才可向该服务商发送选段、相关原文、策略允许的材料摘录及辅助语境。未启用或缺少配置时只显示本地证据。模型请求失败或超时也回退到本地证据。离线结果或引用校验后没有有效解释的结果提供「重试」，重试仍检查相同条件。重开这类历史时显示原因，等待用户点按，不自动再次请求。
+- **阅读面板。** 阅读位置保持不变。面板显示原文、解释和详略切换，非简释档可核对引文。来源信息不完整等核对提示在各档和历史复看中均可见。已有有效的 AI 解释时不显示重试。切换详略只改变展示并保存本书偏好，不再次生成。面板不提供材料管理、服务商选择、主动生成或重新生成、追问、历史版本选择、原文定位及推论授权入口。自动生成和重试均不授权哲学推论。
+- **书架设置。** 从书架书卡的「解释设置」管理本书文体、材料策略、材料和服务商。保存材料、调整勾选或移除材料时，同步保存本书设置，失败不得只写入已配置标记。未配置书沿用旧全局默认和旧解释服务商作为初始值。修改本书设置不影响其他书或全局默认，首次打开解释面板无需先完成设置。
+
+**桌面端**
+
+Chromium 阅读器支持拖选后点「解释选段」，纯文本模式可点选一句。打开面板优先载入匹配的历史，无历史时等待操作。读者可在面板内管理材料、设置服务、选择历史版本、生成或追问。仅在读者主动生成或追问且服务已启用并配置可用时联网。追问只带入此前的问题，按当前材料设置重新取证。重新生成保留旧版，模型不可用时仍可查看本地证据。
+
+**双端证据与存储规则**
+
+每次请求固定选段，结合读者勾选的注疏和本地检索到的相关段落，保留实际使用的摘录。书级摘要和术语另行标注，仅辅助理解提问。设计参考 [VS Code 上下文设计](https://code.visualstudio.com/docs/chat/copilot-chat-context)。
 
 1. **材料与呈现独立设置。** 每本书可附加读者粘贴或导入的文本，并记录标题、作者和版本或定位。读者决定哪些是指定材料、哪些可作补充，以及本次参与的材料。仅用指定材料时仍可核对本书上下文。允许补充时可使用本书材料库内获准的补充文献。两种模式都要求有可定位的证据。
-2. **一次生成三档。** 每一条解释一次取得简释、释义和详解，共用归属、出处和限定。临时展开不出网。详略、文体、材料策略与解释服务商按书保存：已配置的书后续解释沿用该书设置，界面打开时默认收起设置并可手动展开；首次生成或保存设置后记为已配置。旧版全局默认与旧全局解释服务商只作为未配置书的初始值，不因按书设置而改写。针对同一选段可以追问，重新选择材料并生成时保留旧版。
+2. **一次生成三档。** 每条解释一次取得简释、释义和详解，共用归属、出处和限定。切换档位无需再次请求模型。
 3. **证据选择。** 保存书、章、选文以及能取得的段号和偏移。检索使用选文、附近段落和追问查找本书与材料中的相关段落。短篇指定材料即使使用不同语言，也能送交模型判断相关性。每个摘录记录来源标识、已知的署名、版本和定位。解释作者主张时优先核对原作或署名自释，解释注家读法时核对该注家的文字。读者指定的优先级只影响材料使用，缺少署名或版本的外部引文会提示核对来历。Android 使用已有开书摘要与术语；桌面支持手填书级语境。两端的语境只辅助选词、定位，不自动回写解释。
-4. **哲学解释的边界。** 分开呈现原文释读、解释者观点、相关背景和 AI 推论。读者必须就当前请求单独授权哲学推论，重新生成、追问和打开历史都不会继承授权。推论应指出从材料跨出的那一步。比较读法时须保留作者、条件和不确定性。没有材料支持的问题可以停在缺口。
-5. **生成与降级。** 仅在读者点击生成或追问且启用服务时联网。Android 沿用 AI 中心的服务商；桌面可配置服务地址、协议及模型，密钥仅供当前会话。DSH 须提供相应协议的模型端点。校验器只接受能在当前请求的证据快照中逐字定位的引文；读者仍可核查原文是否足以支持说法。未配置、失败或超时时可看本地摘录，已生成的版本可离线重读。
+4. **哲学解释的边界。** 分开呈现原文释读、解释者观点、相关背景和 AI 推论。桌面端仅可为下一次哲学解释请求单独授权推论，重新生成、追问和打开历史均不继承授权。推论应指出从材料跨出的那一步。比较读法时须保留作者、条件和不确定性。没有材料支持的问题可以停在缺口。
+5. **服务与引用校验。** Android 沿用 AI 中心的服务商。桌面可配置服务地址、协议及模型，密钥仅供当前会话。DSH 须提供相应协议的模型端点。校验器只接受能在当前请求的证据快照中逐字定位的引文。读者仍可核查原文是否足以支持说法。已生成的解释可离线重读。
 6. **存储与兼容。** 每个书籍 ID 的材料、解释设置、历史解释与所用摘录在应用私有目录 `ai/reading-explanations/books/` 中单独保存。没有这一目录的旧书按空材料、空历史打开，沿用旧全局默认作为初始偏好且仍视为未配置；原有书库格式无需迁移。删除书籍时一并清理，删除前启动的请求不能重新写回该书的历史。
 
 导入材料时可标为原作或作者自释、解释者评论、背景资料。这个标记独立于读者指定的使用优先级。作者后来在答辩中所说的话须归于答辩本身，不能倒填进初次提出命题的段落。旧书库未记录材料性质的条目沿用解释者评论。
 
-使用 DSH 时，在 Android 的 AI 中心添加 OpenAI 兼容服务商，再在「解释选段」的设置中为本书选择该服务商（选择只保存到本书，不改变全局服务商）；未选择时跟随当前全局服务商。开书语境及常规翻译继续使用全局服务商。桌面可在解释面板内配置服务。部署的[阅读专用网关](tools/dsh-reading-gateway/README.txt)提供模型查询和阅读解释，服务端与客户端使用同一份[证据及归属规则](src/shared/src/main/resources/com/linguareader/shared/ai/reading-explanation-system.txt)。阅读器每次请求完整三档，读者切换展示详略时无需调用模型。
+使用 DSH 时，在 Android 的 AI 中心添加 OpenAI 兼容服务商，再从书架书卡进入「解释设置」，为本书选择该服务商（选择只保存到本书，不改变全局服务商）；未选择时跟随当前全局服务商。开书语境及常规翻译继续使用全局服务商。桌面可在解释面板内配置服务。部署的[阅读专用网关](tools/dsh-reading-gateway/README.txt)提供模型查询和阅读解释，服务端与客户端使用同一份[证据及归属规则](src/shared/src/main/resources/com/linguareader/shared/ai/reading-explanation-system.txt)。阅读器每次请求完整三档，读者切换展示详略时无需调用模型。
 
 验收以两处选段为基准。解释“广厉学官之路”要能回到同篇的功令，保留“可以获选任官”的条件。解释《第二沉思》的“我在，我存在”要区分眼前可确立的存在判断和随后对“我是什么”的追问。引文定位、授权与持久化可自动测试；史实、推理强度和读者是否真正读懂，须再以真实模型输出和所用版本评读。
 
-Android 点按汉字的分句锚点与选区解释共用证据、授权和离线历史：同一分句内不同汉字得到同一锚点并可复看旧解释；英文点词仍走原查词链路。设置按书隔离：修改甲书的详略、文体、材料策略或服务商不影响乙书和旧全局默认；无按书设置的旧书继承旧全局默认且仍显示首次设置；已配置书打开时设置默认收起、可手动展开。
+当前工作树的实现依据见 [汉字取文](src/shared/src/main/java/com/linguareader/shared/reader/ReaderCoreJs.kt)、[Android 解释会话](src/app/src/main/java/com/linguareader/app/reader/ReaderExplanationSession.kt)、[书架解释设置](src/app/src/main/java/com/linguareader/app/reader/ReaderExplanationSetupDialog.kt)、[阅读面板测试](src/app/src/test/java/com/linguareader/app/reader/ReaderExplanationSheetTest.kt)和[桌面解释面板](src/desktopApp/src/main/kotlin/com/linguareader/desktop/DesktopExplanationDialog.kt)。
 
 人工评读时，用实际选用的原文版本和指定材料生成解释，逐条核对三档内容的出处、条件与论断范围，记录模型、材料版本、完整输入输出及未通过项。本地 HTTP stub 的固定模拟输出只验证调用、引用校验与存取链路，不代表实测文本质量；尚未完成真实模型评读时应记为“文本质量未验证”。
 
@@ -558,7 +570,7 @@ Android 点按汉字的分句锚点与选区解释共用证据、授权和离线
 | --- | --- |
 | `books/<id>/metadata.json` | 一本书的元数据（含阅读进度），一本书一个文件 |
 | `books/<id>/…` | 章节、封面、图片，以及支持保留原件的格式对应的原文件 |
-| `library.json` | 旧书库。读取书架时逐条迁入各书的 `metadata.json`。无法解析整份文件或非空数组全部迁移失败时保留原件。空数组或至少一条迁移成功时尝试删除旧文件。 |
+| `library.json` | 旧书库。读取书架时逐条迁入各书的 `metadata.json`，优先保留书号一致的有效单书元数据。整份文件无法解析，或非空数组没有一项迁移成功时保留原件。部分成功时保留可解析但未能落盘的条目以便重试。空数组或成功迁移后已无待重试条目时尝试删除旧文件。 |
 | `vocabulary.json` | 生词与复习状态数组 |
 | `dictionary/ecdict-v2.sqlite` | 首次查词时从资产复制出来的只读词典 |
 | `tts_cache/<bookId>/` | Android 普通音频按章节、引擎和音色等区分。指定缓存另存 `saved_chapters/<chapter>/`，清普通缓存须保留 |
@@ -575,7 +587,7 @@ Android 点按汉字的分句锚点与选区解释共用证据、授权和离线
 
 ### 4.2 Book / Chapter JSON
 
-迁移测试使用旧库副本，分别覆盖有效与损坏条目混合、全部失败、不可解析和空数组。每次重启后核对旧文件及各书元数据。当前实现遇到部分成功也会尝试删除旧文件，因此只看到新书卡片不足以证明全部记录已迁移。见 [LibraryRepository.migrateLegacyMetadata](https://github.com/xyu20071224-design/reader/blob/eec175244abe6607262f2eebed807d182146b4ac/src/shared/src/main/java/com/linguareader/shared/data/LibraryRepository.kt#L327-L350)。
+迁移测试使用旧库副本，分别覆盖有效与损坏条目混合、全部失败、整份不可解析、空数组、多个文档拼接和单本写入失败。损坏条目不阻断有效条目的迁移。整份文件解析失败时核对原始字节。模拟单本写入失败后，先更新已迁移图书的进度，再重启核对旧文件、各书元数据和进度。重试不得把较新的进度改回旧值。见[当前迁移实现](src/shared/src/main/java/com/linguareader/shared/data/LibraryRepository.kt)和[部分成功即尝试删除原件的历史实现](https://github.com/xyu20071224-design/reader/blob/eec175244abe6607262f2eebed807d182146b4ac/src/shared/src/main/java/com/linguareader/shared/data/LibraryRepository.kt#L327-L350)。
 
 `Chapter` 示例（无小节的旧记录按空列表读取）
 
@@ -709,7 +721,15 @@ Gradle 根目录为 `src/`。Windows 直接从该目录运行测试，使用 JDK
 
 资源页回归（F-154）：从书架“发现资源”默认视图即可看到选章入口。取消选书后核对没有任务。分别选择第一本书和第二本书的已装音频包，确认打开的是各自章节。保存中触发播放端清理，核对只保留受保护章节；关闭选章面板后，章节列表与资源页显示进行中/失败摘要并可进入离线章节音频管理。模拟合成失败，再次清理应能回收该章的普通缓存。
 
-选段解释回归（F-153）：Android 点按汉字按分句打开解释，英文点词仍查词，点按不自动生成；同一分句复用历史。修改某书详略/文体/服务商后，其他书与旧全局默认不变，重开该书保持设置且设置默认收起；无按书设置的旧书仍显示首次设置并继承旧全局默认。
+**选段解释回归（F-153）**
+
+1. Android 使用「学而时习之，不亦说乎？有朋自远方来。」分别点「学」「亦」，两次都应得到「学而时习之，不亦说乎」及相同锚点。点「朋」进入下一句。手动选择「不亦说乎」只解释选区。英文点词仍查词。
+2. 用可计数的本地模拟服务验证。启用并配置服务，首次打开无历史的锚点应自动生成一次。面板重绘、切换三档、重开同一锚点均不增加请求。预置多条匹配历史时，断网重开显示最新一条。仅有旧分句历史时按新整句未命中处理。
+3. 分别关闭 AI 总开关、关闭服务、移除配置，打开无历史选段和点「重试」均应零模型请求。模拟请求失败或超时，确认展示本地证据且可重试。恢复服务后点「重试」可重新生成。核对自动生成和重试均未授权哲学推论。
+4. 从甲书书卡修改文体、材料策略、材料和服务商，在阅读面板切换详略。重开后核对甲书偏好，乙书和全局默认保持不变。未配置书可直接打开解释。核对阅读面板无生成、追问、历史选择及设置入口，材料保存失败不应单独写入已配置标记。
+5. 桌面端打开选段不自动请求模型。分别核对手动生成、追问、版本切换和离线复看。一次哲学推论授权仅对当次请求有效。
+6. 模拟引用全部被拒和部分来源信息缺失。保存后重开，前者展示原因、允许手动重试，后者保留有效解释和核对提示。两者重开均不增加请求。
+7. 在重排 PDF 中点按脚注和紧随其后的正文，核对解释、锚点和证据。点按前有 4 个代码单元的 4,100 字长句首字，选区应为 [4, 4004)，不含前句。核对 DOCX 上下标取文和原文定位。
 
 定位链接固定在集成提交，包含实现和测试。复验其他提交时须检查同名文件在该版本中的实际行为。
 
@@ -719,7 +739,7 @@ Gradle 根目录为 `src/`。Windows 直接从该目录运行测试，使用 JDK
 | F-101、F-112、F-113、F-114、F-144 | 从书架进入目录小节、改外观并返回，重启后核对偏好与版本说明已读状态 | [ReaderScreen](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/app/src/main/java/com/linguareader/app/ReaderScreen.kt)、[AppReleaseHistoryRepository](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/app/src/main/java/com/linguareader/app/update/AppReleaseHistoryRepository.kt) |
 | F-102、F-131、F-133、F-161 | 确认数量正确，取消无写入，部分失败有提示。断网删除再同步，不误删异书、异账号或远端原件 | [BookDeletionCascadeTest](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/app/src/test/java/com/linguareader/app/BookDeletionCascadeTest.kt)、[DesktopBookDeletionControllerTest](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/desktopApp/src/test/kotlin/com/linguareader/desktop/DesktopBookDeletionControllerTest.kt)、[AccountSyncLifecycleTest](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/app/src/androidTest/java/com/linguareader/app/sync/AccountSyncLifecycleTest.kt) |
 | F-120、F-121、F-122、F-123、F-124、F-125 | 点原句的具体词，检查词头、短语、义项、朗读对象和词典来源。换词典并断网重开 | [ReaderAlternateDictionaryAcceptanceTest](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/app/src/androidTest/java/com/linguareader/app/ReaderAlternateDictionaryAcceptanceTest.kt)、[ContextAnalyzer](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/shared/src/main/java/com/linguareader/shared/data/ContextAnalyzer.kt) |
-| F-126、F-127、F-128、F-141、F-153 | 默认零请求，失败仍可查本地词典。检查译本粒度、解释来源和单次授权。真实模型文本质量单独评读 | [SentenceTranslatorFactory](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/shared/src/main/java/com/linguareader/shared/ai/SentenceTranslator.kt)、[TranslationMemoryIndex](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/shared/src/main/java/com/linguareader/shared/translation/TranslationMemoryIndex.kt)、[ReaderExplanationSelectionDeviceTest](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/app/src/androidTest/java/com/linguareader/app/reader/ReaderExplanationSelectionDeviceTest.kt) |
+| F-126、F-127、F-128、F-141、F-153 | 默认零请求，失败仍可查本地词典。检查译本粒度、解释来源、Android 自动生成条件和桌面单次推论授权。真实模型文本质量单独评读 | [SentenceTranslatorFactory](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/shared/src/main/java/com/linguareader/shared/ai/SentenceTranslator.kt)、[TranslationMemoryIndex](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/shared/src/main/java/com/linguareader/shared/translation/TranslationMemoryIndex.kt)、[ReaderExplanationSelectionDeviceTest](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/app/src/androidTest/java/com/linguareader/app/reader/ReaderExplanationSelectionDeviceTest.kt) |
 | F-130、F-132、F-134、F-135、F-136、F-137、F-138 | 搜索不改变全集。对照 CSV 原始列序，核对到期卡数量、判分间隔与切换节奏后的提醒渠道 | [VocabularyTest](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/shared/src/test/java/com/linguareader/shared/data/VocabularyTest.kt)、[VocabularyRepository](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/shared/src/main/java/com/linguareader/shared/data/VocabularyRepository.kt)、[ReviewScheduler](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/shared/src/main/java/com/linguareader/shared/data/ReviewScheduler.kt)、[ReviewUiTest](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/app/src/androidTest/java/com/linguareader/app/ReviewUiTest.kt) |
 | F-140、F-142 | 测试包路径与解压上限，分平台验证文字层、原版和扫描件 | [SafeZip](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/shared/src/main/java/com/linguareader/shared/packs/SafeZip.kt)、[EpubImporter](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/shared/src/main/java/com/linguareader/shared/importer/EpubImporter.kt)、[DesktopPdfImporter](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/desktopApp/src/main/kotlin/com/linguareader/desktop/DesktopPdfImporter.kt) |
 | F-150、F-151、F-152、F-154、F-160 | 区分用户翻页与主动切章。章节重试复用已完成片段。断网验证连续播放、缺段暂停和零合成 | [TtsPlaybackEngineTest](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/shared/src/test/java/com/linguareader/shared/tts/TtsPlaybackEngineTest.kt)、[SpeakerRuleTaggerTest](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/app/src/test/java/com/linguareader/app/tts/SpeakerRuleTaggerTest.kt)、[TtsSelectedChaptersDeviceTest](https://github.com/xyu20071224-design/reader/blob/576d094e5ecb8bd6a1c65deb3015903e327036a8/src/app/src/androidTest/java/com/linguareader/app/TtsSelectedChaptersDeviceTest.kt) |
@@ -730,6 +750,8 @@ Gradle 根目录为 `src/`。Windows 直接从该目录运行测试，使用 JDK
 每次在 [VALIDATION.md](VALIDATION.md) 记录日期、提交及工作树差异、平台与夹具、命令或工作流、预期与实测、证据位置、失败或跳过原因和未覆盖项。功能实现状态、该版验证结果和发布状态分别记录。
 
 ## 6. 变更记录
+
+未发布　F-153：Android 点按汉字改为取整句，打开解释面板先复用最新匹配历史，无匹配时自动尝试生成。书架按书管理解释设置，阅读面板保留详略切换、来源核对提示以及离线或无有效解释时的重试。桌面端保留手动生成、追问和单次推论授权。
 
 2026-12-15　发布 v2.4.0（versionCode 35，tag `7097c60`）：包含 P1/P2 修复、F-153 点按汉字分句解释与按书解释设置；发布核验见[验证日志](VALIDATION.md#release-v240-20261215)。
 

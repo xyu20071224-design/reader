@@ -1,3 +1,89 @@
+## 2026-12-19 五项修复后合并前复验 · Windows 11 与 Android API 35
+
+本轮覆盖下方同日初验提出的五个问题。基线为 `main` 和开工时获取的 `origin/main` 共用的 `92e879f`，另含未提交改动。Android 2.4.0（35），项目 JDK 17、Gradle 8.11.1。未发布。证据在本机 `artifacts/iv19fix/`，下文的日志和清单路径相对此目录。
+
+- **五项修复。** Android 历史中引用全部被拒时可看原因并手动重试，来源不完整时有效解释和核对提示同时显示。重排 PDF 的中文脚注可取句，解释与证据按同一顺序编号，听书块序不变。4,100 字长句从原文偏移 4 取到 [4, 4004)，不混入前句。DOCX 听书和本书证据区分 X₁₂³ 与 X123。复杂上下标的合成文本可映射回原文，WebView 高亮第二句的起点为 14。
+- **C 方案。** Android 仍按书架设置、点汉字取整句、精确匹配复用最新历史、未命中自动尝试一次。回环模拟服务记录首次 1 次、重开 0 次、禁用 AI 后 0 次。引用全被拒时重开 0 次、手动重试新增 1 次、成功后再开 0 次。未启用追问或推论授权，未连接真实模型。见 `recheck-cross.log`、`start.png`。
+- **构建与单测。** 在 `src/` 使用离线 Gradle，独立输出，执行 Android Debug、仪器包、Lint、桌面 JAR、EXE 和三模块测试。另建并存包。完整编译记录见 `final.log`，其中共享任务使用了修正前复制的快照。修正后同命令联合复验成功，见 `rebuild.log`。Lint 为 0 错误、186 警告、1 条提示。419 份 XML 共 2,544 项，2,538 通过、0 失败、0 错误、6 跳过。Android 1,094 通过、3 跳过，共享 1,279 通过、2 跳过，桌面 165 通过、1 跳过。跳过项涉及独立同步环境和外部语料。较初验新增 8 项 JVM 测试，原用例均保留。见 `suites.csv`、`regressions.txt`。
+- **集成。** API 35 模拟器正式用例去重 43 项全部通过，含新增的 `HanExplanationDeviceTest.pdfAndSentenceAnchors`。另有 9 项临时交叉检查通过，不计入正式数量。见 `device.csv`、`recheck.log`。桌面自检、书架首帧、系统语音、JCEF 六项和 DOCX 取文通过，见 `jcef-final/reader-acceptance.json`、`f-docx-text.log`。
+- **复验过程。** 首轮编译抢先读取了旧版 DOCX 标记，复杂下标点按失败。最终构建已核实使用 U+FFFF，单独运行取文测试 13 项和完整 Android 单测均通过。两份脚本快照各移除多余的末尾 LF，保留逐字节断言。并行共享测试争写固定证据文件，改为串行全量复跑通过。临时面板脚本无条件上滑会关闭已可见的短面板，根据截图改为仅在目标不可见时上滑，保留可见性、点击和请求数断言。
+- **边界。** 资源发布 25 项、下载替换 4 项和语料契约 6 项通过。部署激活 21 项中 14 通过，6 项因 Linux 路径要求、1 项因 Windows 符号链接权限报错，同初验。未安装 WSL，未验证 Linux 部署。未覆盖实体机、真实模型文本质量、生产云同步、旧数据迁移、桌面纯文本降级和 EXE 安装。
+
+## 2026-12-19 合并前集成验证 · Windows 与 API 35 模拟器
+
+本地 `main` 和本次拉取的远端 `main` 均为 `92e879f`，另含 80 个已修改文件及 35 个未跟踪文件。测试开始前与写入本节前，115 个文件的 SHA-256 一致。使用项目 JDK 17、Python 3.12、Gradle 8.11.1，隔离输出在本机 `artifacts/iv19/`。下列证据路径均相对该目录，完整清单见 `REPORT.md`。未发布。
+
+- 在 `src/` 运行 `gradlew.bat --offline --no-daemon --no-build-cache --parallel --max-workers=5 --continue :app:testDebugUnitTest :shared:test :desktopApp:test :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :desktopApp:packageUberJarForCurrentOS`，附加本地输出目录及进程内 Kotlin 编译参数。见 `full.log`。独立运行 `-PverifyBuild` 两个 Debug 包构建和 `:desktopApp:packageExe` 均成功，见 `verify.log`、`package.log`。Lint 为 0 错误、186 警告、1 条提示。
+- 418 份 JUnit XML 共 2,536 项，2,530 通过、0 失败、0 错误、6 跳过。共享 1,277 通过、2 跳过，桌面 164 通过、1 跳过，Android 1,089 通过、3 跳过。跳过涉及独立同步服务及外部语料。桌面 JAR 自检、书架首帧、系统语音和 JCEF 六项验收及自动关闭通过，见 `jcef-fresh/reader-acceptance.json`。未安装 EXE，未单独演练纯文本降级。
+- Android 35 全新模拟器按类运行项目仪器用例，去重 42 项，首轮 39 通过。两项生词用例要求并存包，改用 `.verify` 后通过。EPUB 跨章定位在 `src/app/src/androidTest/java/com/linguareader/app/ReaderAcceptanceTest.kt:335` 首次等待 15 秒超时，单独复测及并存包复测均通过，首次原因未定。见 `reading.log`、`epub-rerun.log`、`verifydevice.log`。其余覆盖 DOCX、PDF、选区、材料管理、离线音频、书架及设置。
+- 另用临时仪器组件检查 F-153。回环模拟服务三轮均为首次生成 1 次、历史重开新增 0 次、关闭 AI 后新增 0 次。离线对照最初因半展开面板未能点击，完整上滑并等待控件稳定后可见，点击触发 1 次重试回调。真实 WebView 对损坏和清洗后的 XHTML 识别正确。见 `cross3.log`、`gesture.log`、`xml-webview.log`。未调用真实模型。
+- **合并前待处理**。AI 结果的引用全部被拒时，历史可保存空结果，Android 未显示原因。有效解释缺来源信息时，其核对提示也未显示。PDF 中文脚注命中正文节点却无解释锚点。4,100 字长句起点偏移为 4 时，实际选段从 0 开始，夹入前一句。桌面听书将 DOCX 的 X₁₂³ 与 X123 同取为 X123，通用章节取文可区分。见 `probes.log`、`probes2.log`、`extra.log`、`docx-text.log`。这些补充检查独立于项目原有测试。
+- 资源发布 25 项、下载替换 4 项、语料契约 6 项通过，后者需 UTF-8。部署激活 21 项有 7 项环境错误，6 项路径校验、1 项 Windows 符号链接权限，未在 Linux 验收。未覆盖实体机、生产同步、真实模型质量和完整平台矩阵。
+
+## 2026-12-19 Android 正式包覆盖及 PDF 导入实测
+
+- PKB110 / Android 17。00:44:18 已安装的本地 2.4.0（35）正式包包含本轮 PDF 和 DOCX 修复。与 `artifacts/logic-20261219/signed/app/outputs/apk/release/app-release.apk` 逐字节相符，SHA-256 为 `007f7c59e766a75738f2e15bb5fd00f14709b5a9ef194a05a7cfae142fed9abb`。校验项目签名和 16 KiB 对齐，通过本地备份与解密校验后，于 00:55:55 原位覆盖同一 APK。未发布新版本。
+- 安装前、安装后及冷启动后，书库、阅读位置、生词、偏好和本地听书缓存的逐文件合并摘要一致，书架数量一致。应用 UID、数据目录 inode 及首次安装时间未变。保留原书导入结果，未自动重排既有 PDF。没有执行覆盖恢复演练。
+- 同签名临时仪器组件在独立缓存目录调用已安装 Release 的真实 PDF 导入器，371 页原件得到 19 项一级目录、84 个小节、80 条脚注、175 处跨页续接、13 张图。书名、作者、封面检查通过。未向正式书架登记测试副本。临时组件已移除，正式应用重新冷启动。测试输出见 `artifacts/pdf-upgrade-20261219/release-pdf-check.log`，仅保留在本机。
+
+## 2026-12-19 Android PDF 重排、图版及原页定位
+
+- 基于本地 main 92e879f 及工作树改动，在 PKB110 / Android 17 验收。独立验证包 com.linguareader.app.verify.pdf241，2.4.0-verify（35），UID 10434。最终安装包与本地构建的 SHA-256 均为 `ae1e09c24be0778f94590c0b4c93d2f4d77ab5bb32e968e6496c5714fb36b3ee`。正式版、原 verify 和 local240 的安装包 SHA-256、UID 未变。未在旧版上导入或迁移书库。
+- 真机导入含文字层的 371 页英文书，回读章节 XHTML 覆盖全部原页。书名含卷号，作者与扉页一致。共 19 项一级目录、84 个小节、2,398 个段落、80 条独立脚注、175 处跨页续接和 13 张页面图。抽查目录小节跳转、原页 19 至 20 衔接、18 页图版、28 页脚注、附录入口和 362 页双栏索引。以图片及题注为主的页面按整页预览处理，最多 32 张、合计 16 MiB，超限可查原页。纯扫描件未增加 OCR。
+- 先验证实际导入，再在最终包冷启动复核同一份导入结果。旧版内联 80vh 在 WebView 中曾计算为 0，修正后卷首图实测 304 × 464 CSS 像素。实机 WebView 仪器测试覆盖图版、同段跨页两侧、脚注与下一段。第一轮 Espresso 初始化报错，改直接使用 Instrumentation，最终五个定位断言通过。
+- Windows 以最终验证包对应代码复跑 Android PDF 单测与本地整书样本，36/36 通过，整书 14 项检查通过。共享层 1,277 通过、2 跳过，桌面 164 通过、1 跳过。两个脚本快照分别仅增加相同的两行 PDF 图片样式与注释，按原始 UTF-8 字节对照后复测通过。证据目录 `artifacts/pdf-fix-kenny/` 仅保留在本机。
+
+- 常规 debug Android 全量（含本地整书检查）1,090 通过、3 跳过，三模块合计 2,531 通过、6 跳过、0 失败。Android Lint 0 错误、196 警告、1 条提示。XML 位于 `artifacts/pdf-fix-kenny/standard/app/test-results/testDebugUnitTest/`、`artifacts/pdf-fix-kenny/shared-retest/isolated/shared/test-results/test/` 和 `artifacts/pdf-fix-kenny/isolated/desktopApp/test-results/test/`。
+- 验证配置单列。Windows 长路径、系统临时目录访问受限和并发构建期间的类加载问题分别通过短路径及隔离产物排查。最终验证配置全量曾有 19 项失败，短路径重跑涉及的 8 个测试类共 62 项，58 通过，4 项更新检查仍失败。UpdatePolicy 不接受 2.4.0-verify 的非数字版本段，使用 2.4.0 的常规配置通过。本次未改变更新策略。安装应用与此处常规单测使用的配置有区别。
+
+## 2026-12-19 Android / Windows · DOCX 逻辑符号与排版
+
+- Windows 11、Temurin 17、Gradle 8.11.1。基于 main 的 92e879f 及工作区未提交改动，包含其他并行修改。隔离输出根目录为 `artifacts/logic-20261219/`，以下产物路径均相对此目录。没有覆盖手机正式应用或修改下载目录原件。
+- 《逻辑与论证（合并）》原件 SHA-256 为 `7f333f8c86328f6487f0264393c29cc1592137fdcf8be9a5f654f63239181d22`。用最终共享导入器核对整书，见 `verified-book.json`。两份 XHTML 均可解析。941 个 Word 符号按序匹配，未转换私用区字符 0，11 条 OMML 均保留，5 张真值表的 18 行按原值对齐。另有 2 张普通表、18 组证明、12 行并排推导、11 幅内嵌图片、2 个嵌套椭圆、8 处手动分页。219 个上下标属性中 1 个是段落标记样式，218 个有内容的上下标使用 sub/sup，避免部分 Android 字体缺字。
+- PKB110 和 API 35 模拟器通过并存测试包运行 DocxLogicDeviceTest，分别测试合成样例及原书，四次均成功。实际 WebView 载入首章并使用阅读器脚本，检查 100% / 145% 字号、表格宽度和列对齐、推理布局、公式与取文。原书在手机上表格宽 304、视口宽 360 CSS px，模拟器为 356 / 412。日志见 `phone-final-{false,true}.log` 和 `emu-final-{false,true}.log`，截图见 `{phone,emu}-final-{math,truth,proof,sets}.png`。手机临时测试包已清理。未试听语音，未逐页人工校对。
+- 用 Windows 交付 JAR、原书副本和模拟旧书元数据实际运行 LibraryRepository.loadBooks 两次。选定原句由块 1 移至 1027、听书句 1 移至 1989，偏移量 4、进度 42% 和旧正文保留，第二次不重复转换。正式应用不可调试，未读取其私有书库。升级以书库存在匹配的原件为条件，无法匹配位置时保留原位置数值。
+- 隔离全量首轮见 `suite.log` 和 `out/{shared,app,desktopApp}/test-results/`。共享 1279 项跳过 2，Android 1088 项跳过 3、失败 3，桌面 165 项跳过 1，总计 2523 通过、6 跳过、3 失败。3 项均为 PdfImporterTest 调用 PdfRenderer 时 Robolectric 缺少 FileDescriptor.getOwnerId$。全量编译后工作区的 PDF 预览已有 LinkageError 回退，未在本任务修改 PDF。最终版 `delivery/app/test-results/testDebugUnitTest/` 中 PDF 13 项和 TTS 11 项均通过，`delivery/shared/test-results/test/` 中 DOCX 与阅读器样式快照 33 项均通过。未在最终版重新跑完整矩阵。首轮 Lint 0 错误、196 警告，见 `out/app/reports/lint-results-debug.txt`。
+- 从书架实际导入后发现初版 Release 在模拟器停留于 1/1，WebView 创建分页容器后停止响应。运行时对照见 `probe/all.txt`、`probe/late.txt`。最终版将新版 DOCX 的分栏延后到 updateMetrics 确定容器高度时，其他格式不变。API 35 模拟器覆盖本次初版后重开同一章，显示 1/185，滑至下一页并重启后恢复到 2/185。见 `release-paginated.png`、`release-next.png`、`release-restored.png`。最后一次分栏时序调整仅在模拟器复验，未重新上真机。
+- 最终模拟器专项改用 24 px 上下边距，检查测量后确实分栏。合成样例、原书均通过，100% 及 145% 时原书首章分别为 181、342 页，不同于实际应用界面的系统边距。见 `emu-paged-{false,true}.log`、`emu-paged-{math,proof,truth,sets}.png`。重建时共享专项一次在 GeneratedBookContent.kt:30 的临时目录 renameTo 失败，具体系统原因未确定。见 `probe/import-failure.xml`。未调整断言，两轮复测均 33/33，见 `repeat.log`、`repeat2.log` 和 `delivery/shared/test-results/test/`。
+- Android 本地 Release 2.4.0 (35)，使用项目已有签名，未发布。见 `signed2.log`、`signed/app/outputs/apk/release/app-release.apk` 及 `signed/app/outputs/mapping/release/mapping.txt`。已核验 v1、v2 签名及 16 KB 对齐。APK SHA-256 为 `007f7c59e766a75738f2e15bb5fd00f14709b5a9ef194a05a7cfae142fed9abb`。
+- 最终 Windows JAR 为 `delivery/desktopApp/compose/jars/LinguaReader-windows-x64-1.0.0.jar`，SHA-256 为 `1398e01e6e73da431b1ee3c43a81f3886d2bc42b4e93754dfc6aef130155d235`。见 `delivery2.log` 中独立打包任务。自检、书架首帧通过，固定 EPUB 的 JCEF 渲染、JS 桥接和真实选区等 6 项通过，见 `desktop-acceptance-paged/reader-acceptance.json`。未在桌面逐页目检 DOCX。
+
+## 2026-12-18 23:48 Windows 离线语音与原生打包复测
+
+- Windows 11、Temurin 17.0.20.1、Gradle 8.11.1，基于本地 `main` 的 `92e879f` 和现有未提交修改。Git 代理连接失败，未核对远端。证据目录为 `artifacts/win-recheck-20261218-2345/`，下列路径相对此目录。
+- 在 `src/` 下使用项目工具链，执行 `gradlew.bat --offline --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process --continue -PlrWindowsBuildRoot=<证据目录绝对路径> :desktopApp:test --rerun :desktopApp:createDistributable --rerun :desktopApp:packageExe --rerun`。见 `build.log`，18 个任务执行成功，用时 2 分 4 秒。
+- `tests/` 中 33 份 XML 共 165 项，164 通过，0 失败，0 错误。缺少独立同步服务，跳过 `desktopResumesUploadAndSeedsAndroidRestore`。见 `tests/TEST-com.linguareader.desktop.DesktopVoiceTest.xml`，9 项全通过，含 Windows 离线合成可解码、非静音 WAV 和拒绝未知音色。
+- `compose/main/app/LinguaReader/LinguaReader.exe --selftest <隔离数据目录>` 返回 `SELFTEST OK`，见 `selftest.log`。`compose/main/exe/LinguaReader-1.0.0.exe` 为 89,551,872 字节，SHA-256 为 `b49354fa7d18a2a9fda1a8aefe3a942224cecefa756b27e9c8d1a225f22cd68e`。本次独立目录未复现 jpackage 目录不可写。未在原默认目录重打包，未运行安装程序、验证 GUI 或实际扬声器播放。
+
+<a id="quality-audit-20261218"></a>
+
+## 2026-12-18 Windows 本地质量审查与故障复测
+
+- **范围**　Windows 11 x64、JDK 17.0.20.1、Gradle 8.11.1、Android API 35。基线是 `main` 的 `92e879f348cde02d56a9b9e9916b4ee51413884e`，包含原有工作区差异和本轮未提交修复。使用工作区工具链、Git Bash 和隔离的 Android 模拟器。本地证据保存在未入库的 `artifacts/audit-20261217/`，本节以下日志名均相对该目录。未发布、未核验远端 CI。
+- **基线复现**　共享层 1,203 项中跳过 2 项。桌面 156 项中失败 1 项、跳过 1 项。Android 初跑停在 `PackViewModelTest`，线程栈显示暂停的 Robolectric 主线程与初始化事务互等。消除测试时序问题后复现 2 个书架截图差异。回归保留原图及原阈值，补充设置入口实际可用时的点击验证。
+- **数据回归**　旧实现会把损坏生词文件覆盖成空数组，书库迁移中断时会丢失待迁移记录。解读资料保存失败时，旧实现仍会写入已配置标记。严格读取、按书重试、原子替换和单次提交后，故障样本原始字节保持不变。证据见 `data-before-shared/`、`strict-red-shared/`、`mat-check-023248/probe.log` 和 `mat-done-023635/probe.log`。
+- **完整文档回归**　针对两份 JSON 被串接、原始 NUL 截断和合法尾部空白，增加双端和共享层回归。原先会把部分内容当成完整集合，造成旧书库被清理和生词或解读记录被截短。修复前 8 项失败、1 项对照通过，修复后 9/9，损坏输入不再被破坏性改写。见 `json7-before/jvm.log`、`result7/target.log` 和对应 XML。
+- **同步回归**　校验游标、版本、记录类型和删除范围。无效删除批次保留原队列。新旧服务端删除 ID 一致。专项 `v5-target-shared/` 64/64 通过。相同 JVM 测量程序记录 512 个删除事实时，当前线程累计分配由 569,042,264 B 降至 2,737,736 B，待上传仍为 512 条。见 `deletion-before.log`、`deletion-after2.log` 和 `scope-after.log`。该数字衡量一次调用的分配量，不能推断常驻内存。
+- **全量单测**　在 `src/` 用 `gradlew.bat --offline --no-daemon --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process --continue :shared:test --rerun :desktopApp:test --rerun :app:testDebugUnitTest --rerun`，按后续定向测试前归档的 XML 汇总。日志为 `result7/jvm.log`。Gradle 退出非零。按类名、方法名和执行次数对比，完整包含上轮 2,479 项和新增的 9 项。
+
+| XML 归档 | 测试 | 通过 | 失败 | 错误 | 跳过 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `result7/full/shared/` | 1,258 | 1,256 | 0 | 0 | 2 |
+| `result7/full/desktopApp/` | 161 | 159 | 1 | 0 | 1 |
+| `result7/full/app/` | 1,069 | 1,066 | 0 | 0 | 3 |
+| 合计 | 2,488 | 2,481 | 1 | 0 | 6 |
+
+- **构建**　`:app:assembleDebug :app:assembleDebugAndroidTest -PverifyBuild :app:lintDebug :desktopApp:packageUberJarForCurrentOS` 成功。应用 `com.linguareader.app.verify`、35 / 2.4.0-verify，APK 验签 v1、v2 通过，证书 SHA-256 前后缀 `ff9d…836f`，16 KB 对齐通过。Lint 0 错误、185 警告，另有 1 条信息。其中 1 条新增版本提醒来自直接声明的仪器测试协程库，维持与实际打包的协程核心 1.7.3 一致。见 `result7/assemble.log`、`reader-tap-accept/assemble.log`、`reader-tap-accept/cert.log` 和 `reader-tap-accept/artifacts.sha256`。追加修改仅涉及仪器测试，应用 APK 与桌面 JAR 的 SHA-256 未变。
+- **Android 模拟器**　用 ADB 显式指定并存验证包及测试包执行 instrumentation。`025544`、`034920`、`050237` 三轮各 79/79。按类名、方法名和次数比对，每轮 75 个独立方法，另有短语用例重复执行 4 次。未把 7 条无方法名回调计入结果。`052821` 的主矩阵 79/79，另有 19/20 次专项通过。见 `reader-tap-accept/summary.txt`、`reader-tap-accept/status.txt` 和各组原始输出。补充测试中唯一失败是发布历史面板刚打开时的可见性断言，整批返回非零。空库与已装词典和音频的样书库隔离。较早的专项还验证了真实词典包、选章缓存、模拟失败重试、断网重启、暂停、跳转和单章清理。见 `dict-install-015819.log`、`dict-reboot-020141.log`、`offline-020141.log`、`tts-020141.txt`。未使用真机，未验收可听输出或云服务。
+- **设备复测过程**　`-043733.log` 和带临时诊断的 `-045041.log` 各有 1 项在点击移除生词后等待落盘超时，均为 78/79。加入菜单可见性、操作可用性及实时位置检查，保留单次真实点击和原落盘断言。`-045341.log` 另遇全屏教程抢占焦点，见 `reader-tap-confirm/focus-045341.log`。该轮 55/79。`045902` 为 77/79，新增可见性断言提前暴露了查词操作时机问题，另有一次材料入口等待超时。在独立只读 AVD 中预置系统全屏教程已读，未修改真实设备。`043733`、`045902` 和 `050739` 批次的空库模拟器均在完成测试、执行关机后退出码为 139。见 `avd-shutdown-excerpts.txt`。主矩阵批次的模拟器退出码为 0，见 `reader-tap-accept/shutdown.txt`。`050237` 在矩阵之外的复测为 11/12，其中更新来源的镜像值已恢复，再次打开编辑器超时。后续 `050739` 设置组 2/2 通过。
+- **材料弹窗专项**　`mat-full-045341.log` 的堆栈表明，未限定线程的测试调度器会让工作线程执行重组并创建 Android 弹窗。改用标准测试调度器。`050739` 的仪器测试又在横向选项滚动处停顿，首次专项通过，第二次主动中止，第四次超时。第三次、第五次和该轮矩阵内的材料用例均经人工收起键盘，不计为自动通过。`052347` 仅收起键盘仍停在 `performScrollTo`，该诊断轮已停止，余下用例未执行。见 `reader-tap-retest/trace-2377.txt`、`reader-tap-retest/window-2377.png`。最终版本对已可见选项直接点击，完全不可见才执行一次滑动，保留选中状态、草稿、失败、重试和重新读盘断言。`052821` 的五次独立材料回归均无人干预通过，见 `material-accept-1-052821.log` 到 `material-accept-5-052821.log`。
+- **断网设置复验**　发布历史面板出现时，节点可能已经加入语义树但尚未显示。保留原显示断言，先等待提示在视口内出现。只改了这项仪器测试，应用 APK 和桌面 JAR 的哈希未变。`053458` 的三次混合测试和两次单项共 4/8。见 `reader-tap-history/network.txt`、`reader-tap-history/summary.txt`、`reader-tap-history/artifacts.sha256`、`reader-tap-history/lint.xml`。模拟器退出码为 0。本次仅定向复验，保留之前专项批次的原始结果。
+- **单次触控复测**　前一批的 4 次失败均在界面重建后的单次触控之后，两次未保存已读状态，两次未出现更新来源编辑器。辅助代码原先只核对 120 毫秒的坐标稳定，按下和抬起可能处于同一毫秒。现在同时核对 Compose 显示状态与系统节点，沿用仓库导航测试的 350 毫秒稳定期，主线程空闲后按系统点击时限的一半间隔抬起。仍只点一次，保留 5 秒等待上限与原有状态断言。批次 `054031` 本轮断网复验 11/11，覆盖全部四处调用。本轮未再出现此前的超时，不能据此排除所有时序问题。没有把各轮通过项拼成一轮全通过。模拟器正常退出。见 `reader-tap-retry/network.txt`、`reader-tap-retry/summary.txt`、`reader-tap-retry/assemble.log`、`reader-tap-retry/artifacts.sha256`、`reader-tap-retry/lint.xml` 和 `reader-tap-retry/shutdown.txt`。应用 APK 和桌面 JAR 未改变。
+- **桌面与跨端**　`--selftest`、`--guismoke` 和真实 JCEF 自动验收分别通过。固定 EPUB 导入、渲染、JS 桥接、真实选区和证据锚点均有记录，见 `reader-043733/reader-acceptance.json`。本机回环服务配合桌面、Android 和 Robolectric 共 8 步通过，见 `devsync-043740.log`。它单独覆盖全量套件中缺少服务夹具的 3 个跳过项，未改写上表。
+- **辅助工具**　Node 25/25、Python 同步服务 15/15、对齐导出 6/6。Windows 资源部署 21 项中 14 通过，6 项因 Ubuntu 配置要求 POSIX 绝对路径报错，1 项无法创建符号链接（WinError 1314）。本轮未跑 Ubuntu。语料下载的离线 Bash 回归 4/4，见 `result5-033546/fetch-after.log`。下载地址内容漂移，修复后先校验再替换。历史 ChiUn 输入与原校验值匹配，已固定其来源。原 KJV 和 CC-CEDICT 输入仍缺失，另 3 个语料相关测试跳过。
+- **增补完整文档回归前的独立复跑**　Windows PowerShell 从沙盒外执行相同的三个模块，见 `ps6-native/jvm.log` 和该目录下三个 XML 归档。按测试类、方法名和出现次数逐项比对，与 `result5-033546/jvm.log` 对应的 2,479 项全量结果一致。Windows 系统语音在两轮均失败。沙盒内的三模块尝试因运行平台拦截外部请求中断，之前有三项联接夹具创建失败。见 `ps6-full/jvm.log`，未计入上表。
+- **增补前的环境对照**　沙盒内 `DesktopVoiceTest.windowsSystemVoiceRendersDecodableWaveOffline` 单项通过，见 `ps6-full/single.xml`。桌面全套在该环境为 157 通过、2 失败、1 跳过，语音 8/8 通过，另两项在准备硬链接和目录联接时被拒绝，在沙盒外均通过。见 `ps6-desktop/desktopApp/`。未拼接不同环境结果。系统语音故障的底层原因尚未确认。原生打包 `:desktopApp:createDistributable` 的 jpackage 报目标目录不可写，Java NIO 预检与实际试写不一致，见 `native-011800.log`、`write-011800.log` 和 `ps6-full/nio.log`。未修改系统权限、跳过断言或发布安装包。
+
 <a id="release-v240-20261215"></a>
 
 ## 2026-12-15 v2.4.0 发布验证
