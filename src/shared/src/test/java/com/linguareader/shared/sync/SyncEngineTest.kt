@@ -114,6 +114,28 @@ class SyncEngineTest {
     }
 
     @Test
+    fun rejectedPageNeverAppliesDataOrAdvancesTheCursor() = runBlocking {
+        for (invalid in listOf(
+            PullPage(emptyList(), nextSeq = 7, hasMore = true),
+            PullPage(listOf(record("stale", 20)), nextSeq = 6, hasMore = false)
+        )) {
+            val api = FakeApi()
+            // A sentinel page makes the old implementation fail without hanging the test.
+            api.pullPages.add(invalid)
+            api.pullPages.add(PullPage(emptyList(), nextSeq = 8, hasMore = false))
+            val state = InMemorySyncStateStore().apply { writeCursor(7) }
+            var applied = 0
+            val error = assertFailsWith<SyncException> {
+                SyncEngine(api, state, lastWriteWins).sync { applied++ }
+            }
+            assertEquals(SyncErrorKind.SERVER, error.kind)
+            assertEquals(0, applied)
+            assertEquals(7L, state.readCursor())
+            assertEquals(1, api.pullPages.size)
+        }
+    }
+
+    @Test
     fun pullAppliesRemotePagesAndAdvancesCursor() = runBlocking {
         val api = FakeApi()
         api.pullPages.add(PullPage(listOf(record("book-1", 10)), nextSeq = 1, hasMore = true))

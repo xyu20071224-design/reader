@@ -1,6 +1,7 @@
 package com.linguareader.shared.sync
 
 import com.linguareader.shared.data.LibraryRepository
+import com.linguareader.shared.data.SavedWord
 import com.linguareader.shared.data.VocabularyRepository
 
 /** Progress and words only; remote deletion never removes a device's book body or any blob/pack. */
@@ -26,33 +27,35 @@ class LocalSyncSource(
                 library.clearProgressFromRemote(book, it.updatedAt)
             }
         }
-        for (word in vocabulary.loadForSync()) {
-            vocabulary.updateFromSync(word.id) { current ->
-                current?.takeUnless { DeletionFacts.blocked(SyncPayloadCodec.savedWordRecord(it), state.readDeletionFacts()) }
+        vocabulary.updateFromSync { words ->
+            // Re-read after acquiring the vocabulary lock. A local delete may have finished
+            // while we were waiting for it. Never let an earlier page undo that delete.
+            val freshFacts = state.readDeletionFacts()
+            val cards = LinkedHashMap<String, SavedWord>(words.size)
+            for (word in words) {
+                if (freshFacts.isNotEmpty() && DeletionFacts.blocked(SyncPayloadCodec.savedWordRecord(word), freshFacts)) continue
+                check(cards.put(word.id, word) == null) { "Duplicate vocabulary record" }
             }
-        }
-        library.applySyncedProgress(remote.filter { it.collection == SyncCollections.PROGRESS }, state)
-        for (record in remote.filterNot { DeletionFacts.isFact(it) }) {
-            when (record.collection) {
-                SyncCollections.VOCABULARY -> {
-                    // Old unscoped global tombstones are not allowed to delete another book's card.
-                    if (record.deletedAt > 0) continue
-                    val incoming = SyncPayloadCodec.savedWordFrom(record).copy(updatedAt = record.updatedAt)
-                    vocabulary.updateFromSync(record.id) { current ->
-                        val freshFacts = state.readDeletionFacts()
-                        if (DeletionFacts.blocked(record, freshFacts)) current?.takeUnless {
-                            DeletionFacts.blocked(SyncPayloadCodec.savedWordRecord(it), freshFacts)
-                        } else if (current != null && SyncPayloadCodec.savedWordRecord(current).updatedAt > record.updatedAt) current
-                        else if (current == null) incoming else {
-                            val merged = ConflictResolver.mergeSavedWord(current, incoming,
-                                if (current.updatedAt == incoming.updatedAt) TieBreak.KEEP_REMOTE else TieBreak.KEEP_LOCAL)
-                            // A real union of review/forms is a new edit; merely reading remote is not.
-                            if (merged.toJson().toString() == incoming.toJson().toString()) incoming
-                            else merged.copy(updatedAt = maxOf(current.updatedAt, incoming.updatedAt) + 1)
-                        }
-                    }
+            for (record in remote) {
+                // Old unscoped tombstones cannot remove another book's card.
+                if (record.collection != SyncCollections.VOCABULARY || record.deletedAt > 0 ||
+                    DeletionFacts.blocked(record, freshFacts)) continue
+                val incoming = SyncPayloadCodec.syncedWord(record)
+                val current = cards[record.id]
+                if (current == null) {
+                    cards[record.id] = incoming
+                    continue
+                }
+                if (SyncPayloadCodec.versionOf(current) > record.updatedAt || current == incoming) continue
+                val merged = ConflictResolver.mergeSavedWord(current, incoming, TieBreak.KEEP_REMOTE)
+                // A real union of review/forms is a new edit. Replaying the server value is not.
+                cards[record.id] = if (merged == incoming) incoming else {
+                    check(record.updatedAt < Long.MAX_VALUE) { "Vocabulary version exhausted" }
+                    merged.copy(updatedAt = record.updatedAt + 1)
                 }
             }
+            cards.values.toList()
         }
+        library.applySyncedProgress(remote.filter { it.collection == SyncCollections.PROGRESS }, state)
     }
 }

@@ -28,23 +28,27 @@ data class SyncRecord(
 
     companion object {
         fun fromJson(json: JSONObject): SyncRecord = SyncRecord(
-            collection = json.optString("collection"),
-            id = json.optString("id"),
-            updatedAt = json.optLong("updatedAt"),
-            deletedAt = json.optLong("deletedAt"),
-            payload = json.optJSONObject("payload") ?: JSONObject(),
-            serverSeq = json.optLong("serverSeq")
+            collection = requireNotNull(json.opt("collection") as? String).also { require(it.isNotBlank()) },
+            id = requireNotNull(json.opt("id") as? String).also { require(it.isNotBlank()) },
+            updatedAt = json.syncCounter("updatedAt"),
+            deletedAt = json.syncCounter("deletedAt"),
+            payload = json.getJSONObject("payload"),
+            serverSeq = if (json.has("serverSeq")) json.syncCounter("serverSeq") else 0L
         )
 
         fun listToJson(records: List<SyncRecord>): JSONArray =
             JSONArray().apply { records.forEach { put(it.toJson()) } }
 
-        fun listFromJson(array: JSONArray?): List<SyncRecord> =
-            if (array == null) emptyList()
-            else (0 until array.length()).mapNotNull { index ->
-                array.optJSONObject(index)?.let { fromJson(it) }
-            }
+        fun listFromJson(array: JSONArray): List<SyncRecord> =
+            (0 until array.length()).map { index -> fromJson(array.getJSONObject(index)) }
     }
+}
+
+// JSONObject.getLong may silently truncate fractions or wrap an out-of-range value.
+internal fun JSONObject.syncCounter(name: String): Long {
+    val value = get(name)
+    require(value is Number)
+    return requireNotNull(value.toString().toLongOrNull()).also { require(it >= 0) }
 }
 
 /** 一次拉取页。hasMore=true 时应以 nextSeq 继续拉。 */

@@ -2,6 +2,7 @@ package com.linguareader.shared.sync
 
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.SavedWord
+import com.linguareader.shared.data.VocabularyRepository
 import org.json.JSONObject
 
 /**
@@ -58,15 +59,30 @@ object SyncPayloadCodec {
         )
     }
 
+    // 老数据 updatedAt=0：仅用 addedAt 作为传输版本，不能把它当作用户编辑时间回填。
+    internal fun versionOf(word: SavedWord): Long =
+        if (word.updatedAt > 0) word.updatedAt else word.addedAt
+
     fun savedWordRecord(word: SavedWord): SyncRecord = SyncRecord(
         collection = SyncCollections.VOCABULARY,
         id = word.id,
-        // 老数据 updatedAt=0：退到 addedAt，保证至少有单调依据。
-        updatedAt = if (word.updatedAt > 0) word.updatedAt else word.addedAt,
+        updatedAt = versionOf(word),
         payload = word.toJson()
     )
 
-    fun savedWordFrom(record: SyncRecord): SavedWord = SavedWord.fromJson(record.payload)
+    fun savedWordFrom(record: SyncRecord): SavedWord {
+        val word = SavedWord.fromJson(record.payload)
+        require(word.id == record.id) { "Vocabulary record id mismatch" }
+        return word
+    }
+
+    internal fun syncedWord(record: SyncRecord): SavedWord {
+        val word = savedWordFrom(record)
+        // Older clients stamped the merged envelope but kept an earlier payload timestamp.
+        val version = if (versionOf(word) == record.updatedAt) word.updatedAt else record.updatedAt
+        return word.copy(updatedAt = version,
+            surfaceForms = word.surfaceForms.takeLast(VocabularyRepository.MAX_SURFACE_FORMS))
+    }
 
     fun glossaryRecord(
         bookId: String,

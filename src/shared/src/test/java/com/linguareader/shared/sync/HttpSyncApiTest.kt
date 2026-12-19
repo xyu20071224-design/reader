@@ -18,7 +18,10 @@ class HttpSyncApiTest {
     private var lastAuthorization: String? = null
     private var lastPushBody: JSONObject? = null
 
-    private fun startServer(responder: (String, String, String) -> Pair<Int, String>) {
+    private fun startServer(
+        encode: (String) -> ByteArray = { it.toByteArray(Charsets.UTF_8) },
+        responder: (String, String, String) -> Pair<Int, String>
+    ) {
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange: HttpExchange ->
             val body = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -28,7 +31,7 @@ class HttpSyncApiTest {
             val result = responder(exchange.requestMethod, exchange.requestURI.toString(), body)
             status = result.first
             payload = result.second
-            val bytes = payload.toByteArray(Charsets.UTF_8)
+            val bytes = encode(payload)
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(status, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
@@ -116,6 +119,74 @@ class HttpSyncApiTest {
         val error = assertFailsWith<SyncException> { api.login("alice", "wrong") }
         assertEquals("bad_credentials", error.message)
         assertEquals(401, error.status)
+    }
+
+    @Test fun trailingDocumentCannotAcknowledgeAPartialResponse() = runBlocking {
+        startServer { _, _, _ -> 200 to """{"records":[],"nextSeq":7,"hasMore":false} {"records":[]}""" }
+        val failure = assertFailsWith<SyncException> { HttpSyncApi(baseUrl()).pull(0) }
+        assertEquals(SyncErrorKind.SERVER, failure.kind)
+    }
+
+    @Test fun mixedInvalidPageCannotBeReturnedWithAnAdvancedCursor() = runBlocking {
+        val valid = SyncRecord("progress", "book", 42, payload = JSONObject(), serverSeq = 1).toJson()
+        startServer { _, _, _ -> 200 to """{"records":[$valid,null],"nextSeq":2,"hasMore":false}""" }
+        val error = assertFailsWith<SyncException> { HttpSyncApi(baseUrl()).pull(0) }
+        assertEquals(SyncErrorKind.SERVER, error.kind)
+    }
+
+    @Test fun missingRecordArrayIsNotAnEmptyChangesPage() = runBlocking {
+        startServer { _, _, _ -> 200 to """{"nextSeq":9,"hasMore":false}""" }
+        val error = assertFailsWith<SyncException> { HttpSyncApi(baseUrl()).pull(6) }
+        assertEquals(SyncErrorKind.SERVER, error.kind)
+    }
+
+    @Test fun malformedRecordCannotBecomeAnEmptyPayloadOrBlankIdentifier() = runBlocking {
+        startServer { _, _, _ -> 200 to """{"records":[{"updatedAt":3,"payload":"lost"}],"nextSeq":3}""" }
+        val error = assertFailsWith<SyncException> { HttpSyncApi(baseUrl()).fullState() }
+        assertEquals(SyncErrorKind.SERVER, error.kind)
+    }
+
+    @Test fun malformedPushConflictIsNotDropped() = runBlocking {
+        startServer { _, _, _ -> 200 to """{"applied":[],"conflicts":[false],"nextSeq":5}""" }
+        val record = SyncRecord("progress", "book", 4, payload = JSONObject())
+        val error = assertFailsWith<SyncException> { HttpSyncApi(baseUrl()).push(listOf(record)) }
+        assertEquals(SyncErrorKind.SERVER, error.kind)
+    }
+
+    @Test fun snapshotDoesNotNeedTheChangesPaginationFlag() = runBlocking {
+        startServer { _, _, _ -> 200 to """{"records":[],"nextSeq":3}""" }
+        assertEquals(PullPage(emptyList(), 3, false), HttpSyncApi(baseUrl()).fullState())
+    }
+
+    @Test fun damagedResponseBytesCannotAdvanceTheEngineCursor() = runBlocking {
+        val valid = SyncRecord("progress", "target", 42, payload = JSONObject(), serverSeq = 8).toJson()
+        startServer(encode = { json -> json.toByteArray().apply { this[json.indexOf("target")] = 0xff.toByte() } }) { _, _, _ ->
+            200 to """{"records":[$valid],"nextSeq":8,"hasMore":false}"""
+        }
+        val state = InMemorySyncStateStore().apply { writeCursor(7) }
+        var applied = 0
+        val engine = SyncEngine(HttpSyncApi(baseUrl()), state, { _, _, _ -> error("Unexpected conflict") })
+        val result = runCatching { engine.sync { applied++ } }
+        assertEquals(0, applied)
+        assertEquals(7L, state.readCursor())
+        assertEquals(SyncErrorKind.SERVER, (result.exceptionOrNull() as? SyncException)?.kind)
+    }
+
+    @Test fun invalidPaginationCannotBeRoundedOrDefaulted() = runBlocking {
+        val cases = listOf(
+            """{"records":[],"nextSeq":2.5,"hasMore":false}""",
+            """{"records":[],"nextSeq":-1,"hasMore":false}""",
+            """{"records":[],"nextSeq":2}""",
+            """{"records":[],"nextSeq":2,"hasMore":null}"""
+        )
+        startServer { _, path, _ ->
+            val index = path.substringAfter("since=").substringBefore('&').toInt()
+            200 to cases[index]
+        }
+        for (index in cases.indices) {
+            val error = assertFailsWith<SyncException> { HttpSyncApi(baseUrl()).pull(index.toLong()) }
+            assertEquals(SyncErrorKind.SERVER, error.kind)
+        }
     }
 
     @Test

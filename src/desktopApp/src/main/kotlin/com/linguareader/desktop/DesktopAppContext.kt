@@ -2,6 +2,9 @@ package com.linguareader.desktop
 
 import com.linguareader.shared.app.AppContext
 import com.linguareader.shared.app.PreferencesStore
+import com.linguareader.shared.data.readJsonObjectStrict
+import com.linguareader.shared.data.writeTextAtomically
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -23,46 +26,29 @@ class DesktopAppContext(override val filesDir: File) : AppContext {
 }
 
 /**
- * JSON 文件键值存储。读容错（坏文件按空处理，不抛——与 SharedPreferences 容错一致）；
- * 写走 temp + rename 原子替换，失败降级直写（与 :shared 两个仓库同一套磁盘纪律）。
+ * 按文件串行读改写。不同窗口可能各持有一个 Context，不能把各自缓存的旧值整份写回。
+ * 语法损坏的偏好允许重新设置，读盘 I/O 失败则不得按空设置覆盖。
  */
 class JsonPreferencesStore(private val file: File) : PreferencesStore {
-    private val lock = Any()
-    private var loaded = false
-    private val values = LinkedHashMap<String, String>()
+    private val lock = file.canonicalPath.intern()
 
-    private fun ensureLoaded() {
-        if (loaded) return
-        loaded = true
-        if (!file.isFile) return
-        runCatching {
-            val obj = JSONObject(file.readText())
-            for (key in obj.keys()) values[key] = obj.getString(key)
+    private fun read(): JSONObject {
+        if (!file.isFile) return JSONObject()
+        return try {
+            file.readJsonObjectStrict()
+        } catch (_: JSONException) {
+            JSONObject()
         }
     }
 
     override fun getString(key: String): String? = synchronized(lock) {
-        ensureLoaded()
-        values[key]
+        runCatching { read().opt(key) as? String }.getOrNull()
     }
 
     override fun putString(key: String, value: String) {
         synchronized(lock) {
-            ensureLoaded()
-            values[key] = value
-            writeAtomically()
-        }
-    }
-
-    private fun writeAtomically() {
-        file.parentFile?.mkdirs()
-        val obj = JSONObject()
-        for ((key, value) in values) obj.put(key, value)
-        val temp = File(file.parentFile, file.name + ".tmp")
-        temp.writeText(obj.toString(2))
-        if (!temp.renameTo(file)) {
-            file.writeText(temp.readText())
-            temp.delete()
+            val updated = read().put(key, value)
+            writeTextAtomically(file, updated.toString(2))
         }
     }
 }

@@ -1,11 +1,15 @@
 package com.linguareader.shared.sync
 
+import com.linguareader.shared.data.parseSingleJsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStreamReader
 import java.io.RandomAccessFile
+import java.nio.charset.CharacterCodingException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -87,16 +91,18 @@ class HttpSyncApi(
             .put("baseSeq", 0)
             .put("records", SyncRecord.listToJson(records))
         val json = request("POST", "/api/v1/changes", body)
-        return PushResult(
-            applied = SyncRecord.listFromJson(json.optJSONArray("applied")),
-            conflicts = SyncRecord.listFromJson(json.optJSONArray("conflicts")),
-            nextSeq = json.optLong("nextSeq")
-        )
+        return decodeResponse {
+            PushResult(
+                applied = SyncRecord.listFromJson(json.getJSONArray("applied")),
+                conflicts = SyncRecord.listFromJson(json.getJSONArray("conflicts")),
+                nextSeq = json.syncCounter("nextSeq")
+            )
+        }
     }
 
     override suspend fun fullState(): PullPage {
         val json = request("GET", "/api/v1/state", null)
-        return parsePage(json)
+        return parsePage(json, snapshot = true)
     }
 
     // ---------- 书籍正文（blob）----------
@@ -237,11 +243,22 @@ class HttpSyncApi(
         return BlobStatus(json.optBoolean("complete"), json.optLong("uploaded"))
     }
 
-    private fun parsePage(json: JSONObject): PullPage = PullPage(
-        records = SyncRecord.listFromJson(json.optJSONArray("records")),
-        nextSeq = json.optLong("nextSeq"),
-        hasMore = json.optBoolean("hasMore")
-    )
+    private fun parsePage(json: JSONObject, snapshot: Boolean = false): PullPage = decodeResponse {
+        PullPage(
+            records = SyncRecord.listFromJson(json.getJSONArray("records")),
+            nextSeq = json.syncCounter("nextSeq"),
+            hasMore = if (snapshot && !json.has("hasMore")) false else requireNotNull(json.opt("hasMore") as? Boolean)
+        )
+    }
+
+    // A partial page must never reach applyRemote or advance a persisted cursor.
+    private inline fun <T> decodeResponse(parse: () -> T): T = try {
+        parse()
+    } catch (_: JSONException) {
+        throw SyncException("同步响应格式错误", 200, SyncErrorKind.SERVER)
+    } catch (_: IllegalArgumentException) {
+        throw SyncException("同步响应字段无效", 200, SyncErrorKind.SERVER)
+    }
 
     private suspend fun request(method: String, path: String, body: JSONObject?): JSONObject =
         withContext(Dispatchers.IO) {
@@ -263,7 +280,14 @@ class HttpSyncApi(
                 }
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val text = try {
+                    stream?.let { input ->
+                        InputStreamReader(input, Charsets.UTF_8.newDecoder()).buffered().use { it.readText() }
+                    }.orEmpty()
+                } catch (_: CharacterCodingException) {
+                    if (status !in 200..299) throw SyncException("HTTP $status", status)
+                    throw SyncException("同步响应不是有效的 UTF-8", status, SyncErrorKind.SERVER)
+                }
                 if (status !in 200..299) {
                     val code = runCatching { JSONObject(text).optJSONObject("error")?.optString("code") }.getOrNull()
                     throw SyncException(code ?: "HTTP $status", status)
@@ -273,7 +297,7 @@ class HttpSyncApi(
                 } else {
                     // 200 但响应不是 JSON 属于服务端/协议异常，不能当成「连不上服务器」。
                     try {
-                        JSONObject(text)
+                        parseSingleJsonObject(text)
                     } catch (error: Exception) {
                         throw SyncException(
                             "服务端响应不是 JSON",

@@ -12,6 +12,7 @@ import com.linguareader.shared.data.SavedWord
 import com.linguareader.shared.data.VocabularyRepository
 import com.linguareader.shared.data.WordLookup
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -218,6 +219,126 @@ class ScopedDeletionProtocolTest {
         val file = File(d.root, "sync/state-v2.json").apply { parentFile.mkdirs(); writeText("{broken") }
         assertThrows(Exception::class.java) { runBlocking { d.deletion().delete(book, d.owners()) } }
         assertEquals("{broken", file.readText()); assertTrue(File(book.extractedDir).isDirectory)
+    }
+
+    @Test fun malformedUtf8InOutboxCannotBeRewrittenByCursorUpdate() {
+        val dir = temporary.newFolder()
+        val state = FileSyncStateStore(dir)
+        state.enqueue(listOf(SyncRecord("progress", "target", 1, payload = JSONObject())))
+        val file = File(dir, "state-v2.json")
+        val json = file.readText()
+        val broken = json.toByteArray().apply { this[json.indexOf("target")] = 0xff.toByte() }
+        file.writeBytes(broken)
+        assertThrows(IOException::class.java) { state.writeCursor(1) }
+        assertArrayEquals(broken, file.readBytes())
+    }
+
+    @Test fun invalidBundleFieldsCannotBeNormalizedByAnUnrelatedCursorWrite() {
+        val dir = temporary.newFolder()
+        val state = FileSyncStateStore(dir)
+        state.enqueue(listOf(SyncRecord("progress", "book", 12, payload = JSONObject())))
+        val file = File(dir, "state-v2.json")
+        val original = file.readText()
+        val corruptions = listOf<(JSONObject) -> Unit>(
+            { it.put("version", 1.5) },
+            { it.put("intents", JSONObject().put("book/1", 21.75)) },
+            { it.put("intents", "lost") },
+            { it.put("needsProgressBackfill", 5) },
+            { it.getJSONObject("synced").put("progress/book", -1) },
+            { it.getJSONArray("outbox").apply { put(getJSONObject(0)) } }
+        )
+        for ((index, corrupt) in corruptions.withIndex()) {
+            val bytes = JSONObject(original).apply(corrupt).toString().toByteArray()
+            file.writeBytes(bytes)
+            assertThrows("corruption $index", Exception::class.java) { state.writeCursor(4) }
+            assertArrayEquals(bytes, file.readBytes())
+        }
+    }
+
+    @Test fun trailingDocumentCannotBeDiscardedOnCursorCommit() {
+        val dir = temporary.newFolder()
+        val state = FileSyncStateStore(dir)
+        state.writeCursor(3)
+        val file = File(dir, "state-v2.json")
+        file.appendText("\n" + file.readText())
+        val original = file.readBytes()
+        assertThrows(java.io.IOException::class.java) { state.writeCursor(4) }
+        assertArrayEquals(original, file.readBytes())
+    }
+
+    @Test fun invalidLegacyCountersCannotBeMigratedToAnAuthoritativeBundle() {
+        for ((name, content) in listOf("cursor" to """{"cursor":3.5}""", "synced" to """{"progress/book":-1}""")) {
+            val dir = temporary.newFolder()
+            val file = File(dir, "$name.json").apply { writeText(content) }
+            assertThrows(Exception::class.java) { FileSyncStateStore(dir).writeCursor(5) }
+            assertFalse(File(dir, "state-v2.json").exists())
+            assertEquals(content, file.readText())
+        }
+    }
+
+    @Test fun invalidLastFactDoesNotPartiallyDeletePendingEdits() {
+        val fact = DeletionFacts.create("progress", "a", "a", 1, 40)
+        val live = SyncRecord("progress", "a", 20, payload = JSONObject())
+        for (state in listOf(InMemorySyncStateStore(), FileSyncStateStore(temporary.newFolder()))) {
+            state.enqueue(listOf(live))
+            assertThrows(IllegalArgumentException::class.java) {
+                state.enqueue(listOf(fact, fact.copy(id = "wrong")))
+            }
+            assertTrue(state.readDeletionFacts().isEmpty())
+            assertEquals(listOf("progress/a"), state.readOutbox().map { it.key })
+            assertThrows(IllegalArgumentException::class.java) {
+                state.writeOutbox(listOf(fact.copy(id = "wrong")))
+            }
+            assertEquals(listOf("progress/a"), state.readOutbox().map { it.key })
+        }
+    }
+
+    @Test fun deletionIdentityMatchesPythonServerForNonAsciiNames() {
+        // sync-server/server.py deletion_id("vocabulary", "café", "书架")
+        val fact = DeletionFacts.create("vocabulary", "café", "书架", 5, 70)
+        assertEquals("ea154127db29ee9c7f5ad349ccfa8127786edf557baec30df3b93c8508a78b18", fact.id)
+        DeletionFacts.validate(fact)
+    }
+
+    @Test fun wholeBookFlagHasToBeBooleanBeforeItCanPruneOtherWords() {
+        val pending = SyncRecord("vocabulary", "existing", 30, payload = JSONObject().put("bookId", "a"))
+        val fact = DeletionFacts.create("vocabulary", "*", "a", 1, 50, bookWide = true)
+        fact.payload.put("bookWide", "true")
+        assertFalse(DeletionFacts.blocks(fact, pending))
+        for (state in listOf(InMemorySyncStateStore(), FileSyncStateStore(temporary.newFolder()))) {
+            state.enqueue(listOf(pending))
+            assertThrows(IllegalArgumentException::class.java) { state.retainDeletionFacts(listOf(fact)) }
+            assertEquals("existing", state.readOutbox().single().id)
+            assertTrue(state.readDeletionFacts().isEmpty())
+        }
+    }
+
+    @Test fun omittedLegacyWholeBookFlagStillOnlyCoversOneWord() {
+        val fact = DeletionFacts.create("vocabulary", "existing", "a", 1, 50)
+        fact.payload.remove("bookWide")
+        val state = FileSyncStateStore(temporary.newFolder())
+        state.enqueue(listOf("existing", "other").map {
+            SyncRecord("vocabulary", it, 30, payload = JSONObject().put("bookId", "a"))
+        })
+        state.retainDeletionFacts(listOf(fact))
+        assertEquals("other", state.readOutbox().single().id)
+    }
+
+    @Test fun mixedDeletionBatchKeepsNewerEditsOtherBooksAndNewestFactOnReplay() {
+        fun word(id: String, book: String, version: Long) =
+            SyncRecord("vocabulary", id, version, payload = JSONObject().put("bookId", book))
+        val fact = DeletionFacts.create("vocabulary", "*", "a", 1, 40, bookWide = true)
+        val earlier = DeletionFacts.create("vocabulary", "*", "a", 1, 25, bookWide = true)
+        val batch = listOf(word("old", "a", 40), word("other", "b", 20), fact,
+            word("new", "a", 41), earlier, word("late", "a", 39))
+        for (state in listOf(InMemorySyncStateStore(), FileSyncStateStore(temporary.newFolder()))) {
+            state.enqueue(listOf(word("prior", "a", 30)))
+            state.enqueue(batch)
+            state.enqueue(batch.reversed())
+            assertEquals(40L, state.readDeletionFacts().single().updatedAt)
+            assertEquals(mapOf(fact.key to 40L, "vocabulary/other" to 20L, "vocabulary/new" to 41L),
+                state.readOutbox().associate { it.key to it.updatedAt })
+        }
     }
 
     @Test fun legacyServerDoesNotReceiveDeleteAndDurableRetryIsKept() = runBlocking {

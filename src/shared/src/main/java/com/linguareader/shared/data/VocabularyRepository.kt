@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 
 data class VocabularySurfaceFormsUpdate(val savedWords: List<SavedWord>, val changed: Boolean)
@@ -24,23 +25,24 @@ class VocabularyRepository(
     private val mutex = profiles.vocabularyLock
 
     suspend fun load(): List<SavedWord> = withContext(Dispatchers.IO) {
-        mutex.withLock { read() }
+        // Display can fall back to an empty list. Never use that fallback to build a replacement.
+        mutex.withLock { runCatching { sorted(readStrict()) }.getOrElse { emptyList() } }
     }
 
-    internal suspend fun loadForSync(): List<SavedWord> = withContext(Dispatchers.IO) { mutex.withLock { readForDeletion() } }
+    internal suspend fun loadForSync(): List<SavedWord> = withContext(Dispatchers.IO) { mutex.withLock { readStrict() } }
 
-    /** Version/owner predicate and write use one path-wide critical section. */
-    internal suspend fun updateFromSync(id: String, transform: (SavedWord?) -> SavedWord?) = withContext(Dispatchers.IO) {
+    /** Read the latest cards once and commit a whole sync page under the path-wide lock. */
+    internal suspend fun updateFromSync(transform: (List<SavedWord>) -> List<SavedWord>) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val current = readForDeletion(); val old = current.firstOrNull { it.id == id }; val next = transform(old)
-            if (old == next) return@withLock
-            writeForDeletion(current.filterNot { it.id == id } + listOfNotNull(next))
+            val current = readStrict()
+            val updated = transform(current)
+            if (updated != current) write(updated)
         }
     }
 
     /** Destructive confirmation must not mistake an unreadable vocabulary file for zero words. */
     suspend fun countForBook(bookId: String): Int = withContext(Dispatchers.IO) {
-        mutex.withLock { readForDeletion().count { it.bookId == bookId } }
+        mutex.withLock { readStrict().count { it.bookId == bookId } }
     }
 
     suspend fun save(
@@ -63,7 +65,7 @@ class VocabularyRepository(
     ): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock {
             profiles.requireActiveBook(book)
-            val current = read()
+            val current = readStrict()
             val headword = entry.matchedPhrase ?: entry.headword
             val id = headword.lowercase(Locale.ROOT)
             val now = System.currentTimeMillis()
@@ -113,7 +115,7 @@ class VocabularyRepository(
     suspend fun rememberSurfaceForms(entries: List<ContextualDictionaryEntry>): VocabularySurfaceFormsUpdate =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val current = read()
+                val current = readStrict()
                 val byId = entries.filter { (it.matchedPhrase ?: it.headword).isNotBlank() }
                     .groupBy { (it.matchedPhrase ?: it.headword).lowercase(Locale.ROOT) }
                 var changed = false
@@ -169,10 +171,10 @@ class VocabularyRepository(
 
     suspend fun removeByBook(bookId: String, through: Long = Long.MAX_VALUE): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val current = readForDeletion()
+            val current = readStrict()
             if (bookId.isBlank()) return@withLock sorted(current)
             val remaining = current.filterNot { it.bookId == bookId && maxOf(it.updatedAt, it.addedAt) <= through }
-            if (remaining.size != current.size) writeForDeletion(remaining)
+            if (remaining.size != current.size) write(remaining)
             sorted(remaining)
         }
     }
@@ -183,7 +185,7 @@ class VocabularyRepository(
      */
     suspend fun upsert(word: SavedWord): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val updated = read().filterNot { it.id == word.id } + word
+            val updated = readStrict().filterNot { it.id == word.id } + word
             write(updated)
             sorted(updated)
         }
@@ -191,7 +193,7 @@ class VocabularyRepository(
 
     suspend fun remove(id: String, expected: SavedWord? = null): List<SavedWord> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val current = readForDeletion()
+            val current = readStrict()
             val word = current.firstOrNull { it.id == id } ?: return@withLock sorted(current)
             check(expected == null || expected == word) { "Vocabulary card changed before removal" }
             val state = profiles.activeState()
@@ -200,8 +202,7 @@ class VocabularyRepository(
             val pending = state.readOutbox().firstOrNull { it.key == record.key && DeletionFacts.bookId(it) == bookId }
             val version = maxOf(record.updatedAt, pending?.updatedAt ?: 0L)
             val updated = current.filterNot { it.id == id }
-            val temp = File(vocabularyFile.parentFile, vocabularyFile.name + ".tmp")
-            writeForDeletion(updated, temp) {
+            write(updated) {
                 if (!DeletionFacts.blocked(record.copy(updatedAt = version), state.readDeletionFacts())) {
                     val cutoff = maxOf(System.currentTimeMillis(), version)
                     val deletion = DeletionFacts.create(SyncCollections.VOCABULARY, id, bookId, 0L, cutoff)
@@ -218,7 +219,9 @@ class VocabularyRepository(
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val now = System.currentTimeMillis()
-                val updated = read().map {
+                val current = readStrict()
+                check(current.any { it.id == id }) { "Vocabulary card no longer exists" }
+                val updated = current.map {
                     if (it.id == id) ReviewScheduler.reviewed(it, remembered, now, pace)
                         .copy(updatedAt = nextVersion(now, maxOf(it.updatedAt, it.addedAt))) else it
                 }
@@ -232,25 +235,17 @@ class VocabularyRepository(
         return maxOf(now, previous + 1)
     }
 
-    private fun read(): List<SavedWord> {
+    private fun readStrict(): List<SavedWord> {
         if (!vocabularyFile.exists()) return emptyList()
-        return runCatching {
-            val array = JSONArray(vocabularyFile.readText())
-            (0 until array.length()).map { SavedWord.fromJson(array.getJSONObject(it)) }
-        }.getOrElse { emptyList() }
-    }
-
-    private fun readForDeletion(): List<SavedWord> {
-        if (!vocabularyFile.exists()) return emptyList()
-        val array = JSONArray(vocabularyFile.readText())
+        val array = vocabularyFile.readJsonArrayStrict()
         return (0 until array.length()).map { SavedWord.fromJson(array.getJSONObject(it)) }
     }
 
-    private fun writeForDeletion(
+    private fun write(
         words: List<SavedWord>,
-        temp: File = File.createTempFile("vocabulary-deletion-", ".tmp", vocabularyFile.parentFile),
         beforeReplace: () -> Unit = {}
     ) {
+        val temp = newTemporaryFile()
         try {
             temp.writeText(JSONArray().apply { words.forEach { put(it.toJson()) } }.toString())
             beforeReplace()
@@ -260,13 +255,13 @@ class VocabularyRepository(
         }
     }
 
-    private fun write(words: List<SavedWord>) {
-        val temp = File(vocabularyFile.parentFile, "${vocabularyFile.name}.tmp")
-        temp.writeText(JSONArray().apply { words.forEach { put(it.toJson()) } }.toString())
-        if (!temp.renameTo(vocabularyFile)) {
-            vocabularyFile.writeText(temp.readText())
-            temp.delete()
-        }
+    private fun newTemporaryFile(): File {
+        val target = vocabularyFile
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        if (temp.createNewFile()) return temp
+        // Never truncate a leftover file. A directory in the staging slot is a storage error.
+        if (!temp.isFile) throw IOException("Cannot create vocabulary staging file")
+        return File.createTempFile("vocabulary-", ".tmp", target.parentFile)
     }
 
     private fun sorted(words: List<SavedWord>): List<SavedWord> =
@@ -275,7 +270,7 @@ class VocabularyRepository(
     companion object {
         private val SURFACE_WHITESPACE = Regex("\\s+")
         /** 每个词最多累积多少个表面形，避免高亮词表无限膨胀。 */
-        private const val MAX_SURFACE_FORMS = 8
+        internal const val MAX_SURFACE_FORMS = 8
 
         fun csv(words: List<SavedWord>): String = buildString {
             appendLine("word,phonetic,meaning,ai_meaning,ai_source,ai_explanation,sentence,book,chapter,review_count,next_review_at")

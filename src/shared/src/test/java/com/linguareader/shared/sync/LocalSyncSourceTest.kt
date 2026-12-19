@@ -7,6 +7,7 @@ import com.linguareader.shared.data.Chapter
 import com.linguareader.shared.data.LibraryRepository
 import com.linguareader.shared.data.SavedWord
 import com.linguareader.shared.data.VocabularyRepository
+import com.linguareader.shared.data.replaceFileAtomically
 import com.linguareader.shared.importer.TextImporter
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -124,6 +125,49 @@ class LocalSyncSourceTest {
                 chapterTitle = "One", addedAt = 50L, reviewLevel = level, updatedAt = updatedAt
             )
         )
+    }
+
+    @Test
+    fun aPageOfWordsCommitsOnceAndReplayingItDoesNotRewriteTheFile() = runBlocking {
+        val device = device(FakeServerApi())
+        val home = tempRoots.single()
+        var commits = 0
+        val repository = VocabularyRepository(TestAppContext(home)) { temp, target ->
+            replaceFileAtomically(temp, target)
+            commits++
+        }
+        var reads = 0
+        val state = object : SyncStateStore by InMemorySyncStateStore() {
+            override fun readDeletionFacts(): List<SyncRecord> {
+                reads++
+                return emptyList()
+            }
+        }
+        val source = LocalSyncSource(device.library, repository, state)
+        val page = (1..48).map { n ->
+            SyncPayloadCodec.savedWordRecord(SavedWord("item$n", "item$n", "", "meaning",
+                sentence = "", bookId = "book", bookTitle = "", chapterTitle = "", addedAt = 1, updatedAt = 100))
+        }
+        source.apply(page)
+        source.apply(page)
+        assertEquals(page.map { it.id }.toSet(), repository.load().map { it.id }.toSet())
+        println("48 words plus replay: commits=$commits factReads=$reads")
+        assertEquals(1, commits, "one atomic replacement for all changed cards")
+        assertTrue(reads <= 4, "deletion facts should be read per batch, not per card: $reads")
+    }
+
+    @Test
+    fun malformedLaterRecordDoesNotCommitOnlyPartOfTheVocabularyPage() = runBlocking {
+        val device = device(FakeServerApi())
+        seedWord(device, "original", 2, 100)
+        val original = device.vocabulary.load().single()
+        val good = SyncPayloadCodec.savedWordRecord(original.copy(meaning = "new", updatedAt = 200))
+        val broken = good.copy(id = "broken", payload = JSONObject())
+        val source = LocalSyncSource(device.library, device.vocabulary)
+        assertFailsWith<org.json.JSONException> { source.apply(listOf(good, broken)) }
+        assertEquals(listOf(original), device.vocabulary.load())
+        source.apply(listOf(good))
+        assertEquals("new", device.vocabulary.load().single().meaning)
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.linguareader.shared.sync
 
 import com.linguareader.shared.data.BookDeletionPaths
+import com.linguareader.shared.data.readJsonObjectStrict
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -41,8 +42,12 @@ private class State(
     var scopedDeletionBootstrap: String? = null
 ) {
     fun retain(records: List<SyncRecord>) {
-        records.forEach { r -> DeletionFacts.validate(r); facts[r.key] = facts[r.key]?.let { DeletionFacts.newer(it, r) } ?: r }
-        outbox.entries.removeAll { DeletionFacts.blocked(it.value, facts.values.toList()) }
+        if (records.isEmpty()) return
+        // Validate the entire batch before editing the in-memory store or pruning pending work.
+        records.forEach(DeletionFacts::validate)
+        records.forEach { r -> facts[r.key] = facts[r.key]?.let { DeletionFacts.newer(it, r) } ?: r }
+        val retained = facts.values.toList()
+        outbox.values.removeAll { !DeletionFacts.isFact(it) && DeletionFacts.blocked(it, retained) }
         missingProgress.values.removeAll { DeletionFacts.blocked(it, records) }
     }
     fun rememberMissingProgress(records: List<SyncRecord>) {
@@ -61,10 +66,18 @@ private class State(
     }
     fun pendingProgress(bookId: String): SyncRecord? =
         missingProgress[bookId]?.takeUnless { DeletionFacts.blocked(it, facts.values.toList()) }
-    fun add(records: List<SyncRecord>) {
+    fun add(records: List<SyncRecord>, replace: Boolean = false) {
+        retain(records.filter(DeletionFacts::isFact))
+        if (replace) outbox.clear()
+        enqueueRetained(records)
+    }
+    private fun enqueueRetained(records: List<SyncRecord>) {
+        val retained = facts.values.toList()
         for (r in records) {
-            val effective = if (DeletionFacts.isFact(r)) { retain(listOf(r)); facts.getValue(r.key) } else r
-            if (DeletionFacts.blocked(effective, facts.values.toList())) continue
+            val effective = if (DeletionFacts.isFact(r)) facts.getValue(r.key) else {
+                if (DeletionFacts.blocked(r, retained)) continue
+                r
+            }
             outbox[effective.key] = outbox[effective.key]?.let { DeletionFacts.newer(it, effective) } ?: effective
         }
     }
@@ -72,7 +85,7 @@ private class State(
         retain(records)
         records.forEach { r -> val k = r.payload.getString("bookId") + "/" + r.payload.optLong("bookAddedAt")
             intents[k] = maxOf(intents[k] ?: 0L, r.updatedAt) }
-        add(records)
+        enqueueRetained(records)
     }
     fun json(): JSONObject = JSONObject().put("version", 1).put("cursor", cursor)
         .put("outbox", SyncRecord.listToJson(outbox.values.toList()))
@@ -91,43 +104,45 @@ class FileSyncStateStore(
 ) : SyncStateStore {
     private val file = File(dir, "state-v2.json")
     private val lock = locks.computeIfAbsent(file.canonicalPath) { Any() }
-    private fun records(json: JSONObject, key: String): List<SyncRecord> {
-        val array = json.getJSONArray(key)
-        return (0 until array.length()).map { index ->
-            val item = array.getJSONObject(index)
-            item.getString("collection"); item.getString("id"); item.getLong("updatedAt"); item.getLong("deletedAt"); item.getJSONObject("payload")
-            SyncRecord.fromJson(item).also { r ->
-            require(r.collection.isNotBlank() && r.id.isNotBlank() && r.updatedAt >= 0 && r.deletedAt >= 0)
-        } }
-    }
+    private fun records(json: JSONObject, key: String): List<SyncRecord> =
+        SyncRecord.listFromJson(json.getJSONArray(key))
     private fun read(): State {
         if (!file.exists()) {
             val s = State()
-            s.cursor = legacy("cursor.json")?.getLong("cursor") ?: 0L
+            s.cursor = legacy("cursor.json")?.syncCounter("cursor") ?: 0L
             legacy("outbox.json")?.let { j -> records(j, "records").forEach { s.outbox[it.key] = it } }
-            legacy("synced.json")?.let { j -> for (k in j.keys()) s.synced[k] = j.getLong(k) }
+            legacy("synced.json")?.let { j -> for (k in j.keys()) s.synced[k] = j.syncCounter(k) }
             s.needsProgressBackfill = s.cursor > 0
             return s
         }
-        val json = JSONObject(file.readText()); require(json.getInt("version") == 1)
-        val s = State(json.getLong("cursor"))
-        records(json, "outbox").forEach { s.outbox[it.key] = it }
-        val marks = json.getJSONObject("synced"); for (k in marks.keys()) s.synced[k] = marks.getLong(k)
-        s.retain(records(json, "deletions"))
+        val json = file.readJsonObjectStrict()
+        require(json.syncCounter("version") == 1L)
+        val s = State(json.syncCounter("cursor"))
+        records(json, "outbox").forEach { require(s.outbox.put(it.key, it) == null) }
+        val marks = json.getJSONObject("synced")
+        for (k in marks.keys()) s.synced[k] = marks.syncCounter(k)
+        val deletions = records(json, "deletions")
+        s.retain(deletions)
+        require(s.facts.size == deletions.size)
         if (json.has("missingProgress")) {
             for (record in records(json, "missingProgress")) {
                 require(record.collection == SyncCollections.PROGRESS)
-                s.missingProgress[record.id] = record
+                require(s.missingProgress.put(record.id, record) == null)
             }
         }
-        s.needsProgressBackfill = json.optBoolean("needsProgressBackfill", !json.has("missingProgress") && s.cursor > 0)
-        json.optJSONObject("intents")?.let { j -> for (k in j.keys()) s.intents[k] = j.getLong(k) }
+        s.needsProgressBackfill = if (json.has("needsProgressBackfill")) {
+            requireNotNull(json.opt("needsProgressBackfill") as? Boolean)
+        } else !json.has("missingProgress") && s.cursor > 0
+        if (json.has("intents")) {
+            val intents = json.getJSONObject("intents")
+            for (k in intents.keys()) s.intents[k] = intents.syncCounter(k)
+        }
         val bootstrap = json.opt("scopedDeletionBootstrap")
         require(bootstrap == null || bootstrap === JSONObject.NULL || bootstrap is String && bootstrap.matches(Regex("[a-f0-9]{64}")))
         s.scopedDeletionBootstrap = bootstrap as? String
         return s
     }
-    private fun legacy(name: String): JSONObject? = File(dir, name).let { if (!it.exists()) null else JSONObject(it.readText()) }
+    private fun legacy(name: String): JSONObject? = File(dir, name).takeIf { it.exists() }?.readJsonObjectStrict()
     private fun <T> access(write: Boolean = false, block: (State) -> T): T = synchronized(lock) {
         val state = read(); val answer = block(state)
         if (write) {
@@ -143,7 +158,7 @@ class FileSyncStateStore(
     override fun readCursor(): Long = access { it.cursor }
     override fun writeCursor(seq: Long) { access(true) { it.cursor = maxOf(it.cursor, seq) } }
     override fun readOutbox(): List<SyncRecord> = access { it.outbox.values.toList() }
-    override fun writeOutbox(records: List<SyncRecord>) { access(true) { it.outbox.clear(); it.add(records) } }
+    override fun writeOutbox(records: List<SyncRecord>) { access(true) { it.add(records, replace = true) } }
     override fun readSynced(): Map<String, Long> = access { it.synced.toMap() }
     override fun writeSynced(marks: Map<String, Long>) { access(true) { it.synced.clear(); it.synced.putAll(marks) } }
     override fun readDeletionFacts(): List<SyncRecord> = access { it.facts.values.toList() }
@@ -179,7 +194,7 @@ class InMemorySyncStateStore : SyncStateStore {
     @Synchronized override fun readCursor(): Long = state.cursor
     @Synchronized override fun writeCursor(seq: Long) { state.cursor = maxOf(state.cursor, seq) }
     @Synchronized override fun readOutbox(): List<SyncRecord> = state.outbox.values.toList()
-    @Synchronized override fun writeOutbox(records: List<SyncRecord>) { state.outbox.clear(); state.add(records) }
+    @Synchronized override fun writeOutbox(records: List<SyncRecord>) { state.add(records, replace = true) }
     @Synchronized override fun readSynced(): Map<String, Long> = state.synced.toMap()
     @Synchronized override fun writeSynced(marks: Map<String, Long>) { state.synced.clear(); state.synced.putAll(marks) }
     @Synchronized override fun readDeletionFacts(): List<SyncRecord> = state.facts.values.toList()

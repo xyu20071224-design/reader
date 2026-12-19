@@ -44,8 +44,13 @@ class SyncEngine(
         val backfillProgress = state.needsProgressBackfill()
         var cursor = if (backfillProgress) 0L else previousCursor
         var downloaded = 0
+        var pages = 0
         do {
             val page = api.pull(cursor)
+            // As in deletion bootstrap, reject an invalid page before applying any effects.
+            if (++pages > 10000 || page.nextSeq < cursor || page.hasMore && page.nextSeq == cursor) {
+                throw SyncException("Invalid sync pagination", 0, SyncErrorKind.SERVER)
+            }
             // Older clients advanced past progress for books they hadn't imported. Replay
             // only those historical positions, plus every ordinary change after the old cursor.
             val records = if (backfillProgress) page.records.filter {

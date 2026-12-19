@@ -2,6 +2,7 @@ package com.linguareader.shared.sync
 
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.SavedWord
+import com.linguareader.shared.data.VocabularyRepository
 import java.util.Locale
 
 /** 版本戳相等时的取舍。默认保守保留本地：幂等、可重复执行，不会因同步把本机状态改掉。 */
@@ -82,30 +83,37 @@ object ConflictResolver {
      * - 词头/音标/释义/AI 解释/例句/书名章节等**文本与出处字段**：取 SavedWord.updatedAt 较晚的一方；
      * - reviewLevel / reviewCount / nextReviewAt：取较大值（复习进度单调）；
      * - addedAt：取较早的非零值（首次收藏时间不因同步后移）；
-     * - surfaceForms：并集（先本地后远端顺序稳定、按小写去重）。
+     * - surfaceForms：按小写去重。保留较新一端的词形，最多 8 个。
      */
     fun mergeSavedWord(
         local: SavedWord,
         remote: SavedWord,
         tieBreak: TieBreak = TieBreak.KEEP_LOCAL
     ): SavedWord {
+        val localVersion = SyncPayloadCodec.versionOf(local)
+        val remoteVersion = SyncPayloadCodec.versionOf(remote)
         val remoteWins = when {
-            remote.updatedAt > local.updatedAt -> true
-            local.updatedAt > remote.updatedAt -> false
+            remoteVersion > localVersion -> true
+            localVersion > remoteVersion -> false
             else -> tieBreak == TieBreak.KEEP_REMOTE
         }
         val textSource = if (remoteWins) remote else local
-        val forms = (local.surfaceForms + remote.surfaceForms)
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinctBy { it.lowercase(Locale.ROOT) }
+        val older = if (remoteWins) local else remote
+        // Keep the first spelling, but position repeated forms where the newer device put
+        // them. Replaying an older subset must not reorder a full card or evict a new form.
+        val forms = linkedMapOf<String, String>()
+        for (raw in older.surfaceForms + textSource.surfaceForms) {
+            val form = raw.trim()
+            if (form.isEmpty()) continue
+            val key = form.lowercase(Locale.ROOT)
+            forms[key] = forms.remove(key) ?: form
+        }
         return textSource.copy(
             addedAt = earliestNonZero(local.addedAt, remote.addedAt),
             reviewLevel = maxOf(local.reviewLevel, remote.reviewLevel),
             reviewCount = maxOf(local.reviewCount, remote.reviewCount),
             nextReviewAt = maxOf(local.nextReviewAt, remote.nextReviewAt),
-            surfaceForms = forms,
-            updatedAt = maxOf(local.updatedAt, remote.updatedAt)
+            surfaceForms = forms.values.toList().takeLast(VocabularyRepository.MAX_SURFACE_FORMS)
         )
     }
 

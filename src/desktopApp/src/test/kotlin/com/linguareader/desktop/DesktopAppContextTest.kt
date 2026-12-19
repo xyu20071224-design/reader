@@ -18,6 +18,24 @@ class DesktopAppContextTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
+    @Test fun trailingDocumentCannotBeOverwrittenAsAnEmptyPreferenceFile() {
+        val original = """{"a":"first"} {"b":"second"}"""
+        val file = tmp.newFile("two.json").apply { writeText(original) }
+        val store = JsonPreferencesStore(file)
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { store.putString("c", "third") }
+        assertEquals(original, file.readText())
+    }
+
+    @Test fun invalidUtf8InPreferencesDoesNotGetRewrittenOnSave() {
+        val bytes = """{"a":"X"}""".toByteArray().apply { this[6] = 0xff.toByte() }
+        val file = tmp.newFile("invalid.json").apply { writeBytes(bytes) }
+        val prefs = JsonPreferencesStore(file)
+        val failure = runCatching { prefs.putString("b", "fixture") }.exceptionOrNull()
+        org.junit.Assert.assertArrayEquals(bytes, file.readBytes())
+        assertTrue(failure is java.io.IOException)
+        assertNull(prefs.getString("a"))
+    }
+
     @Test
     fun prefsRoundTripAndPersistenceAcrossInstances() {
         val filesDir = tmp.newFolder("home")
@@ -48,6 +66,49 @@ class DesktopAppContextTest {
         // 坏文件之后仍可正常写入并持久。
         store.putString("recovered", "yes")
         assertEquals("yes", DesktopAppContext(filesDir).prefs("broken").getString("recovered"))
+    }
+
+    @Test
+    fun interleavedWritesFromOpenContextsKeepBothKeysAndRefreshReads() {
+        val home = tmp.newFolder("interleaved")
+        val left = DesktopAppContext(home).prefs("reader")
+        val right = DesktopAppContext(home).prefs("reader")
+        assertNull(left.getString("font"))
+        assertNull(right.getString("theme"))
+        left.putString("font", "serif")
+        right.putString("theme", "night")
+        val reopened = DesktopAppContext(home).prefs("reader")
+        assertEquals("serif", reopened.getString("font"))
+        assertEquals("night", reopened.getString("theme"))
+        assertEquals("night", left.getString("theme"))
+        assertEquals("serif", right.getString("font"))
+    }
+
+    @Test
+    fun failedWriteDoesNotPublishOrPersistTheFailedValueOnRetry() {
+        val home = tmp.newFolder("failed")
+        val target = File(home, "prefs/reader.json")
+        val prefs = DesktopAppContext(home).prefs("reader")
+        assertTrue(target.mkdirs())
+        try {
+            org.junit.Assert.assertThrows(java.io.IOException::class.java) { prefs.putString("font", "failed") }
+            assertNull(prefs.getString("font"))
+        } finally {
+            assertTrue(target.delete())
+        }
+        prefs.putString("theme", "night")
+        val reopened = DesktopAppContext(home).prefs("reader")
+        assertNull(reopened.getString("font"))
+        assertEquals("night", reopened.getString("theme"))
+    }
+
+    @Test
+    fun preexistingTemporaryFileIsNotOverwritten() {
+        val home = tmp.newFolder("unrelated")
+        val prior = File(home, "prefs/reader.json.tmp").apply { parentFile.mkdirs(); writeText("untouched") }
+        DesktopAppContext(home).prefs("reader").putString("font", "serif")
+        assertEquals("untouched", prior.readText())
+        assertEquals("serif", DesktopAppContext(home).prefs("reader").getString("font"))
     }
 
     @Test

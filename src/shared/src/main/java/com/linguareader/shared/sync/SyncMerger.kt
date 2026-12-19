@@ -25,8 +25,11 @@ object SyncMerger {
         }
     }
 
-    private fun stamp(local: SyncRecord, remote: SyncRecord, now: Long): Long =
-        maxOf(local.updatedAt, remote.updatedAt, now) + 1
+    private fun stamp(local: SyncRecord, remote: SyncRecord, now: Long): Long {
+        val latest = maxOf(local.updatedAt, remote.updatedAt, now)
+        check(latest < Long.MAX_VALUE) { "Sync version exhausted" }
+        return latest + 1
+    }
 
     private fun lastWriteWins(local: SyncRecord, remote: SyncRecord, now: Long): SyncRecord {
         val winner = if (remote.updatedAt > local.updatedAt) remote else local
@@ -39,20 +42,14 @@ object SyncMerger {
     }
 
     private fun mergeVocabulary(local: SyncRecord, remote: SyncRecord, now: Long): SyncRecord {
-        val localWord = runCatching { SyncPayloadCodec.savedWordFrom(local) }.getOrNull()
-        val remoteWord = runCatching { SyncPayloadCodec.savedWordFrom(remote) }.getOrNull()
+        val localWord = runCatching { SyncPayloadCodec.syncedWord(local) }.getOrNull()
+        val remoteWord = runCatching { SyncPayloadCodec.syncedWord(remote) }.getOrNull()
         if (localWord == null || remoteWord == null) return lastWriteWins(local, remote, now)
         val merged = ConflictResolver.mergeSavedWord(localWord, remoteWord,
             if (local.updatedAt == remote.updatedAt) TieBreak.KEEP_REMOTE else TieBreak.KEEP_LOCAL)
-        val payload = merged.toJson()
-        if (payload.toString() == remote.payload.toString()) return remote
-        if (payload.toString() == local.payload.toString() && local.updatedAt > remote.updatedAt) return local
-        return SyncRecord(
-            collection = SyncCollections.VOCABULARY,
-            id = local.id,
-            updatedAt = stamp(local, remote, now),
-            payload = payload
-        )
+        if (merged == remoteWord) return remote
+        if (merged == localWord && local.updatedAt > remote.updatedAt) return local
+        return SyncPayloadCodec.savedWordRecord(merged.copy(updatedAt = stamp(local, remote, now)))
     }
 
     private fun mergeGlossary(local: SyncRecord, remote: SyncRecord, now: Long): SyncRecord {

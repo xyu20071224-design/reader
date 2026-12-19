@@ -1,7 +1,11 @@
 package com.linguareader.shared.sync
 
+import com.linguareader.shared.data.replaceFileAtomically
+import com.linguareader.shared.data.readJsonObjectStrict
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 /**
  * 令牌/凭据存储接缝。**任何实现都不得把明文写进日志或普通偏好**。
@@ -35,9 +39,11 @@ class InMemorySecretStore : SecretStore {
  * 只应在系统 CLI 不可用时降级使用，并在设置页明确告知用户。
  */
 class FileSecretStore(private val file: File) : SecretStore {
-    private val lock = Any()
+    private val lock = file.canonicalPath.intern()
 
-    override fun get(key: String): String? = synchronized(lock) { read()[key] }
+    override fun get(key: String): String? = synchronized(lock) {
+        try { read()[key] } catch (_: IOException) { null }
+    }
 
     override fun put(key: String, value: String) {
         synchronized(lock) {
@@ -50,34 +56,45 @@ class FileSecretStore(private val file: File) : SecretStore {
     override fun remove(key: String) {
         synchronized(lock) {
             val map = read()
-            map.remove(key)
-            write(map)
+            if (map.remove(key) != null) write(map)
         }
     }
 
     private fun read(): MutableMap<String, String> {
-        if (!file.isFile) return LinkedHashMap()
-        val json = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return LinkedHashMap()
+        if (!file.exists()) return LinkedHashMap()
+        val json = try {
+            file.readJsonObjectStrict()
+        } catch (_: JSONException) {
+            // Parser exceptions can contain the input. Never forward them to the UI or logs.
+            throw IOException("Cannot read local account storage")
+        }
         val map = LinkedHashMap<String, String>()
         for (key in json.keys()) map[key] = json.optString(key)
         return map
     }
 
     private fun write(map: Map<String, String>) {
-        file.parentFile?.mkdirs()
+        val parent = file.absoluteFile.parentFile ?: throw IOException("Missing account storage directory")
+        if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+            throw IOException("Cannot create account storage directory")
+        }
         val json = JSONObject()
         for ((key, value) in map) json.put(key, value)
-        val temp = File(file.parentFile, file.name + ".tmp")
-        temp.writeText(json.toString())
-        if (!temp.renameTo(file)) {
-            file.writeText(temp.readText())
+        val temp = File.createTempFile("account-", ".tmp", parent)
+        try {
+            runCatching {
+                temp.setReadable(false, false)
+                temp.setReadable(true, true)
+                temp.setWritable(false, false)
+                temp.setWritable(true, true)
+            }
+            temp.outputStream().use { output ->
+                output.write(json.toString().toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            replaceFileAtomically(temp, file.absoluteFile)
+        } finally {
             temp.delete()
-        }
-        runCatching {
-            file.setReadable(false, false)
-            file.setReadable(true, true)
-            file.setWritable(false, false)
-            file.setWritable(true, true)
         }
     }
 }
