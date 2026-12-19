@@ -14,6 +14,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Before
@@ -172,6 +173,152 @@ class PdfImporterTest {
             source.delete()
         }
         Unit
+    }
+
+    private fun parseStrictXhtml(html: String) =
+        javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder()
+            .parse(org.xml.sax.InputSource(java.io.StringReader(html)))
+
+    private fun assertValidXmlChars(text: String) {
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            val valid = codePoint == 0x9 || codePoint == 0xA || codePoint == 0xD ||
+                codePoint in 0x20..0xD7FF || codePoint in 0xE000..0xFFFD || codePoint in 0x10000..0x10FFFF
+            assertTrue(valid, "非法 XML 码点 U+%04X 出现在位置 %d".format(codePoint, index))
+            index += Character.charCount(codePoint)
+        }
+    }
+
+    @Test
+    fun pdfChapterXhtmlDropsIllegalCharsAndNormalizesLineEndings() {
+        val chapter = PdfChapter(
+            title = "Bad\u0001Title",
+            pages = listOf(
+                PdfSourcePage(
+                    index = 0,
+                    text = "value of \u0001 is 3\r\nsecond line\rthird\u0002",
+                    headings = listOf("Sub\u0002heading")
+                )
+            )
+        )
+
+        val html = chapter.xhtml("Front\u0001 matter", "View\u0002 original")
+
+        assertValidXmlChars(html)
+        assertTrue('\u0001' !in html && '\u0002' !in html && '\r' !in html)
+        val document = parseStrictXhtml(html)
+        val ns = "http://www.w3.org/1999/xhtml"
+        assertEquals("Front matter", document.getElementsByTagNameNS(ns, "h1").item(0).textContent)
+        assertEquals("Subheading", document.getElementsByTagNameNS(ns, "h2").item(0).textContent)
+        assertEquals("value of  is 3 second line third", document.getElementsByTagNameNS(ns, "p").item(0).textContent)
+    }
+
+    @Test
+    fun runningHeadersAndCrossLineNumberedTitlesSplitPdfHeuristically() {
+        val file = createPdf(
+            pages = listOf(
+                "CONTENTS\nMap x\nvii",
+                "CONTENTS\nIntroduction xi\nviii",
+                "CONTENTS\nChapter listing\nix",
+                "INTRODUCTION\nIntro line one.",
+                "INTRODUCTION\nIntro line two.",
+                "INTRODUCTION\nIntro line three.",
+                "1\nSixteenth-Century Philosophy\nHumanism and Reform\nBody one.",
+                "S IXTEENTH-CENTURY PHILOSOPHY\nBody two.\n2",
+                "S IXTEENTH-CENTURY PHILOSOPHY\nBody three.\n3",
+                "S IXTEENTH-CENTURY PHILOSOPHY\nBody four.\n4",
+                "content. It is like the way in which distant objects appear round, because we\nBody five.",
+                "2\nDescartes to Berkeley\nBody six."
+            )
+        )
+        try {
+            val parsed = extractPdf(file)
+
+            assertEquals(
+                (0..11).toList(),
+                parsed.chapters.flatMap { it.pages }.map { it.index },
+                "所有物理页应保持原顺序归属章节"
+            )
+            assertEquals(
+                listOf("", "1. Sixteenth-Century Philosophy", "2. Descartes to Berkeley"),
+                parsed.chapters.map { it.title }
+            )
+            val front = parsed.chapters[0]
+            assertEquals((0..5).toList(), front.pages.map { it.index })
+            assertTrue(front.pages.none { it.text.contains("CONTENTS") || it.text.contains("INTRODUCTION") })
+            assertTrue(front.pages.none { it.text.trim() == "vii" || it.text.trim() == "viii" || it.text.trim() == "ix" })
+            assertTrue(front.pages.last().text.contains("Intro line three."))
+
+            val first = parsed.chapters[1]
+            assertEquals((6..10).toList(), first.pages.map { it.index })
+            val opening = first.pages[0].text
+            assertFalse(opening.contains("Sixteenth-Century Philosophy"), "标题行应从正文剔除：$opening")
+            assertFalse(opening.lineSequence().any { it.trim() == "1" }, "章号行应从正文剔除：$opening")
+            assertTrue(opening.contains("Humanism and Reform"))
+            assertTrue(opening.contains("Body one."))
+            listOf(1, 2, 3).forEach { offset ->
+                val text = first.pages[offset].text
+                assertFalse(text.contains("S IXTEENTH-CENTURY PHILOSOPHY"), "重复页眉应从正文剔除：$text")
+                assertFalse(text.lineSequence().any { it.trim().toIntOrNull() != null }, "页码应从正文剔除：$text")
+            }
+            assertTrue(first.pages[3].text.contains("Body four."))
+            assertTrue(first.pages[4].text.contains("content. It is like the way in which distant objects appear round, because we"))
+            assertTrue(first.pages[4].text.contains("Body five."))
+
+            val second = parsed.chapters[2]
+            assertEquals(listOf(11), second.pages.map { it.index })
+            assertFalse(second.pages.single().text.contains("Descartes to Berkeley"))
+            assertFalse(second.pages.single().text.lineSequence().any { it.trim() == "2" })
+            assertTrue(second.pages.single().text.contains("Body six."))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun tightenedTitlePatternsIgnoreProseAndAcceptNumberedPageStarts() {
+        assertEquals("CONTENTS", detectPdfChapterTitle("CONTENTS\nMap of the book"))
+        assertEquals("TABLE OF CONTENTS", detectPdfChapterTitle("TABLE OF CONTENTS\nMap of the book"))
+        assertNull(detectPdfChapterTitle("content. It is like the way in which distant objects appear round, because we\nAnd more text."))
+        assertNull(detectPdfChapterTitle("Part of the reason is that the text keeps going."))
+        assertNull(detectPdfChapterTitle("Book the flight before it sells out."))
+        assertNull(detectPdfChapterTitle("Introduction to the problem was easy for them."))
+        assertEquals("Part II", detectPdfChapterTitle("Part II\nMore text."))
+        assertEquals("1. Sixteenth-Century Philosophy", detectPdfChapterTitle("1\nSixteenth-Century Philosophy\nHumanism and Reform"))
+        assertEquals("10. God", detectPdfChapterTitle("10\nGod\nTheologians and philosophers."))
+        assertNull(detectPdfChapterTitle("1\nThis sentence ends like ordinary prose."))
+        assertNull(detectPdfChapterTitle("Some body line.\n2\nAnother line."))
+        assertNull(detectPdfChapterTitle("1\nlowercase heading"))
+    }
+
+    @Test
+    fun autoFileNameMetadataTitleFallsBackToImportFileName() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = createPdf(pages = listOf("Body text on the only page."), title = "0198752776.pdf")
+        val booksDir = File(context.cacheDir, "pdf-title-fallback-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val book = PdfImporter(context, booksDir).importFile(file, "kenny 2006")
+            assertEquals("kenny 2006", book.title)
+        } finally {
+            file.delete()
+            booksDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun keepsNormalMetadataTitleInsteadOfImportFileName() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = createPdf(pages = listOf("Body text on the only page."), title = "Sample PDF")
+        val booksDir = File(context.cacheDir, "pdf-title-normal-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val book = PdfImporter(context, booksDir).importFile(file, "kenny 2006")
+            assertEquals("Sample PDF", book.title)
+        } finally {
+            file.delete()
+            booksDir.deleteRecursively()
+        }
     }
 
     private fun createPdf(

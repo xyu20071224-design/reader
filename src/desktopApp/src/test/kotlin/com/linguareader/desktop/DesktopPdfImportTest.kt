@@ -65,6 +65,27 @@ class DesktopPdfImportTest {
         assertEquals(Color.WHITE.rgb, first.image.getRGB(10, 10))
     }
 
+    @Test fun autoFileNameMetadataTitleFallsBackToSourceFileName() = runBlocking {
+        val library = LibraryRepository(DesktopAppContext(temporary.newFolder("home")))
+        val source = File(temporary.root, "kenny 2006.pdf")
+        PDDocument().use { document ->
+            document.documentInformation.title = "0198752776.pdf"
+            document.addPage(PDPage(PDRectangle(150f, 100f)))
+            PDPageContentStream(document, document.getPage(0)).use { content ->
+                content.beginText()
+                content.setFont(org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA.let {
+                    org.apache.pdfbox.pdmodel.font.PDType1Font(it)
+                }, 12f)
+                content.newLineAtOffset(20f, 50f)
+                content.showText("Body text on the only page.")
+                content.endText()
+            }
+            document.save(source)
+        }
+        val imported = library.registerImportedBook(importDesktopBook(library.booksDir, source))
+        assertEquals("kenny 2006", imported.title)
+    }
+
     @Test fun malformedPdfDoesNotPublishABookOrLeaveStagedSource() = runBlocking {
         val library = LibraryRepository(DesktopAppContext(temporary.newFolder("home")))
         val source = File(temporary.root, "bad.pdf").apply { writeText("This is not a PDF.") }

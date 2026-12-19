@@ -4,14 +4,21 @@ import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.Chapter
 import com.linguareader.shared.data.replaceFileAtomically
 import com.linguareader.shared.importer.ImportSupport
+import com.linguareader.shared.importer.PdfLigatureRepair
+import com.linguareader.shared.importer.PdfTitleResolver
 import com.linguareader.shared.importer.chapterXhtml
 import com.linguareader.shared.importer.escapeHtml
 import com.linguareader.shared.importer.publishGeneratedBook
 import com.linguareader.shared.sync.BookSourceFile
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.cos.COSArray
+import org.apache.pdfbox.cos.COSDictionary
+import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.io.IOUtils
 import org.apache.pdfbox.pdmodel.PDPage
+import org.apache.pdfbox.pdmodel.font.PDFont
 import org.apache.pdfbox.text.PDFTextStripper
+import org.apache.pdfbox.text.TextPosition
 import java.io.File
 import java.io.StringWriter
 import java.nio.file.Files
@@ -35,6 +42,7 @@ internal fun importDesktopPdf(booksDir: File, source: File): Book {
                 val pages = MutableList(count) { "" }
                 if (document.currentAccessPermission.canExtractContent()) {
                     val buffer = StringWriter()
+                    val placeholderFonts = java.util.IdentityHashMap<PDFont, Boolean>()
                     object : PDFTextStripper() {
                         override fun startPage(page: PDPage) {
                             buffer.buffer.setLength(0)
@@ -44,6 +52,13 @@ internal fun importDesktopPdf(booksDir: File, source: File): Book {
                         override fun endPage(page: PDPage) {
                             super.endPage(page)
                             pages[currentPageNo - 1] = buffer.toString().replace("\r\n", "\n").replace('\r', '\n')
+                        }
+
+                        override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
+                            super.writeString(
+                                repairLigatureWord(text, textPositions, placeholderFonts),
+                                textPositions
+                            )
                         }
                     }.apply {
                         sortByPosition = true
@@ -68,7 +83,7 @@ internal fun importDesktopPdf(booksDir: File, source: File): Book {
                 val info = document.documentInformation
                 Book(
                     id = id,
-                    title = info.title?.trim().orEmpty().ifBlank { ImportSupport.baseName(source.name) },
+                    title = PdfTitleResolver.resolve(info.title, ImportSupport.baseName(source.name)),
                     author = info.author?.trim().orEmpty().ifBlank { "未知作者" },
                     extractedDir = output.absolutePath,
                     coverRelativePath = null,
@@ -89,5 +104,37 @@ internal fun importDesktopPdf(booksDir: File, source: File): Book {
         return book
     } finally {
         staged.delete()
+    }
+}
+
+private fun repairLigatureWord(
+    text: String,
+    textPositions: List<TextPosition>,
+    placeholderFonts: MutableMap<PDFont, Boolean>
+): String {
+    if (textPositions.isEmpty()) return text
+    return PdfLigatureRepair.repairWord(text, textPositions.map { position ->
+        val font: PDFont? = position.font
+        val placeholder = if (font == null) false else placeholderFonts.getOrPut(font) {
+            isLigaturePlaceholderFont(font)
+        }
+        position.unicode.orEmpty() to placeholder
+    })
+}
+
+private fun isLigaturePlaceholderFont(font: PDFont): Boolean {
+    return try {
+        val encoding = font.cosObject.getDictionaryObject(COSName.ENCODING) as? COSDictionary
+            ?: return false
+        val differences = encoding.getDictionaryObject(COSName.DIFFERENCES) as? COSArray
+            ?: return false
+        val names = ArrayList<String>(differences.size())
+        for (index in 0 until differences.size()) {
+            val item = differences.get(index)
+            if (item is COSName) names += item.name
+        }
+        PdfLigatureRepair.isLigaturePlaceholderFont(names)
+    } catch (_: Exception) {
+        false
     }
 }
