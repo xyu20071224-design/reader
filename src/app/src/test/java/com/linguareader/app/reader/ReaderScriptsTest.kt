@@ -58,16 +58,24 @@ class ReaderScriptsTest {
         assertContains(script, "function hanPassageAtPoint(")
         assertContains(script, "ReaderBridge.onExplainPassage(")
         assertContains(script, """const hanChar = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;""")
-        assertContains(script, "const separator = /[。！？!?；;，,、：:]/;")
-        // English taps still hit onWord first; Han taps only open the
-        // explanation sheet, never trigger an automatic model request.
+        assertContains(script, "const separator = /[。！？!?；;\\n]/;")
+        // The native session controls automatic generation and history reuse.
         assertTrue(
             script.indexOf("ReaderBridge.onWord(") < script.indexOf("ReaderBridge.onExplainPassage("),
             "English word lookup must stay ahead of the Han passage branch"
         )
-        // The tap only carries a local anchor; generation stays an explicit
-        // sheet action (and cached per-clause history prevents duplicate calls).
         assertFalse(script.contains("ReaderBridge.onGenerate"))
+    }
+
+    @Test
+    fun pdfNotesHaveExplanationAnchorsButDoNotShiftPlayback() {
+        val html = """<p>A</p><aside role="doc-footnote" data-pdf-page="0">注释。</aside><p>B</p>"""
+        val body = org.jsoup.Jsoup.parseBodyFragment(html).body()
+        val selector = com.linguareader.shared.reader.ReadingPassageSelection.BLOCKS
+        assertEquals(listOf("A", "注释。", "B"), body.select(selector).eachText())
+        assertEquals(listOf("A", "B"), body.select(TtsTextExtractor.BLOCK_SELECTOR).eachText())
+        val script = ReaderScripts.bootstrap(0, ReaderPreferences())
+        assertContains(script, "const PASSAGE_BLOCK_SELECTOR = '$selector';")
     }
 
     @Test

@@ -23,15 +23,17 @@ internal fun ExpandableSettingsSection(
     title: String,
     summary: String? = null,
     initiallyExpanded: Boolean = false,
+    expandedState: MutableState<Boolean>? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val t = LocalDesignTokens.current
-    var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
+    val expansion: MutableState<Boolean> = expandedState ?: rememberSaveable { mutableStateOf(initiallyExpanded) }
+    val expanded = expansion.value
     val state = stringResource(if (expanded) R.string.settings_expanded else R.string.settings_collapsed)
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .clickable(role = Role.Button) { expanded = !expanded }
+                .clickable(role = Role.Button) { expansion.value = !expanded }
                 .semantics(mergeDescendants = true) { stateDescription = state }
                 .padding(vertical = t.spacing.s),
             verticalAlignment = Alignment.CenterVertically

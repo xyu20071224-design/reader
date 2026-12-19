@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -99,6 +100,7 @@ internal fun ReaderSettingsSheet(
     onChange: (ReaderPreferences) -> Unit,
     onOpenBookVoices: (() -> Unit)? = null,
     scrollState: ScrollState = rememberScrollState(),
+    moreSettingsExpanded: MutableState<Boolean>? = null,
     onSelectTheme: (ReaderTheme) -> Unit = { onChange(preferences.copy(theme = it)) },
     onDismiss: () -> Unit
 ) {
@@ -121,6 +123,7 @@ internal fun ReaderSettingsSheet(
             onOpenListeningSettings = onOpenListeningSettings,
             onOpenBookVoices = onOpenBookVoices,
             scrollState = scrollState,
+            moreSettingsExpanded = moreSettingsExpanded,
             onChange = onChange,
             onSelectTheme = onSelectTheme
         )
@@ -137,6 +140,7 @@ internal fun ReaderSettingsBody(
     onChange: (ReaderPreferences) -> Unit,
     onOpenBookVoices: (() -> Unit)? = null,
     scrollState: ScrollState = rememberScrollState(),
+    moreSettingsExpanded: MutableState<Boolean>? = null,
     modifier: Modifier = Modifier,
     onSelectTheme: (ReaderTheme) -> Unit = { onChange(preferences.copy(theme = it)) }
 ) {
@@ -151,7 +155,10 @@ internal fun ReaderSettingsBody(
             .testTag(UiTags.READER_SETTINGS_SHEET)
     ) {
         ReaderTypographyControls(preferences, onChange, onSelectTheme)
-        ExpandableSettingsSection(title = stringResource(R.string.ui_reader_more_settings)) {
+        ExpandableSettingsSection(
+            title = stringResource(R.string.ui_reader_more_settings),
+            expandedState = moreSettingsExpanded
+        ) {
 
             Spacer(Modifier.height(t.spacing.s))
             SheetDivider()

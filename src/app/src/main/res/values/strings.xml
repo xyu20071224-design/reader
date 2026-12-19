@@ -1075,6 +1075,9 @@
     <string name="reader_explain_provider_offline">AI 主开关或在线开关已关闭；本次仅显示离线原文。</string>
     <string name="reader_explain_provider_unconfigured">该服务商未配置 API Key，本次仅显示离线原文。</string>
     <string name="reader_explain_provider_empty">尚未配置独立服务商；可先在 AI 设置中添加 DSH 等兼容服务。</string>
+    <string name="reader_explain_setup_title">本书解释设置</string>
+    <string name="reader_explain_retry">重试</string>
+    <string name="shelf_explanation_setup">解释设置</string>
     <string name="reader_other_dictionary_expand">查看另一本释义</string>
     <string name="reader_dictionary_attribution">来源与许可</string>
     <string name="reader_other_dictionary_collapse">收起另一本释义</string>
@@ -1217,4 +1220,6 @@
     <string name="ui_resources_less">收起资源选项</string>
     <string name="ui_reader_theme_label">阅读主题</string>
     <string name="ui_reader_more_settings">更多阅读设置</string>
+    <string name="reader_chapter_parse_error_title">该章节无法解析</string>
+    <string name="reader_chapter_parse_error_message">这个章节文件的内容无法被阅读器解析。请尝试重新导入原书，或返回书架选择其他章节。</string>
 </resources>

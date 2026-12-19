@@ -105,8 +105,48 @@ internal object ReaderCss {
               #lingua-reader-content h3 { font-size: 1.25em !important; }
               #lingua-reader-content h4 { font-size: 1.12em !important; }
               img, svg, video { max-width: calc(100vw - 56px) !important; max-height: calc(var(--lr-viewport-height) * 0.72); }
+              /* Older PDF imports use inline vh before WebView has a measured height. */
+              figure[data-pdf-page] > img { max-height: calc(var(--lr-viewport-height) * 0.72) !important; }
               a { color: inherit; text-decoration-color: var(--lr-link); }
               p { orphans: 2; widows: 2; }
+              /* Defer columns until updateMetrics pins the scroller height. A zero-height
+                 first layout can stall Android WebView on long illustrated chapters. */
+              body.lr-docx-v2 #lingua-reader-content { column-width: auto; }
+              body.lr-docx-v2 #lingua-reader-content .lr-docx-math {
+                font-family: "Cambria Math", "STIX Two Math", "Noto Sans Math", "Segoe UI Symbol", serif !important;
+                overflow-wrap: anywhere; white-space: normal; unicode-bidi: isolate;
+              }
+              body.lr-docx-v2 #lingua-reader-content .lr-docx-display {
+                display: block; margin: .5em 0; text-align: center; break-inside: avoid;
+              }
+              body.lr-docx-v2 #lingua-reader-content sub,
+              body.lr-docx-v2 #lingua-reader-content sup {
+                font-size: .76em !important; line-height: 0 !important;
+              }
+              body.lr-docx-v2 #lingua-reader-content .lr-docx-page-break {
+                display: block; break-after: column; -webkit-column-break-after: always;
+              }
+              body.lr-docx-v2 #lingua-reader-content table.lr-truth {
+                border-collapse: collapse; margin: .8em auto; width: 100%; break-inside: avoid;
+                font-size: .92em !important; line-height: 1.35 !important;
+              }
+              body.lr-docx-v2 #lingua-reader-content .lr-truth th,
+              body.lr-docx-v2 #lingua-reader-content .lr-truth td {
+                text-align: center; border: 1px solid currentColor; padding: .2em .15em; overflow-wrap: anywhere;
+              }
+              body.lr-docx-v2 #lingua-reader-content .lr-truth p,
+              body.lr-docx-v2 #lingua-reader-content .lr-proof p {
+                margin: 0 !important; text-indent: 0 !important;
+              }
+              body.lr-docx-v2 #lingua-reader-content .lr-proof {
+                margin: .8em auto; break-inside: avoid; text-align: center;
+                font-size: .94em !important; line-height: 1.35 !important; overflow-wrap: anywhere; white-space: pre-wrap;
+              }
+              body.lr-docx-v2 #lingua-reader-content .lr-proof p.lr-pair {
+                display: grid; grid-template-columns: minmax(0,1fr) 1.4em minmax(0,1fr);
+                white-space: normal; align-items: center;
+              }
+              body.lr-docx-v2 #lingua-reader-content .lr-proof .lr-pair > span:last-child { grid-column: 3; }
               ::selection { background: var(--lr-selection); }
               .lr-saved-word {
                 text-decoration: underline dotted;

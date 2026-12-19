@@ -1085,6 +1085,9 @@
     <string name="reader_explain_provider_offline">The AI master or online switch is off. Only offline excerpts will be shown.</string>
     <string name="reader_explain_provider_unconfigured">This provider has no API key. Only offline excerpts will be shown.</string>
     <string name="reader_explain_provider_empty">No separate providers are configured. Add DSH or another compatible service in AI settings first.</string>
+    <string name="reader_explain_setup_title">Explanation settings for this book</string>
+    <string name="reader_explain_retry">Retry</string>
+    <string name="shelf_explanation_setup">Explain setup</string>
     <string name="reader_other_dictionary_expand">View another dictionary</string>
     <string name="reader_dictionary_attribution">Source and license</string>
     <string name="reader_other_dictionary_collapse">Hide another dictionary</string>
@@ -1227,4 +1230,6 @@
     <string name="ui_resources_less">Fewer resource options</string>
     <string name="ui_reader_theme_label">Reading theme</string>
     <string name="ui_reader_more_settings">More reading settings</string>
+    <string name="reader_chapter_parse_error_title">This chapter could not be parsed</string>
+    <string name="reader_chapter_parse_error_message">The reader could not parse this chapter file. Try re-importing the book, or return to the bookshelf and choose another chapter.</string>
 </resources>

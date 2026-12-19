@@ -85,6 +85,16 @@ private fun runSelfTest(target: File?): Int {
 }
 
 fun main(args: Array<String>) {
+    if (args.contentEquals(arrayOf("--voice-smoke"))) {
+        val settings = DesktopCloudTtsSettings(provider = DesktopTtsProvider.SYSTEM)
+        val bytes = settings.synthesizeAudio("Testing LinguaReader system speech.")
+        javax.sound.sampled.AudioSystem.getAudioInputStream(bytes.inputStream()).use { audio ->
+            check(audio.frameLength > 0 && audio.format.sampleRate >= 8_000)
+            check(audio.readBytes().any { it.toInt() != 0 })
+            println("VOICE OK frames=${audio.frameLength} rate=${audio.format.sampleRate}")
+        }
+        return
+    }
     if (args.isNotEmpty() && args[0] == "--selftest") {
         kotlin.system.exitProcess(runSelfTest(args.getOrNull(1)?.let { File(it) }))
     }

@@ -160,6 +160,7 @@ private fun LinguaReaderApp(
     val releaseHistory by viewModel.releaseHistory.collectAsStateWithLifecycle()
     var packFocus by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<PackFocus?>(null) }
     var packBookId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var explanationSetupBookId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val currentBook = state.currentBook
     var speechFailure by remember { mutableStateOf<SingleWordSpeaker.Failure?>(null) }
     val speak = rememberEnglishSpeaker { speechFailure = it }
@@ -255,6 +256,7 @@ private fun LinguaReaderApp(
                     onImportManualResults = viewModel::importManualResults,
                     onClearManualImportRejected = viewModel::clearManualImportRejected,
                     onAiSettingsChange = viewModel::setAiSettings,
+                    onExplanationSetup = { book -> explanationSetupBookId = book.id },
                     onRefreshStorage = viewModel::refreshStorageReport,
                     onCleanOrphans = viewModel::deleteOrphans,
                     onLoadGlossary = viewModel::glossary,
@@ -329,6 +331,18 @@ private fun LinguaReaderApp(
             // 也必须立即显示书架，不能拿上一帧的 Reader 路由渲染本帧的空书籍。
             route = desiredRoute
         )
+    }
+
+    state.books.firstOrNull { it.id == explanationSetupBookId }?.let { book ->
+        // A new store restarts the dialog's load effect. Keep both store and draft scoped to the owning library.
+        key(viewModel, book.id, book.extractedDir) {
+            com.linguareader.app.reader.ReaderExplanationSetupDialog(
+                book = book,
+                store = remember { viewModel.explanationStoreFor(book) },
+                aiSettings = state.aiSettings,
+                onDismiss = { explanationSetupBookId = null }
+            )
+        }
     }
 
     packFocus?.let { focus ->

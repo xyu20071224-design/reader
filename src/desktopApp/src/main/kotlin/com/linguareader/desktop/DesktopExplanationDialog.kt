@@ -141,14 +141,11 @@ internal fun DesktopExplanationDialog(
         }
     }
 
-    fun updateMaterials(onSaved: (() -> Unit)? = null, action: () -> Unit) {
+    fun updateMaterials(onSaved: (() -> Unit)? = null, action: () -> List<ReadingExplanationMaterial>) {
         scope.launch {
             busy = true
             try {
-                materials = withContext(Dispatchers.IO) {
-                    action()
-                    store.materials(book.id)
-                }
+                materials = withContext(Dispatchers.IO) { action() }
                 onSaved?.invoke()
                 status = "材料已保存。"
             } catch (failure: Exception) {
@@ -306,7 +303,9 @@ internal fun DesktopExplanationDialog(
                             Text("指定材料优先；补充材料只有在允许文献补充时使用。可填写版本和原文定位，未知署名请留空。", style = MaterialTheme.typography.bodySmall)
                             materials.forEach { material ->
                                 Row(Modifier.fillMaxWidth()) {
-                                    Checkbox(material.selected, { selected -> updateMaterials { store.saveMaterial(book.id, material.copy(selected = selected)) } }, enabled = !busy)
+                                    Checkbox(material.selected, { selected ->
+                                        updateMaterials { store.saveMaterial(book.id, material.copy(selected = selected), settings = null) }
+                                    }, enabled = !busy)
                                     Column(Modifier.weight(1f)) {
                                         Text(material.name, fontWeight = FontWeight.Medium)
                                         Text(listOf(material.author, material.versionOrLocator, sourceKinds.first { it.first == material.sourceKind }.second,
@@ -361,7 +360,7 @@ internal fun DesktopExplanationDialog(
                                         updateMaterials(onSaved = {
                                             materialKind = "interpreter"
                                             editingId = null; materialName = ""; materialAuthor = ""; materialVersion = ""; materialText = ""; materialParagraphs = ""
-                                        }) { store.saveMaterial(book.id, material) }
+                                        }) { store.saveMaterial(book.id, material, settings = null) }
                                     } catch (_: Exception) { status = "段落编号须为正整数，使用逗号分隔。" }
                                 }) { Text("保存材料") }
                                 if (editingId != null) TextButton(enabled = !busy, onClick = { editingId = null; materialName = ""; materialAuthor = ""; materialVersion = ""; materialText = ""; materialParagraphs = ""; materialKind = "interpreter" }) { Text("取消编辑") }
@@ -444,7 +443,10 @@ internal fun DesktopExplanationDialog(
     pendingRemoval?.let { material ->
         AlertDialog(onDismissRequest = { pendingRemoval = null }, title = { Text("移除材料？") },
             text = { Text("移除“${material.name}”后，新解释不会再使用它；历史版本保留当时引用。") },
-            confirmButton = { TextButton(onClick = { pendingRemoval = null; updateMaterials { store.removeMaterial(book.id, material.id) } }) { Text("移除") } },
+            confirmButton = { TextButton(onClick = {
+                pendingRemoval = null
+                updateMaterials { store.removeMaterial(book.id, material.id, settings = null) }
+            }) { Text("移除") } },
             dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("取消") } })
     }
 }

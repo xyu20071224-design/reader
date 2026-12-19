@@ -2,6 +2,8 @@ package com.linguareader.shared.ai
 
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.data.BookScopedStore
+import com.linguareader.shared.data.readJsonObjectStrict
+import com.linguareader.shared.data.writeTextAtomically
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -125,20 +127,38 @@ class ReadingExplanationStore(private val directory: File) : BookScopedStore {
         readBook(bookId).optJSONArray("materials").objects().map(ReadingExplanationMaterial::fromJson)
     }
 
-    fun saveMaterial(bookId: String, material: ReadingExplanationMaterial) = synchronized(lock) {
+    fun saveMaterial(bookId: String, material: ReadingExplanationMaterial) {
+        saveMaterial(bookId, material, settings = null)
+    }
+
+    /** A single file commit, including the book's setup when supplied. Return exactly the committed list. */
+    fun saveMaterial(
+        bookId: String, material: ReadingExplanationMaterial, settings: ReadingExplanationBookSettings?
+    ): List<ReadingExplanationMaterial> = synchronized(lock) {
         require(material.id.isNotBlank() && material.name.isNotBlank() && material.text.isNotBlank())
         val json = readBook(bookId)
         val existing = json.optJSONArray("materials").objects().map(ReadingExplanationMaterial::fromJson)
         val updated = if (existing.any { it.id == material.id }) {
             existing.map { if (it.id == material.id) material else it }
         } else existing + material
+        if (settings != null) json.put("settings", settings.toJson())
         writeBook(bookId, json.put("materials", JSONArray(updated.map { it.toJson() })))
+        updated
     }
 
-    fun removeMaterial(bookId: String, materialId: String) = synchronized(lock) {
+    fun removeMaterial(bookId: String, materialId: String) {
+        removeMaterial(bookId, materialId, settings = null)
+    }
+
+    fun removeMaterial(
+        bookId: String, materialId: String, settings: ReadingExplanationBookSettings?
+    ): List<ReadingExplanationMaterial> = synchronized(lock) {
         val json = readBook(bookId)
         val remaining = json.optJSONArray("materials").objects().filter { it.getString("id") != materialId }
+        val updated = remaining.map(ReadingExplanationMaterial::fromJson)
+        if (settings != null) json.put("settings", settings.toJson())
         writeBook(bookId, json.put("materials", JSONArray(remaining)))
+        updated
     }
 
     /** Latest first, including earlier versions at the exact same anchor. */
@@ -164,7 +184,8 @@ class ReadingExplanationStore(private val directory: File) : BookScopedStore {
 
     fun defaults(): ReadingExplanationDefaults = synchronized(lock) {
         val file = File(directory, "defaults.json")
-        if (!file.exists()) ReadingExplanationDefaults() else ReadingExplanationDefaults.fromJson(readJson(file))
+        val committed = committedFile(file) ?: return@synchronized ReadingExplanationDefaults()
+        ReadingExplanationDefaults.fromJson(readJson(committed))
     }
 
     fun saveDefaults(defaults: ReadingExplanationDefaults) = synchronized(lock) {
@@ -211,14 +232,13 @@ class ReadingExplanationStore(private val directory: File) : BookScopedStore {
     }
 
     private fun readBook(bookId: String): JSONObject {
-        val file = bookFile(bookId)
-        val backup = File(file.parentFile, "${file.name}.bak")
-        val json = when {
-            file.exists() -> readJson(file)
-            backup.exists() -> readJson(backup)
-            else -> JSONObject().put("schemaVersion", 1).put("bookId", bookId)
-        }
+        val json = committedFile(bookFile(bookId))?.let(::readJson)
+            ?: JSONObject().put("schemaVersion", 1).put("bookId", bookId)
         check(json.getString("bookId") == bookId) { "Explanation book mismatch" }
+        // Legacy books may omit these fields. A present value of the wrong type is not an empty collection.
+        if (json.has("materials")) json.getJSONArray("materials")
+        if (json.has("history")) json.getJSONArray("history")
+        if (json.has("settings")) json.getJSONObject("settings")
         return json
     }
 
@@ -231,25 +251,17 @@ class ReadingExplanationStore(private val directory: File) : BookScopedStore {
     private fun filename(bookId: String): String = MessageDigest.getInstance("SHA-256")
         .digest(bookId.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) } + ".json"
 
-    private fun readJson(file: File): JSONObject = JSONObject(file.readText(Charsets.UTF_8))
+    private fun readJson(file: File): JSONObject = file.readJsonObjectStrict()
+
+    // The old two-rename writer could stop after moving the last committed version to .bak.
+    private fun committedFile(file: File): File? =
+        if (file.exists()) file else File(file.parentFile, "${file.name}.bak").takeIf { it.exists() }
 
     private fun writeJson(file: File, json: JSONObject) {
-        check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs()) { "Cannot create explanation directory" }
-        val temporary = File(file.parentFile, "${file.name}.tmp")
+        writeTextAtomically(file, json.toString())
         val backup = File(file.parentFile, "${file.name}.bak")
-        temporary.outputStream().use { stream ->
-            stream.write(json.toString().toByteArray(Charsets.UTF_8))
-            stream.fd.sync()
-        }
-        if (file.exists()) {
-            if (backup.exists()) check(backup.delete()) { "Cannot replace explanation backup" }
-            check(file.renameTo(backup)) { "Cannot back up explanation data" }
-        }
-        if (!temporary.renameTo(file)) {
-            if (backup.exists()) backup.renameTo(file)
-            error("Cannot commit explanation data")
-        }
-        if (backup.exists()) check(backup.delete()) { "Cannot remove explanation backup" }
+        // A stale backup must not make an already committed append look like a failed write.
+        if (backup.isFile) backup.delete()
     }
 
     companion object {

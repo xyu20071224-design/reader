@@ -1085,10 +1085,13 @@ internal fun ReaderScreen(
         var page by rememberSaveable(book.id) { mutableStateOf(ReadingSettingsPage.Typography) }
         var onlineAiOpen by rememberSaveable { mutableStateOf(false) }
         val typographyScroll = rememberScrollState()
+        // Child sheets replace this dialog. Keep the expanded rows alongside their scroll position.
+        val moreSettingsExpanded = rememberSaveable(book.id) { mutableStateOf(false) }
         when (page) {
             ReadingSettingsPage.Typography -> ReaderSettingsSheet(
                 preferences = savedPreferences,
                 scrollState = typographyScroll,
+                moreSettingsExpanded = moreSettingsExpanded,
                 reviewPace = reviewPace,
                 onOpenReviewSettings = { page = ReadingSettingsPage.Review },
                 onOpenListeningSettings = { page = ReadingSettingsPage.Listening },

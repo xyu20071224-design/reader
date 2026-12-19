@@ -71,6 +71,86 @@ class ReadingExplanationLibraryTest {
         assertEquals("已提交文本", store().materials("book").single().text)
     }
 
+    @Test fun invalidMaterialCollectionCannotBeSilentlyReplacedWithASingleEntry() {
+        val material = ReadingExplanationMaterial(name = "Note", text = "Snapshot")
+        store().saveMaterial("book", material)
+        val file = store().storageRoots().single().listFiles()!!.single()
+        val broken = org.json.JSONObject(file.readText()).put("materials", material.toJson()).toString()
+        file.writeText(broken)
+        val result = runCatching { store().saveMaterial("book", material.copy(id = "replacement")) }
+        assertEquals(broken, file.readText())
+        assertTrue(result.isFailure)
+    }
+
+    @Test fun trailingDocumentCannotBeReplacedByASettingsChange() {
+        store().saveMaterial("book", ReadingExplanationMaterial(name = "Note", text = "Snapshot"))
+        val file = store().storageRoots().single().listFiles()!!.single()
+        file.appendText("\n" + file.readText())
+        val original = file.readBytes()
+        val result = runCatching { store().saveBookSettings("book", ReadingExplanationBookSettings(configured = true)) }
+        assertArrayEquals(original, file.readBytes())
+        assertTrue(result.isFailure)
+    }
+
+    @Test fun materialErrorsCannotCommitSettingsBeforeTheMaterial() {
+        val note = ReadingExplanationMaterial(name = "Note", text = "Body")
+        store().saveMaterial("book", note)
+        val file = store().storageRoots().single().listFiles()!!.single()
+        val json = org.json.JSONObject(file.readText())
+        json.getJSONArray("materials").getJSONObject(0).remove("text")
+        file.writeText(json.toString())
+        val before = file.readBytes()
+        val settings = ReadingExplanationBookSettings(configured = true)
+        assertThrows(org.json.JSONException::class.java) { store().saveMaterial("book", note, settings) }
+        assertArrayEquals(before, file.readBytes())
+        assertFalse(store().bookSettings("book").configured)
+    }
+
+    @Test fun confirmedMaterialSnapshotAndSettingsMatchTheSameCommit() {
+        val note = ReadingExplanationMaterial(name = "Note", text = "Body")
+        val settings = ReadingExplanationBookSettings(configured = true, providerId = "fixture")
+        assertEquals(listOf(note), store().saveMaterial("book", note, settings))
+        assertEquals(settings, store().bookSettings("book"))
+        val deselected = note.copy(selected = false)
+        assertEquals(listOf(deselected), store().saveMaterial("book", deselected, null))
+        assertEquals(listOf(deselected), store().materials("book"))
+        assertEquals(settings, store().bookSettings("book"))
+        val next = settings.copy(detailLevel = "short")
+        assertEquals(emptyList<ReadingExplanationMaterial>(), store().removeMaterial("book", note.id, next))
+        assertTrue(store().materials("book").isEmpty())
+        assertEquals(next, store().bookSettings("book"))
+    }
+
+    @Test fun invalidUtf8InExistingMaterialBlocksSettingsWrite() {
+        store().saveMaterial("book", ReadingExplanationMaterial(name = "Note", text = "Snapshot"))
+        val file = store().storageRoots().single().listFiles()!!.single()
+        val json = file.readText()
+        val bytes = json.toByteArray().apply { this[json.indexOf("Snapshot")] = 0xff.toByte() }
+        file.writeBytes(bytes)
+        val result = runCatching { store().saveBookSettings("book", ReadingExplanationBookSettings(configured = true)) }
+        assertArrayEquals(bytes, file.readBytes())
+        assertTrue(result.isFailure)
+    }
+
+    @Test fun interruptedDefaultsRenameStillSeedsUnconfiguredBooks() {
+        val defaults = ReadingExplanationDefaults("detailed", ReadingExplanationDomain.PHILOSOPHY,
+            ReadingExplanationPolicy.MATERIALS_ONLY)
+        store().saveDefaults(defaults)
+        val file = File(temporary.root, "explanations/defaults.json")
+        assertTrue(file.renameTo(File(file.parentFile, "${file.name}.bak")))
+        assertEquals(defaults, store().defaults())
+        assertEquals(defaults.materialPolicy, store().bookSettings("new-book").materialPolicy)
+        val replacement = defaults.copy(detailLevel = "short")
+        store().saveDefaults(replacement)
+        assertEquals(replacement, store().defaults())
+    }
+
+    @Test fun savingDefaultsDoesNotReuseAnExistingTemporaryFile() {
+        val prior = File(temporary.newFolder("explanations"), "defaults.json.tmp").apply { writeText("prior") }
+        store().saveDefaults(ReadingExplanationDefaults())
+        assertEquals("prior", prior.readText())
+    }
+
     @Test fun defaultsPersistAcrossBooksWithoutPersistingInferenceConsent() {
         val defaults = ReadingExplanationDefaults("detailed", ReadingExplanationDomain.PHILOSOPHY, ReadingExplanationPolicy.MATERIALS_ONLY)
         store().saveDefaults(defaults)

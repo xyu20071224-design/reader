@@ -25,6 +25,20 @@ import java.util.concurrent.atomic.AtomicReference
 class ReadingPassageWorkflowTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun docxBookEvidencePreservesScriptDistinctionsWithoutChangingTheSelection() = runBlocking {
+        val raw = fixture("math", "Math", "", listOf("Math" to
+            "<p>Formula X<sub>12</sub><sup>3</sup></p><p>Formula X123</p>"),
+            "Formula", 0, ReadingExplanationDomain.CLASSICAL)
+        val file = File(raw.book.extractedDir, "first.xhtml")
+        file.writeText(file.readText().replace("<body>", """<body class="lr-docx-v2">"""))
+        val docx = raw.copy(book = raw.book.copy(sourceFormat = "docx"))
+        val result = generate(docx, null)
+        assertEquals(docx.anchor, result.anchor)
+        assertEquals("Formula X₁₂³", result.sources.single { it.id == "book:0:0" }.text)
+        assertEquals("Formula X123", result.sources.single { it.id == "book:0:1" }.text)
+        assertEquals("Formula X123", generate(raw, null).sources.single { it.id == "book:0:0" }.text)
+    }
+
     @Test fun shijiCrossChapterEvidenceAndVersionedMaterialsSurviveOfflineReplay() = runBlocking {
         val fixture = shiji()
         val material = ReadingExplanationMaterial(

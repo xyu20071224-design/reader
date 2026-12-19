@@ -328,8 +328,9 @@ internal object ReaderCoreJs {
           // above deliberately rejects Han characters. A tap on a Han character
           // opens the per-book passage explanation flow instead of falling
           // through to the toolbar toggle. The selected unit is the surrounding
-          // clause (punctuation-delimited), so repeated taps inside one clause
-          // produce the same anchor and reuse the book's saved explanation.
+          // sentence (line/sentence punctuation-delimited), so repeated taps
+          // inside one sentence produce the same anchor and reuse the book's
+          // saved explanation history.
           function hanPassageAtPoint(clientX, clientY) {
             let range = null;
             if (document.caretRangeFromPoint) {
@@ -357,9 +358,9 @@ internal object ReaderCoreJs {
             if (!hanChar.test(text.charAt(offset)) && offset > 0 && hanChar.test(text.charAt(offset - 1))) offset -= 1;
             if (!hanChar.test(text.charAt(offset))) return null;
             const element = node.parentElement;
-            const block = element && element.closest(TTS_BLOCK_SELECTOR);
+            const block = element && element.closest(PASSAGE_BLOCK_SELECTOR);
             if (!block) return null;
-            const blockIndex = ttsBlocks().findIndex(function(item) { return item.el === block; });
+            const blockIndex = leafBlocks(PASSAGE_BLOCK_SELECTOR).findIndex(function(item) { return item.el === block; });
             if (blockIndex < 0) return null;
             const rawBlock = block.innerText || text;
             const normalized = rawBlock.replace(/\s+/g, ' ');
@@ -373,15 +374,18 @@ internal object ReaderCoreJs {
               if (pos > 0 && hanChar.test(paragraph.charAt(pos - 1))) pos -= 1;
               else return null;
             }
-            const separator = /[。！？!?；;，,、：:]/;
+            const separator = /[。！？!?；;\n]/;
             let start = pos;
             let end = pos + 1;
             while (start > 0 && !separator.test(paragraph.charAt(start - 1))) start -= 1;
             while (end < paragraph.length && !separator.test(paragraph.charAt(end))) end += 1;
-            const limit = 4000;
+            const limit = PASSAGE_MAX_LENGTH;
             if (end - start > limit) {
-              start = clamp(pos - Math.floor(limit / 2), 0, paragraph.length - limit);
-              end = Math.min(paragraph.length, start + limit);
+              start = clamp(pos - Math.floor(limit / 2), start, end - limit);
+              end = start + limit;
+              // A UTF-16 length limit must not split a supplementary character.
+              if (/[\uDC00-\uDFFF]/.test(paragraph.charAt(start))) start += 1;
+              if (/[\uD800-\uDBFF]/.test(paragraph.charAt(end - 1))) end -= 1;
             }
             while (start < end && /\s/.test(paragraph.charAt(start))) start += 1;
             while (end > start && /\s/.test(paragraph.charAt(end - 1))) end -= 1;
@@ -789,11 +793,15 @@ internal object ReaderCoreJs {
           // Leaf blocks must match TtsTextExtractor's Jsoup selection so a
           // spoken sentence can be located inside the DOM exactly.
           function ttsBlocks() {
+            return leafBlocks(TTS_BLOCK_SELECTOR);
+          }
+
+          function leafBlocks(selector) {
             const content = document.getElementById('lingua-reader-content');
             if (!content) return [];
-            const candidates = Array.from(content.querySelectorAll(TTS_BLOCK_SELECTOR));
+            const candidates = Array.from(content.querySelectorAll(selector));
             return candidates
-              .filter(function(el) { return !el.querySelector(TTS_BLOCK_SELECTOR); })
+              .filter(function(el) { return !el.querySelector(selector); })
               .map(function(el) {
                 return { el: el, text: normalizeTtsText(el.innerText) };
               })

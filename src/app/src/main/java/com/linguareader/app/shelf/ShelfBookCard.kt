@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -86,7 +87,8 @@ internal fun ShelfBookCard(
     onManageRoster: () -> Unit,
     onTranslation: () -> Unit,
     onLongPressDelete: () -> Unit,
-    onOpenAudio: (() -> Unit)? = null
+    onOpenAudio: (() -> Unit)? = null,
+    onExplanationSetup: (() -> Unit)? = null
 ) {
     // 书卡是本屏最密的区域：书封 + 标题 + 作者/进度 + 至多三条状态徽章 + 两行操作按钮。
     val t = LocalDesignTokens.current
@@ -273,6 +275,14 @@ internal fun ShelfBookCard(
                 tint = t.colors.accent,
                 onClick = onManageRoster
             )
+            onExplanationSetup?.let {
+                ShelfCardAction(
+                    icon = Icons.Default.Settings,
+                    text = stringResource(R.string.shelf_explanation_setup),
+                    tint = t.colors.accent,
+                    onClick = it
+                )
+            }
             ShelfCardAction(
                 icon = Icons.Default.Delete,
                 text = stringResource(R.string.shelf_remove),

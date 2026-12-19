@@ -131,6 +131,7 @@ internal fun BookshelfScreen(
     onImportManualResults: (Book, List<android.net.Uri>) -> Unit,
     onClearManualImportRejected: () -> Unit,
     onAiSettingsChange: (AiSettings) -> Unit,
+    onExplanationSetup: ((Book) -> Unit)? = null,
     /** 存储占用页面（D2.4b）：打开时扫一次盘，孤儿只报不删。 */
     onRefreshStorage: () -> Unit = {},
     onCleanOrphans: () -> Unit = {},
@@ -402,7 +403,8 @@ internal fun BookshelfScreen(
                                         }
                                     },
                                     onLongPressDelete = { deleteCandidate = book },
-                                    onManageRoster = { rosterBookId = book.id }
+                                    onManageRoster = { rosterBookId = book.id },
+                                    onExplanationSetup = onExplanationSetup?.let { setup -> { setup(book) } }
                                 )
                             }
                         }

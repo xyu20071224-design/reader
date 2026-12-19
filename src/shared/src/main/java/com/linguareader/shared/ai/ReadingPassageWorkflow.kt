@@ -1,6 +1,7 @@
 package com.linguareader.shared.ai
 
 import com.linguareader.shared.data.Book
+import com.linguareader.shared.importer.flattenDocxScripts
 import com.linguareader.shared.reader.ReadingPassageSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +35,9 @@ object ReadingPassageWorkflow {
             currentCoroutineContext().ensureActive()
             val file = File(book.extractedDir, chapter.relativePath)
             val text = if (!file.isFile) "" else {
-                val body = Jsoup.parse(file, "UTF-8").body()
+                val document = Jsoup.parse(file, "UTF-8")
+                if (book.sourceFormat == "docx") flattenDocxScripts(document)
+                val body = document.body()
                 val blocks = body.select(ReadingPassageSelection.BLOCKS)
                     .filter { block -> block.select(ReadingPassageSelection.BLOCKS).none { it !== block } }
                 blocks.joinToString("\n") { it.text() }.ifBlank { body.text() }

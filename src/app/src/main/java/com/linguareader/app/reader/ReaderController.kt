@@ -34,18 +34,24 @@ class ReaderController {
               if (!scroller) return null;
               const blocks = scroller.querySelectorAll('[data-pdf-page]');
               if (!blocks.length) return null;
-              const raw = window.lrLocusHere && window.lrLocusHere();
-              if (raw) {
-                const locus = typeof raw === 'string' ? JSON.parse(raw) : raw;
-                const block = blocks[locus.blockIndex];
-                if (block) return Number(block.dataset.pdfPage);
-              }
+              // Speech blocks omit figures/notes and count a joined paragraph only once.
+              // Resolve the visible physical fragment, never index this list by a TTS locus.
               const box = scroller.getBoundingClientRect();
+              const visible = element => Array.from(element.getClientRects()).some(rect =>
+                rect.bottom > box.top && rect.top < box.bottom &&
+                rect.right > box.left && rect.left < box.right && rect.width && rect.height);
+              const range = document.createRange();
               for (const block of blocks) {
-                for (const rect of block.getClientRects()) {
-                  if (rect.bottom > box.top && rect.top < box.bottom &&
-                      rect.right > box.left && rect.left < box.right && rect.width && rect.height)
-                    return Number(block.dataset.pdfPage);
+                if (!visible(block)) continue;
+                if (!block.querySelector('[data-pdf-page]')) return Number(block.dataset.pdfPage);
+                // A paragraph box can span several columns. Test actual text runs in
+                // document order, including text wrapped by highlights or saved words.
+                const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+                let node;
+                while ((node = walker.nextNode())) {
+                  if (!node.nodeValue.trim()) continue;
+                  range.selectNodeContents(node);
+                  if (visible(range)) return Number(node.parentElement.closest('[data-pdf-page]').dataset.pdfPage);
                 }
               }
               return null;

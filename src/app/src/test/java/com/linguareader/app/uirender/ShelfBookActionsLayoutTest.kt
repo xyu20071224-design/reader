@@ -30,6 +30,41 @@ import org.robolectric.annotation.GraphicsMode
 class ShelfBookActionsLayoutTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun narrowEnglishCardOffersExplanationSetupOnlyWhenWiredAndKeepsActionsSeparate() {
+        var opens = 0
+        var setups = 0
+        var removes = 0
+        val wired = androidx.compose.runtime.mutableStateOf(false)
+        val book = Book(id = "setup", title = "Test book", author = "", extractedDir = "",
+            coverRelativePath = null, chapters = emptyList(), addedAt = 0)
+        compose.setContent {
+            provideLinguaTheme(SkinBuiltIns.light) {
+                Box(Modifier.width(148.dp)) {
+                    ShelfBookCard(
+                        book = book, aiEnabled = false, aiStatus = null, attachingTranslation = false,
+                        aiTranslationProgress = null, onOpen = { opens++ }, onGlossary = {},
+                        onManageRoster = {}, onTranslation = {}, onLongPressDelete = { removes++ },
+                        onExplanationSetup = if (wired.value) ({ setups++ }) else null
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Explain setup").assertDoesNotExist()
+        compose.runOnIdle { wired.value = true }
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Explain setup", useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertFalse(layouts.single().hasVisualOverflow)
+        compose.onNodeWithText("Explain setup").performClick()
+        compose.onNodeWithText("Remove").assertIsDisplayed()
+        compose.onNodeWithText("Add translation").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(1, setups)
+            assertEquals(0, opens)
+            assertEquals(0, removes)
+        }
+    }
+
     @Test fun narrowEnglishCardDisplaysAndActivatesTheEntireTranslationAction() {
         var translations = 0
         var opens = 0

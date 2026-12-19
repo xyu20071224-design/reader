@@ -172,6 +172,8 @@ ${ReaderLayoutJs.CONTENT}
             }
           }
 
+          const PASSAGE_BLOCK_SELECTOR = '${ReadingPassageSelection.BLOCKS}';
+          const PASSAGE_MAX_LENGTH = ${ReadingPassageSelection.MAX_LENGTH};
 ${ReaderCoreJs.CONTENT}
           window.addEventListener('resize', function() {
             setTimeout(updateMetrics, 80);

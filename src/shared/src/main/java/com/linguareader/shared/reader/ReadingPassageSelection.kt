@@ -6,7 +6,9 @@ import org.json.JSONObject
 /** Read only the browser's active range. No translation is triggered by selecting text. */
 object ReadingPassageSelection {
     const val MAX_LENGTH = 4000
-    const val BLOCKS = "p, li, h1, h2, h3, h4, h5, h6, blockquote, td, figcaption, pre, div, section, article, header, footer"
+    // Explanation anchors follow the evidence order, including non-spoken PDF footnotes.
+    const val BLOCKS = "p, li, h1, h2, h3, h4, h5, h6, blockquote, td, figcaption, pre, div, section, article, header, footer, " +
+        "aside[data-pdf-page][role=\"doc-footnote\"]"
 
     val script = """
         (function () {

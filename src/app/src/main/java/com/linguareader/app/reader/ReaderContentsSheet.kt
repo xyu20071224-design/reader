@@ -141,6 +141,9 @@ internal fun ContentsBody(
             items(maxOf(1, sections.size)) { sectionIndex ->
                 val section = sections.getOrNull(sectionIndex)
                 val number = if (sections.size > 1) "${chapterIndex + 1}.${sectionIndex + 1}" else "${chapterIndex + 1}"
+                val pdf = book.sourceFormat == "pdf"
+                val child = pdf && !section?.fragment.isNullOrEmpty()
+                val title = section?.title ?: chapter.title
                 val offline = if (sectionIndex == 0) offlineChapters[chapterIndex] else null
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)
@@ -151,10 +154,16 @@ internal fun ContentsBody(
                         .defaultMinSize(minHeight = t.controlHeight)
                         .padding(vertical = t.spacing.s)) {
                         Text(
-                            "$number. ${section?.title ?: chapter.title}",
+                            if (pdf) title else "$number. $title",
+                            modifier = if (child) Modifier.padding(start = t.spacing.l) else Modifier,
                             color = if (chapterIndex == currentChapter) Accent else Ink,
-                            style = t.typography.body,
-                            fontWeight = if (chapterIndex == currentChapter) FontWeight.Bold else FontWeight.Normal
+                            style = if (child) t.typography.caption else t.typography.body,
+                            fontWeight = when {
+                                child -> FontWeight.Normal
+                                chapterIndex == currentChapter -> FontWeight.Bold
+                                pdf -> FontWeight.SemiBold
+                                else -> FontWeight.Normal
+                            }
                         )
                         if (offline != null) Text(offlineChapterStatusText(offline), style = t.typography.caption,
                             color = t.colors.inkSoft)
