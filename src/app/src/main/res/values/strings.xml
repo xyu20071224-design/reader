@@ -1016,6 +1016,8 @@
     <string name="reader_explain_detailed">详</string>
     <string name="reader_explain_detail_hint">偏好会按本书保存并用于下次阅读。每条解释也可临时切换详略，不重新联网。</string>
     <string name="reader_explain_domain">文体</string>
+    <string name="reader_explain_domain_default">默认</string>
+    <string name="reader_explain_domain_default_hint">沿用原来的默认文体（%1$s）</string>
     <string name="reader_explain_classical">古典文本</string>
     <string name="reader_explain_philosophy">哲学文本</string>
     <string name="reader_explain_policy">资料范围</string>

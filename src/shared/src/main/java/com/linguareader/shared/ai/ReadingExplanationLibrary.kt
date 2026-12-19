@@ -77,10 +77,13 @@ data class ReadingExplanationBookSettings(
     val domain: String = ReadingExplanationDomain.CLASSICAL,
     val materialPolicy: String = ReadingExplanationPolicy.MATERIALS_FIRST,
     val providerId: String = "",
-    val configured: Boolean = false
+    val configured: Boolean = false,
+    // Keep a concrete domain for older readers and distinguish an explicit choice from inheritance.
+    val useDefaultDomain: Boolean = !configured
 ) {
     fun toJson(): JSONObject = JSONObject().put("detailLevel", detailLevel).put("domain", domain)
         .put("materialPolicy", materialPolicy).put("providerId", providerId).put("configured", configured)
+        .put("useDefaultDomain", useDefaultDomain)
 
     companion object {
         fun fromJson(json: JSONObject) = ReadingExplanationBookSettings(
@@ -88,7 +91,8 @@ data class ReadingExplanationBookSettings(
             domain = json.optString("domain", ReadingExplanationDomain.CLASSICAL),
             materialPolicy = json.optString("materialPolicy", ReadingExplanationPolicy.MATERIALS_FIRST),
             providerId = json.optString("providerId", ""),
-            configured = json.optBoolean("configured", false)
+            configured = json.optBoolean("configured", false),
+            useDefaultDomain = json.optBoolean("useDefaultDomain", !json.optBoolean("configured", false))
         )
     }
 }
@@ -198,7 +202,10 @@ class ReadingExplanationStore(private val directory: File) : BookScopedStore {
      */
     fun bookSettings(bookId: String): ReadingExplanationBookSettings = synchronized(lock) {
         val stored = readBook(bookId).optJSONObject("settings")
-        if (stored != null) return@synchronized ReadingExplanationBookSettings.fromJson(stored)
+        if (stored != null) {
+            val settings = ReadingExplanationBookSettings.fromJson(stored)
+            return@synchronized if (settings.useDefaultDomain) settings.copy(domain = defaults().domain) else settings
+        }
         val fallback = defaults()
         ReadingExplanationBookSettings(
             detailLevel = fallback.detailLevel,

@@ -1026,6 +1026,8 @@
     <string name="reader_explain_detailed">Detailed</string>
     <string name="reader_explain_detail_hint">Preferences are saved for this book and apply to future reading. Change detail for an individual explanation without another network request.</string>
     <string name="reader_explain_domain">Text type</string>
+    <string name="reader_explain_domain_default">Default</string>
+    <string name="reader_explain_domain_default_hint">Uses your original default text type (%1$s)</string>
     <string name="reader_explain_classical">Classical text</string>
     <string name="reader_explain_philosophy">Philosophical text</string>
     <string name="reader_explain_policy">Source policy</string>

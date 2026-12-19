@@ -187,6 +187,27 @@ class ReadingExplanationLibraryTest {
         assertFalse(settingsA.toJson().has("allowPhilosophicalInference"))
     }
 
+    @Test fun defaultDomainFollowsLegacyChoiceWithoutResettingBookSettings() {
+        val initial = store().bookSettings("book")
+        assertTrue(initial.useDefaultDomain)
+        assertEquals(ReadingExplanationDomain.CLASSICAL, initial.domain)
+        val explicit = ReadingExplanationBookSettings("short", ReadingExplanationDomain.CLASSICAL,
+            ReadingExplanationPolicy.MATERIALS_ONLY, "provider", configured = true)
+        val oldJson = explicit.toJson().apply { remove("useDefaultDomain") }
+        assertEquals(explicit, ReadingExplanationBookSettings.fromJson(oldJson))
+        store().saveBookSettings("other", explicit)
+        val inherited = explicit.copy(useDefaultDomain = true)
+        store().saveBookSettings("book", inherited)
+        val legacy = ReadingExplanationDefaults(domain = ReadingExplanationDomain.PHILOSOPHY)
+        store().saveDefaults(legacy)
+        assertEquals(inherited.copy(domain = legacy.domain), store().bookSettings("book"))
+        assertEquals(explicit, store().bookSettings("other"))
+        store().saveMaterial("book", ReadingExplanationMaterial(name = "Note", text = "Text"),
+            store().bookSettings("book").copy(detailLevel = "medium"))
+        assertTrue(store().bookSettings("book").useDefaultDomain)
+        assertEquals(legacy, store().defaults())
+    }
+
     @Test fun deletionInvalidatesInFlightGenerationsAcrossStoreInstances() {
         val oldToken = store().generationToken("book")
         store().delete("book")

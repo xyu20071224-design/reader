@@ -38,6 +38,7 @@ import com.linguareader.app.components.LinguaSheet
 import com.linguareader.app.skin.LocalDesignTokens
 import com.linguareader.shared.ai.AiSettings
 import com.linguareader.shared.ai.ReadingExplanationBookSettings
+import com.linguareader.shared.ai.ReadingExplanationDomain
 import com.linguareader.shared.ai.ReadingExplanationMaterial
 import com.linguareader.shared.ai.ReadingExplanationMaterialRole
 import com.linguareader.shared.ai.ReadingExplanationStore
@@ -48,6 +49,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+
+private const val DEFAULT_DOMAIN_CHOICE = "default"
 
 /** Pre-reading per-book explanation setup. Reading-time UI only exposes detail level. */
 @Composable
@@ -64,7 +67,7 @@ internal fun ReaderExplanationSetupDialog(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var providerId by remember(book.id) { mutableStateOf("") }
-    var preferences by remember(book.id) { mutableStateOf(ReaderExplanationPreferences()) }
+    var preferences by remember(book.id) { mutableStateOf(ReadingExplanationBookSettings()) }
     var materials by remember(book.id) { mutableStateOf(emptyList<ReadingExplanationMaterial>()) }
     var showEditor by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf(ReaderExplanationMaterialDraft()) }
@@ -92,7 +95,7 @@ internal fun ReaderExplanationSetupDialog(
             val (settings, loadedMaterials, legacyProvider) = withContext(Dispatchers.IO) {
                 Triple(store.bookSettings(book.id), store.materials(book.id), providerStore.load())
             }
-            preferences = ReaderExplanationPreferences(settings.detailLevel, settings.domain, settings.materialPolicy)
+            preferences = settings
             providerId = settings.providerId.ifBlank {
                 if (settings.configured) "" else legacyProvider
             }
@@ -123,16 +126,10 @@ internal fun ReaderExplanationSetupDialog(
         }
     }
 
-    fun settings(next: ReaderExplanationPreferences = preferences, provider: String = providerId) =
-        ReadingExplanationBookSettings(
-            detailLevel = next.detail,
-            domain = next.domain,
-            materialPolicy = next.materialPolicy,
-            providerId = provider,
-            configured = true
-        )
+    fun settings(next: ReadingExplanationBookSettings = preferences, provider: String = providerId) =
+        next.copy(providerId = provider, configured = true)
 
-    suspend fun saveSettings(next: ReaderExplanationPreferences = preferences, provider: String = providerId) {
+    suspend fun saveSettings(next: ReadingExplanationBookSettings = preferences, provider: String = providerId) {
         val snapshot = settings(next, provider)
         withContext(Dispatchers.IO) { store.saveBookSettings(book.id, snapshot) }
     }
@@ -161,15 +158,26 @@ internal fun ReaderExplanationSetupDialog(
                 }
             }
             ExplanationHeading(stringResource(R.string.reader_explain_domain))
-            ExplanationChoices(preferences.domain, listOf(
-                "classical" to stringResource(R.string.reader_explain_classical),
-                "philosophy" to stringResource(R.string.reader_explain_philosophy)
-            ), !busy) {
-                val next = preferences.copy(domain = it)
+            val choice = if (preferences.useDefaultDomain) DEFAULT_DOMAIN_CHOICE else preferences.domain
+            ExplanationChoices(choice, listOf(
+                DEFAULT_DOMAIN_CHOICE to stringResource(R.string.reader_explain_domain_default),
+                ReadingExplanationDomain.CLASSICAL to stringResource(R.string.reader_explain_classical),
+                ReadingExplanationDomain.PHILOSOPHY to stringResource(R.string.reader_explain_philosophy)
+            ), !busy) { selected ->
                 operation {
+                    val inherit = selected == DEFAULT_DOMAIN_CHOICE
+                    val domain = if (inherit) withContext(Dispatchers.IO) { store.defaults().domain } else selected
+                    val next = preferences.copy(domain = domain, useDefaultDomain = inherit)
                     saveSettings(next)
                     preferences = next
                 }
+            }
+            if (preferences.useDefaultDomain) {
+                val label = if (preferences.domain == ReadingExplanationDomain.PHILOSOPHY)
+                    R.string.reader_explain_philosophy else R.string.reader_explain_classical
+                Text(stringResource(R.string.reader_explain_domain_default_hint, stringResource(label)),
+                    style = LocalDesignTokens.current.typography.caption,
+                    color = LocalDesignTokens.current.colors.inkSoft)
             }
             ExplanationHeading(stringResource(R.string.reader_explain_policy))
             ExplanationChoices(preferences.materialPolicy, listOf(
