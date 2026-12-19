@@ -128,6 +128,10 @@ def verify_stage(stage):
 
 
 def fsync_directory(directory):
+    # Windows cannot open a directory with os.open. The staged file has already
+    # been flushed before os.replace, as in scripts/publish_packs.mjs.
+    if os.name == 'nt':
+        return
     fd = os.open(directory, os.O_RDONLY)
     try:
         os.fsync(fd)

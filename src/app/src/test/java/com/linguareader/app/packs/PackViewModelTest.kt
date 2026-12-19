@@ -137,7 +137,11 @@ class PackViewModelTest {
         val vm = AppViewModel(app)
         val lookup = WordLookup(word = "harbor", sentence = "harbor", paragraph = "harbor", sentenceOffset = 0, x = 0f, y = 0f)
         try {
-            await("Initial pack list") { vm.state.value.packs.dictionaryPack?.version == "1" }
+            // refreshPacks and refresh finish independently. Let the latter publish the initial
+            // vocabulary on Main and release its transaction before runBlocking calls lookup.
+            await("Initial pack list and vocabulary") {
+                !vm.state.value.loading && vm.state.value.packs.dictionaryPack?.version == "1"
+            }
             assertEquals("n. 旧释义", vm.lookup(lookup).entry?.senses?.first()?.text)
             vm.previewPack(Uri.fromFile(bundle))
             await("Bundle preview") { vm.packDialog.value.preview != null && !vm.state.value.packs.installing }
@@ -174,6 +178,7 @@ class PackViewModelTest {
         val vm = AppViewModel(app)
         val request = WordLookup("harbor", "The harbor is quiet.", "The harbor is quiet.", 4, 0f, 0f)
         try {
+            await("Initial vocabulary") { !vm.state.value.loading }
             val choices = vm.readerDictionaries()
             assertTrue(choices.any { it.packId == null })
             assertTrue(choices.any { it.packId == "reader-first" })

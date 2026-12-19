@@ -19,6 +19,27 @@ def module(name):
 
 a=module('activate');c=module('install_config')
 
+class DirectoryFlushTests(unittest.TestCase):
+    def test_windows_does_not_open_directories_as_regular_files(self):
+        directory = Path('packs')
+        with patch.object(a, 'os') as system:
+            system.name = 'nt'
+            a.fsync_directory(directory)
+            system.open.assert_not_called()
+
+    def test_posix_directory_flush_failure_is_reported_and_handle_is_closed(self):
+        directory = Path('packs')
+        with patch.object(a, 'os') as system:
+            system.name = 'posix'
+            system.open.return_value = 42
+            system.fsync.side_effect = OSError('flush failed')
+            with self.assertRaisesRegex(OSError, 'flush failed'):
+                a.fsync_directory(directory)
+            system.open.assert_called_once_with(directory, system.O_RDONLY)
+            system.fsync.assert_called_once_with(42)
+            system.close.assert_called_once_with(42)
+
+
 class DeploymentTests(unittest.TestCase):
     def setUp(self):
         self.temporary=tempfile.TemporaryDirectory(prefix='lr-activate-');self.root=Path(self.temporary.name);self.public=self.root/'public'
