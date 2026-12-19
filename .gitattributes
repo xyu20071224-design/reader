@@ -7,3 +7,4 @@ scripts/dictionary-licenses/*.txt text eol=lf -whitespace
 
 # CI retry wrapper is executed by bash on Linux/macOS/Windows runners.
 scripts/gradle_with_retry.sh text eol=lf
+src/tools/alignment-eval/*.sh text eol=lf

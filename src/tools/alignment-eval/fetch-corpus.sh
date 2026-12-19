@@ -37,7 +37,7 @@ selected() {
 
 verify() {
   local target="$1" expected="$2"
-  if [ ! -s "$target" ]; then
+  if [ ! -f "$target" ] || [ ! -s "$target" ]; then
     echo "[missing] $target"
     return 1
   fi
@@ -71,14 +71,23 @@ while IFS=$'\t' read -r id rel sha bytes license url usedBy; do
 
   echo "[fetch] $id ← $url（$license）"
   mkdir -p "$(dirname "$target")"
-  if ! curl -fL --retry 3 -o "$target.part" "$url"; then
-    rm -f "$target.part"
+  if [ -d "$target" ]; then
+    echo "[fail] $id 的目标路径是目录" >&2
+    fail=1
+    continue
+  fi
+  part="$(mktemp "$target.part.XXXXXXXX")"
+  if ! curl -fL --retry 3 -o "$part" "$url"; then
+    rm -f -- "$part"
     echo "[fail] $id 下载失败" >&2
     fail=1
     continue
   fi
-  mv "$target.part" "$target"
-  verify "$target" "$sha" || fail=1
+  # 校验通过后才发布，来源更新或内容损坏时仍可使用之前的基准。
+  if ! verify "$part" "$sha" || ! mv -- "$part" "$target"; then
+    rm -f -- "$part"
+    fail=1
+  fi
 done < "$MANIFEST"
 
 echo

@@ -156,5 +156,8 @@ jobs:
       - name: 只读词典导出契约测试
         run: python3 -m unittest discover -s scripts/alignment-corpus -p 'test_*.py' -v
 
+      - name: 评估语料下载和替换测试
+        run: bash src/tools/alignment-eval/test-fetch-corpus.sh
+
       - name: 安装脚本语法检查
         run: bash -n deploy/packs/install-ubuntu.sh

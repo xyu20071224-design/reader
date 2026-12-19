@@ -55,7 +55,7 @@ dependencies {
 //   （jpackage 日志 "Input length = 1"），故不列为目标格式；Deb 需要宿主有 dpkg-deb
 //   （开发机没有、GitHub ubuntu-latest 有）。app-image（createDistributable）三平台都可用，
 //   始终作为可分发产物之一。
-// - Windows：Exe（不依赖 WiX；Msi 需要 WiX，本机无法验证）。
+// - Windows：Exe 和 Msi 都需要 WiX。Compose 会为打包任务准备 WiX。
 // - macOS：Dmg。
 // 三平台产物必须由对应 OS（或对应 CI runner）构建，见 .github/workflows/platform-build.yml。
 val hostOs = System.getProperty("os.name").lowercase()
@@ -70,6 +70,11 @@ compose.desktop.application {
         .orElse("com.linguareader.desktop.LinguaReaderAppKt")
         .get()
     nativeDistributions {
+        if (hostOs.startsWith("windows")) {
+            providers.gradleProperty("lrWindowsBuildRoot").orNull?.let { path ->
+                outputBaseDir.set(File(path, "compose"))
+            }
+        }
         targetFormats(*desktopFormats.toTypedArray())
         modules("java.sql") // Required by SQLite JDBC in the packaged runtime.
         packageName = "LinguaReader"
