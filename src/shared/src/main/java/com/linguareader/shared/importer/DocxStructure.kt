@@ -79,6 +79,62 @@ internal class DocxNumbering(xml: Element?, private val styles: Map<String, Elem
 
 private class WordCell(val text: String, val width: Int, val heading: Boolean, var height: Int = 1)
 
+private val truthOperator = Regex("[¬∧∨→↔⇒⇔⊃≡⊕∼~∣]|且|或|非|当且仅当")
+private val truthGap = Regex("[ \\u00a0]{2,}")
+private val truthValue = Regex("[TFＴＦ]")
+
+/**
+ * A Word cell may hold several truth-table columns aligned with spaces. Accept only
+ * a complete enumeration of inputs, with the same logical widths in every row.
+ * Never infer or recompute results, even for a table containing an author's error.
+ */
+private fun truthTable(rows: List<List<WordCell>>): String? {
+    val inputs = when (rows.size) {
+        3 -> 1
+        5 -> 2
+        9 -> 3
+        17 -> 4
+        else -> return null
+    }
+    val widths = mutableListOf<Int>()
+    val combinations = mutableSetOf<String>()
+    val split = rows.mapIndexed { i, row ->
+        if (row.size !in 1..16 || row.size != rows.first().size) return null
+        val columns = row.flatMapIndexed { j, cell ->
+            if (cell.width != 1 || cell.height != 1 || !cell.text.startsWith("<p>") || !cell.text.endsWith("</p>")) return null
+            val text = cell.text.removeSurrounding("<p>", "</p>").replace("&#160;", " ").trim()
+            if (text.length !in 1..512 || '<' in docxInlineTag.replace(text, "")) return null
+            val parts = splitDocxColumns(text, truthGap)
+            if (parts.isEmpty()) return null
+            if (i == 0) widths.add(parts.size) else if (parts.size != widths[j]) return null
+            parts
+        }
+        if (columns.size !in (inputs + 1)..16) return null
+        val plain = columns.map { docxInlineTag.replace(it, "").trim() }
+        if (i == 0) {
+            if (plain.any { it.isEmpty() } || plain.drop(inputs).none(truthOperator::containsMatchIn)) return null
+        } else {
+            if (!plain.all(truthValue::matches)) return null
+            val key = plain.take(inputs).joinToString("").replace('Ｔ', 'T').replace('Ｆ', 'F')
+            if (!combinations.add(key)) return null
+        }
+        columns
+    }
+    return buildString {
+        append("<table class=\"lr-truth\"><thead>")
+        split.forEachIndexed { i, row ->
+            if (i == 1) append("</thead><tbody>")
+            append("<tr>")
+            for (value in row) {
+                if (i == 0) append("<th scope=\"col\"><p>$value</p></th>")
+                else append("<td><p>$value</p></td>")
+            }
+            append("</tr>")
+        }
+        append("</tbody></table>")
+    }
+}
+
 internal fun docxTable(table: Element, render: (Element) -> String): String {
     var above = emptyMap<Int, WordCell>()
     val rows = table.children().filter { it.localName == "tr" }.map { row ->
@@ -110,6 +166,7 @@ internal fun docxTable(table: Element, render: (Element) -> String): String {
         above = next
         cells
     }
+    truthTable(rows)?.let { return it }
     return buildString {
         append("<table>")
         for (row in rows) {

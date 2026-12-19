@@ -106,7 +106,9 @@ private class DocxBody(private val root: File, private val document: File, priva
         fun flush() {
             if (body.isEmpty()) return
             val name = "chapter_" + (result.size + 1) + ".xhtml"
-            File(output, name).writeText(chapterXhtml(chapterTitle, body.toString()))
+            val xhtml = chapterXhtml(chapterTitle, formatDocxProofs(body.toString()))
+                .replaceFirst("<body>", "<body class=\"lr-docx-v2\">")
+            File(output, name).writeText(xhtml)
             result += Chapter(chapterTitle, name)
             body.setLength(0)
         }
@@ -117,7 +119,7 @@ private class DocxBody(private val root: File, private val document: File, priva
                     val level = headingLevel(el)
                     val html = inline(el)
                     if (html.isBlank()) return
-                    val text = if (level == 1) el.select("*|t").joinToString("") { it.wholeText() }.trim() else ""
+                    val text = if (level == 1) Jsoup.parseBodyFragment(html).body().text() else ""
                     if (level == 1 && text.isNotEmpty()) {
                         flush()
                         chapterTitle = text
@@ -129,7 +131,9 @@ private class DocxBody(private val root: File, private val document: File, priva
                     if (html.startsWith("<figure>") && html.endsWith("</figure>")) body.append(html).append('\n')
                     else body.append("<$tag>$html</$tag>\n")
                 }
-                "tbl" -> inline(el).takeIf { it.isNotBlank() }?.let { body.append(it).append('\n') }
+                "tbl", "oMathPara", "oMath" -> inline(el).takeIf { it.isNotBlank() }?.let {
+                    body.append(if (el.localName == "tbl") it else "<p>$it</p>").append('\n')
+                }
                 "sdt", "sdtContent", "ins", "customXml" -> el.children().forEach { block(it, depth + 1) }
             }
         }
@@ -185,21 +189,27 @@ private class DocxBody(private val root: File, private val document: File, priva
         require(depth < 128) { "DOCX 正文嵌套过深" }
         fun children() = el.children().joinToString("") { inline(it, depth + 1) }
         return when (el.localName) {
-            "t" -> escapeHtml(el.wholeText())
-            "br", "cr" -> "<br/>"
+            "t" -> docxRunText(el)
+            "sym" -> docxSymbol(el)
+            "oMath", "oMathPara" -> docxMath(el, depth, ::inline)
+            "br", "cr" -> if (el.value("type") == "page") "<br class=\"lr-docx-page-break\"/>" else "<br/>"
             "tab" -> "&#160;&#160;&#160;&#160;"
             "noBreakHyphen" -> "‑"
             "softHyphen" -> "&#173;"
             "p" -> {
                 val properties = el.child("pPr")
                 val label = if (properties == null) "" else numbering.label(properties)
-                label + children()
+                label + children() + docxShapeFigure(el).orEmpty()
             }
             "hyperlink", "sdt", "sdtContent", "ins", "smartTag", "customXml" -> children()
             "r" -> {
                 var html = children()
                 if (html.isEmpty()) return ""
                 val props = el.child("rPr")
+                when (props?.child("vertAlign")?.value("val")) {
+                    "subscript" -> html = docxScript(html, false)
+                    "superscript" -> html = docxScript(html, true)
+                }
                 fun enabled(name: String) = props?.child(name)?.value("val")?.lowercase()?.let { it !in setOf("0", "false", "off") } == true
                 if (enabled("b")) html = "<strong>$html</strong>"
                 if (enabled("i")) html = "<em>$html</em>"

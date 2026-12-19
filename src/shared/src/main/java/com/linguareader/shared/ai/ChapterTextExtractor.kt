@@ -1,6 +1,7 @@
 package com.linguareader.shared.ai
 
 import com.linguareader.shared.data.Book
+import com.linguareader.shared.importer.flattenDocxScripts
 import org.jsoup.Jsoup
 import java.io.File
 
@@ -10,6 +11,7 @@ class ChapterTextExtractor {
         val file = File(book.extractedDir, chapter.relativePath)
         val text = runCatching {
             Jsoup.parse(file, "UTF-8")
+                .also { if (book.sourceFormat == "docx") flattenDocxScripts(it) }
                 .text()
                 .replace(Regex("\\s+"), " ")
                 .trim()

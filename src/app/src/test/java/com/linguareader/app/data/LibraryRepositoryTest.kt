@@ -125,6 +125,16 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun trailingDocumentCannotBeDiscardedByPlatformJson() {
+        val legacy = File(context.filesDir, "library.json")
+        val original = "[]\n" + JSONArray().put(baseBook().toJson())
+        legacy.writeText(original)
+        runBlocking { repository().loadBooks() }
+        assertTrue(legacy.isFile)
+        assertEquals(original, legacy.readText())
+    }
+
+    @Test
     fun `legacy migration tolerates one bad record instead of dropping the whole shelf`() {
         val book = baseBook()
         // loadBooks 会过滤掉 extractedDir 不存在的书，迁移用例必须先落好目录。

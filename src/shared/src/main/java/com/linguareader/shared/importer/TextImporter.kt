@@ -176,10 +176,44 @@ fun chapterXhtml(title: String, bodyHtml: String): String = """<?xml version="1.
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
 <title>${escapeHtml(title)}</title>
 </head><body>
-${bodyHtml.ifBlank { "<p></p>" }}
+${sanitizeXmlChars(bodyHtml).ifBlank { "<p></p>" }}
 </body></html>"""
 
-fun escapeHtml(value: String): String = value
+/**
+ * 只保留 XML 1.0 合法字符（#x9、#xA、#xD、#x20..#xD7FF、#xE000..#xFFFD、#x10000..#x10FFFF），
+ * 丢弃 C0 控制符、孤立代理项与 U+FFFE/U+FFFF。按 code point 遍历，合法代理对（emoji、扩展汉字）原样保留。
+ *
+ * PDF 缺 Unicode 映射的字形会抽出 U+0001/U+0002 等控制符，WebView 按 XML 解析带
+ * `<?xml ...?>` 声明的章节文件时会整页报错，所有生成 XHTML 的路径都要经这里兜底。
+ */
+fun sanitizeXmlChars(value: String): String {
+    var firstInvalid = -1
+    var index = 0
+    while (index < value.length) {
+        val codePoint = value.codePointAt(index)
+        if (!isValidXmlChar(codePoint)) {
+            firstInvalid = index
+            break
+        }
+        index += Character.charCount(codePoint)
+    }
+    if (firstInvalid < 0) return value
+    val clean = StringBuilder(value.length)
+    clean.append(value, 0, firstInvalid)
+    index = firstInvalid
+    while (index < value.length) {
+        val codePoint = value.codePointAt(index)
+        if (isValidXmlChar(codePoint)) clean.appendCodePoint(codePoint)
+        index += Character.charCount(codePoint)
+    }
+    return clean.toString()
+}
+
+private fun isValidXmlChar(codePoint: Int): Boolean =
+    codePoint == 0x9 || codePoint == 0xA || codePoint == 0xD ||
+        codePoint in 0x20..0xD7FF || codePoint in 0xE000..0xFFFD || codePoint in 0x10000..0x10FFFF
+
+fun escapeHtml(value: String): String = sanitizeXmlChars(value)
     .replace("&", "&amp;")
     .replace("<", "&lt;")
     .replace(">", "&gt;")

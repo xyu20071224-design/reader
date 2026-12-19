@@ -3,6 +3,7 @@ package com.linguareader.shared.data
 import com.linguareader.shared.app.AppContext
 import com.linguareader.shared.importer.generatedRoot
 import com.linguareader.shared.importer.retireGeneratedContent
+import com.linguareader.shared.importer.sanitizeXmlChars
 import com.linguareader.shared.sync.SyncProfiles
 import com.linguareader.shared.sync.ConflictResolver
 import com.linguareader.shared.sync.DeletionFacts
@@ -15,9 +16,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+
+private const val XHTML_REPAIR_MARKER = ".xhtml-xml-repair-v1"
 
 /**
  * 书库仓库核心（桌面迁移 M2 刀7 入 :shared；构造器收 [AppContext]）。
@@ -43,7 +45,7 @@ class LibraryRepository(
         profiles.requireActiveBook(book)
         require(book.id.isNotBlank() && book.id != "." && book.id != ".." && !book.id.contains('/') && !book.id.contains('\\'))
         val file = File(File(booksDir, book.id), "metadata.json")
-        val current = if (file.exists()) Book.fromJson(JSONObject(file.readText())) else null
+        val current = if (file.exists()) decodeMetadata(file, book.id) else null
         if (current != null && current.addedAt != book.addedAt) throw IOException("Book was reimported; old deletion refused")
         return current
     }
@@ -81,16 +83,64 @@ class LibraryRepository(
 
     private fun readBooks(): List<Book> {
         migrateLegacyMetadata()
-        return booksDir.listFiles()
+        val books = booksDir.listFiles()
             ?.filter { it.isDirectory }
             ?.mapNotNull { directory ->
                 val metadata = File(directory, "metadata.json")
                 if (!metadata.isFile) null
-                else runCatching { Book.fromJson(JSONObject(metadata.readText())) }.getOrNull()
+                else runCatching { decodeMetadata(metadata, directory.name) }.getOrNull()
             }
             ?.filter { File(it.extractedDir).isDirectory && it.chapters.isNotEmpty() }
-            ?.sortedByDescending { it.addedAt }
             ?: emptyList()
+        repairLegacyXhtmlOnce(books)
+        return books.map { previous ->
+            if (previous.sourceFormat != "docx") previous else try {
+                upgradeDocx(booksDir, previous)?.also(::writeMetadata) ?: previous
+            } catch (_: Exception) {
+                // Source or disk may be unavailable. Keep the committed revision readable and retry later.
+                previous
+            }
+        }.sortedByDescending { it.addedAt }
+    }
+
+    /**
+     * 一次性修复旧版生成的章节 XHTML：PDF 缺 Unicode 映射的字形会抽出 U+0001 等
+     * XML 1.0 非法控制符，WebView 按 XML 解析会整页报错。只清洗 .xhtml/.html 的
+     * 非法码点（临时文件 + 原子替换），不动 metadata.json、进度、生词、译本与源文件；
+     * 损坏或不可读文件逐个跳过，不阻断书库加载。数据目录下的版本标记保证只跑一次。
+     */
+    private fun repairLegacyXhtmlOnce(books: List<Book>) {
+        val marker = File(profiles.dataDir, XHTML_REPAIR_MARKER)
+        if (marker.exists()) return
+        for (book in books) {
+            runCatching { repairXhtmlChapters(book) }
+        }
+        runCatching {
+            val parent = marker.parentFile
+            if (parent != null && !parent.isDirectory) parent.mkdirs()
+            marker.writeText("1")
+        }
+    }
+
+    private fun repairXhtmlChapters(book: Book) {
+        // An import can share its directory with retained sources, older revisions and backups.
+        val root = BookDeletionPaths.existingUnredirectedChild(booksDir, File(book.id)) ?: return
+        if (File(book.extractedDir).canonicalFile != root.canonicalFile) return
+        for (path in book.chapters.map { it.relativePath }.distinct()) {
+            if (!path.endsWith(".xhtml", true) && !path.endsWith(".html", true)) continue
+            runCatching {
+                val file = BookDeletionPaths.existingUnredirectedChild(root, File(path))
+                if (file != null && file.isFile) repairXhtmlFile(file)
+            }
+        }
+    }
+
+    private fun repairXhtmlFile(file: File) {
+        // A replacement character from lenient decoding would permanently change other bytes.
+        val original = file.readBytes().decodeToString(throwOnInvalidSequence = true)
+        val sanitized = sanitizeXmlChars(original)
+        if (sanitized == original) return
+        writeTextAtomically(file, sanitized)
     }
 
     /** 导入器产出 Book 后的登记口（Android facade 的 importBook 与桌面共用）。 */
@@ -105,7 +155,11 @@ class LibraryRepository(
                 if (previous == null && File(directory, "metadata.json").exists()) {
                     throw IOException("Could not read existing book metadata")
                 }
-                val registered = if (previous == null) book else previous.copy(
+                val registered = if (previous == null) book
+                else if (book.sourceFormat == "docx" && previous.sourceFormat == "docx" &&
+                    previous.extractedDir == book.extractedDir && previous.chapters != book.chapters) {
+                    moveDocxPositions(previous, book).copy(addedAt = maxOf(book.addedAt, previous.addedAt + 1))
+                } else previous.copy(
                     sourceFormat = book.sourceFormat,
                     extractedDir = book.extractedDir, chapters = book.chapters,
                     coverRelativePath = book.coverRelativePath,
@@ -178,7 +232,13 @@ class LibraryRepository(
     private fun readMetadata(bookId: String): Book? {
         val metadata = File(File(booksDir, bookId), "metadata.json")
         if (!metadata.isFile) return null
-        return runCatching { Book.fromJson(JSONObject(metadata.readText())) }.getOrNull()
+        return runCatching { decodeMetadata(metadata, bookId) }.getOrNull()
+    }
+
+    private fun decodeMetadata(file: File, bookId: String): Book {
+        val book = Book.fromJson(file.readJsonObjectStrict())
+        if (book.id != bookId) throw IOException("Book metadata belongs to another directory")
+        return book
     }
 
     /**
@@ -344,19 +404,33 @@ class LibraryRepository(
      */
     private fun migrateLegacyMetadata() {
         if (!legacyMetadataFile.isFile) return
-        val array = runCatching { JSONArray(legacyMetadataFile.readText()) }.getOrNull() ?: return
+        val array = runCatching { legacyMetadataFile.readJsonArrayStrict() }.getOrNull() ?: return
         var migrated = 0
-        var failed = 0
+        val pending = JSONArray()
         for (index in 0 until array.length()) {
-            val book = runCatching { Book.fromJson(array.getJSONObject(index)) }.getOrNull()
-            if (book == null) {
-                failed++
-                continue
-            }
-            if (runCatching { writeMetadata(book) }.isSuccess) migrated++ else failed++
+            val book = runCatching { Book.fromJson(array.getJSONObject(index)) }.getOrNull() ?: continue
+            // A restart can leave both formats present. The per-book record may already have
+            // newer reading/listening progress, so never replace it with the legacy snapshot.
+            val target = File(File(booksDir, book.id), "metadata.json")
+            val complete = if (target.exists()) readMetadata(book.id) != null
+                else runCatching { writeMetadata(book) }.isSuccess
+            if (complete) migrated++ else pending.put(array.getJSONObject(index))
         }
-        // 只要迁出过东西就删旧文件（剩下的坏记录本来也读不出来）；
-        // 一条都没迁成功时保留原始文件，留给日后人工恢复。
-        if (migrated > 0 || failed == 0) legacyMetadataFile.delete()
+        if (migrated == 0 && array.length() > 0) return
+        if (pending.length() == 0) {
+            legacyMetadataFile.delete()
+            return
+        }
+        // Keep only retryable entries. If even this write fails, the original remains intact.
+        runCatching {
+            val legacy = legacyMetadataFile
+            val temp = File.createTempFile("library-", ".tmp", legacy.parentFile)
+            try {
+                temp.writeText(pending.toString())
+                replaceFileAtomically(temp, legacy)
+            } finally {
+                temp.delete()
+            }
+        }
     }
 }
