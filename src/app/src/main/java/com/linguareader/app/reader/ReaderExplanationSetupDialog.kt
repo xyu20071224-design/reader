@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -33,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import com.linguareader.app.components.ExpandableSettingsSection
 import com.linguareader.app.R
 import com.linguareader.app.components.LinguaSheet
 import com.linguareader.app.skin.LocalDesignTokens
@@ -136,7 +138,7 @@ internal fun ReaderExplanationSetupDialog(
 
     LinguaSheet(onDismiss = onDismiss, contentArrangement = Arrangement.Top) {
         Column(
-            Modifier.verticalScroll(rememberScrollState()),
+            Modifier.statusBarsPadding().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(LocalDesignTokens.current.spacing.s)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -151,11 +153,11 @@ internal fun ReaderExplanationSetupDialog(
             if (!loaded) {
                 return@Column
             }
-            ReaderExplanationProviderPicker(aiSettings, providerId, !busy) { id ->
-                operation {
-                    saveSettings(provider = id)
-                    providerId = id
-                }
+            Text(stringResource(R.string.reader_explain_privacy),
+                style = LocalDesignTokens.current.typography.caption, color = LocalDesignTokens.current.colors.inkSoft)
+            ExpandableSettingsSection(stringResource(R.string.reader_explain_privacy_details)) {
+                Text(stringResource(R.string.reader_explain_privacy_scope),
+                    style = LocalDesignTokens.current.typography.body, color = LocalDesignTokens.current.colors.ink)
             }
             ExplanationHeading(stringResource(R.string.reader_explain_domain))
             val choice = if (preferences.useDefaultDomain) DEFAULT_DOMAIN_CHOICE else preferences.domain
@@ -178,6 +180,18 @@ internal fun ReaderExplanationSetupDialog(
                 Text(stringResource(R.string.reader_explain_domain_default_hint, stringResource(label)),
                     style = LocalDesignTokens.current.typography.caption,
                     color = LocalDesignTokens.current.colors.inkSoft)
+            }
+            ExplanationHeading(stringResource(R.string.reader_explain_default_detail))
+            ExplanationChoices(preferences.detailLevel, listOf(
+                "short" to stringResource(R.string.reader_explain_short),
+                "medium" to stringResource(R.string.reader_explain_medium),
+                "detailed" to stringResource(R.string.reader_explain_detailed)
+            ), !busy) { detail ->
+                operation {
+                    val next = preferences.copy(detailLevel = detail)
+                    saveSettings(next)
+                    preferences = next
+                }
             }
             ExplanationHeading(stringResource(R.string.reader_explain_policy))
             ExplanationChoices(preferences.materialPolicy, listOf(
@@ -244,9 +258,12 @@ internal fun ReaderExplanationSetupDialog(
                 }
             }
             HorizontalDivider(color = LocalDesignTokens.current.colors.outline)
-            Text(stringResource(R.string.reader_explain_privacy),
-                style = LocalDesignTokens.current.typography.caption,
-                color = LocalDesignTokens.current.colors.inkSoft)
+            ReaderExplanationProviderPicker(aiSettings, providerId, !busy) { id ->
+                operation {
+                    saveSettings(provider = id)
+                    providerId = id
+                }
+            }
             error?.let {
                 Text(it, style = LocalDesignTokens.current.typography.caption,
                     color = LocalDesignTokens.current.colors.danger)

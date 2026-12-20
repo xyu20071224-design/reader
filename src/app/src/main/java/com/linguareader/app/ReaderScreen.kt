@@ -1222,6 +1222,7 @@ internal fun ReaderScreen(
             aiRemoteFailed = lookupSession.aiRemoteFailed,
             sentenceTranslationReady = SentenceTranslatorFactory.isConfigured(aiSettings),
             hasTranslation = book.hasTranslation,
+            isAiEdition = book.isAiTranslation,
             translation = lookupSession.translation,
             translationLoading = lookupSession.translationLoading,
             sentenceTranslation = lookupSession.sentenceTranslation,

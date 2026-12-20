@@ -619,7 +619,7 @@ class TranslationCoordinator(
                     feedback = feedback
                 )
                 translationRepository.replaceSentenceTranslation(book.id, result.pairIndex, newZh) != null
-            }.isSuccess
+            }.getOrDefault(false)
             retranslateInFlight.remove(book.extractedDir)
             onDone(ok)
         }

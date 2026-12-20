@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -38,7 +37,6 @@ import com.linguareader.shared.ai.ReadingExplanationStore
 import com.linguareader.shared.data.Book
 import com.linguareader.shared.ui.skin.SkinBuiltIns
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -55,8 +53,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-mdpi")
 class ReaderExplanationSheetTest {
-    @OptIn(ExperimentalTestApi::class)
-    @get:Rule val compose = createComposeRule(effectContext = StandardTestDispatcher())
+    @get:Rule val compose = createComposeRule()
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val anchor = ReadingExplanationAnchor("book", 2, 3, 0, 8, "Selected original passage")
     private val source = ReadingExplanationSource("note", "Named commentary", "Source snapshot text",
@@ -67,7 +64,6 @@ class ReaderExplanationSheetTest {
     private val result = ReadingExplanationResult(anchor, "", "classical", listOf(item),
         listOf("Insufficient parallel evidence"), sources = listOf(source))
     private val ui = mutableStateOf(ReaderExplanationUiState(anchor))
-    private val preferenceChanges = mutableListOf<ReaderExplanationPreferences>()
     private val retries = mutableListOf<Unit>()
 
     private fun show(initial: ReaderExplanationUiState) {
@@ -75,10 +71,7 @@ class ReaderExplanationSheetTest {
         compose.setContent {
             CompositionLocalProvider(LocalDesignTokens provides SkinRegistry.toDesignTokens(SkinBuiltIns.light)) {
                 MaterialTheme {
-                    ReaderExplanationSheet(ui.value, {}, {
-                        preferenceChanges += it
-                        ui.value = ui.value.copy(preferences = it)
-                    }, onRetry = { retries += Unit })
+                    ReaderExplanationSheet(ui.value, {}, onRetry = { retries += Unit })
                 }
             }
         }
@@ -138,6 +131,61 @@ class ReaderExplanationSheetTest {
         compose.onNodeWithText(defaultLabel).assertIsSelected()
         compose.onNodeWithText(context.getString(R.string.reader_explain_classical)).performClick()
         compose.waitUntil(5000) { store.bookSettings(book.id) == original }
+        compose.onNodeWithText(context.getString(R.string.reader_explain_short)).assertIsSelected()
+        clickString(R.string.reader_explain_detailed)
+        compose.waitUntil(5000) { store.bookSettings(book.id) == original.copy(detailLevel = "detailed") }
+        compose.runOnIdle { visible.value = false }
+        compose.runOnIdle { visible.value = true }
+        awaitChoices()
+        compose.onNodeWithText(context.getString(R.string.reader_explain_detailed)).assertIsSelected()
+        compose.onNodeWithText(context.getString(R.string.reader_explain_privacy)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.reader_explain_privacy_scope)).assertDoesNotExist()
+        clickString(R.string.reader_explain_privacy_details)
+        compose.onNodeWithText(context.getString(R.string.reader_explain_privacy_scope)).assertExists()
+    }
+
+    @Test
+    fun briefDefaultKeepsWarningsAndEvidenceAndRestoresOnReopen() {
+        val visible = mutableStateOf(true)
+        val current = ReaderExplanationUiState(anchor, result = result, preferences = ReaderExplanationPreferences("short"))
+        compose.setContent {
+            CompositionLocalProvider(LocalDesignTokens provides SkinRegistry.toDesignTokens(SkinBuiltIns.light)) {
+                MaterialTheme {
+                    if (visible.value) ReaderExplanationSheet(current, {}, onRetry = { error("Unexpected request") })
+                }
+            }
+        }
+        compose.onNodeWithText(item.short).assertExists()
+        compose.onNodeWithText("• Insufficient parallel evidence").assertExists()
+        clickString(R.string.reader_explain_evidence)
+        compose.onNodeWithText("Source snapshot").assertExists()
+        compose.onNodeWithText(context.getString(R.string.reader_explain_close)).performClick()
+        clickString(R.string.reader_explain_expand)
+        compose.onNodeWithText(item.detailed).assertExists()
+        compose.runOnIdle { visible.value = false }
+        compose.runOnIdle { visible.value = true }
+        compose.onNodeWithText(item.short).assertExists()
+        compose.onNodeWithText(item.detailed).assertDoesNotExist()
+    }
+
+    private fun assertExplanationVisible() {
+        try {
+            compose.onNodeWithText(item.medium).assertIsDisplayed()
+        } catch (e: AssertionError) {
+            throw AssertionError(compose.onNodeWithTag("reader_explanation_sheet").printToString(), e)
+        }
+    }
+
+    @Test
+    fun longPassageNeverPushesTheExplanationOutOfView() {
+        val long = anchor.copy(originalText = "A long original passage. ".repeat(120))
+        show(ReaderExplanationUiState(long, result = result.copy(anchor = long)))
+        assertExplanationVisible()
+        clickString(R.string.reader_full_passage)
+        compose.onNodeWithText(long.originalText).assertExists()
+        clickString(R.string.reader_hide_text)
+        compose.onNodeWithText(item.medium).assertExists()
+        assertTrue(retries.isEmpty())
     }
 
     @Test
@@ -165,12 +213,15 @@ class ReaderExplanationSheetTest {
     }
 
     @Test
-    fun onlyDetailChoiceAndExplanationContentAreShown() {
+    fun readingStartsWithTheExplanationAndNoConfiguration() {
         show(ReaderExplanationUiState(anchor, result = result,
             preferences = ReaderExplanationPreferences(detail = "medium")))
         compose.onNodeWithTag("reader_explanation_sheet").assertIsDisplayed()
         compose.onNodeWithText("Selected original passage").assertExists()
-        compose.onNodeWithText(context.getString(R.string.reader_explain_medium)).assertExists()
+        assertExplanationVisible()
+        compose.onNodeWithText(context.getString(R.string.reader_explain_medium)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.reader_explain_short)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.reader_explain_detailed)).assertDoesNotExist()
         // Configuration, privacy, history, generate/regenerate, locate and follow-up controls are gone.
         for (gone in listOf(
             R.string.reader_explain_settings,
@@ -189,11 +240,11 @@ class ReaderExplanationSheetTest {
         show(ReaderExplanationUiState(anchor, result = result,
             preferences = ReaderExplanationPreferences(detail = "medium")))
         compose.onNodeWithText("Standard saved explanation").assertExists()
-        clickString(R.string.reader_explain_short)
-        compose.onNodeWithText("Brief saved explanation").assertExists()
-        clickString(R.string.reader_explain_detailed)
+        clickString(R.string.reader_explain_expand)
         compose.onNodeWithText("Detailed saved explanation").assertExists()
-        assertEquals(listOf("short", "detailed"), preferenceChanges.map { it.detail })
+        clickString(R.string.reader_explain_collapse)
+        compose.onNodeWithText(item.medium).assertExists()
+        assertEquals("medium", ui.value.preferences.detail)
         assertTrue(retries.isEmpty())
     }
 
@@ -203,10 +254,53 @@ class ReaderExplanationSheetTest {
         compose.onNodeWithText("Interpretation").assertExists()
         compose.onNodeWithText(context.getString(R.string.reader_explain_attribution_interpreter), substring = true).assertExists()
         compose.onNodeWithText("A missing premise").assertExists()
+        compose.onNodeWithText("Source snapshot").assertDoesNotExist()
+        clickString(R.string.reader_explain_evidence)
         compose.onNodeWithText(context.getString(R.string.reader_explain_source_label, source.title)).assertExists()
+        compose.onNodeWithText("Edition 1901", substring = true).assertExists()
         compose.onNodeWithText("Source snapshot").assertExists()
+        compose.onNodeWithText(context.getString(R.string.reader_explain_close)).performClick()
+        compose.onNodeWithText("Source snapshot").assertDoesNotExist()
+        assertTrue(retries.isEmpty())
         val card = hasAnyAncestor(hasTestTag("reader_explanation_item_item"))
         compose.onNode(hasText("Standard saved explanation") and card).assertExists()
+    }
+
+    @Test
+    fun detailedDefaultTemporarilyShortensOnlyThisItem() {
+        val second = item.copy(id = "other", short = "Another brief point", detailed = "Another detailed point",
+            citations = emptyList(), medium = "Another standard point")
+        show(ReaderExplanationUiState(anchor, result = result.copy(items = listOf(item, second)),
+            preferences = ReaderExplanationPreferences("detailed")))
+        val card = hasAnyAncestor(hasTestTag("reader_explanation_item_item"))
+        compose.onNode(hasText(context.getString(R.string.reader_explain_collapse)) and card)
+            .performScrollTo().performClick()
+        compose.onNodeWithText(item.short).assertIsDisplayed()
+        compose.onNodeWithText(second.detailed).assertExists()
+        compose.onNodeWithText(second.short).assertDoesNotExist()
+        clickString(R.string.reader_explain_expand)
+        compose.onNodeWithText(item.detailed).assertIsDisplayed()
+        assertEquals("detailed", ui.value.preferences.detail)
+        assertTrue(retries.isEmpty())
+    }
+
+    @Test
+    fun offlineExcerptsAreAvailableWithoutRepeatingSelectionOrExposingOffsets() {
+        val reason = context.getString(R.string.reader_explain_offline)
+        val offline = ReadingExplanationEngine.offline(
+            ReadingExplanationRequest(anchor, sources = listOf(source.copy(selectedByUser = true))), reason)
+        show(ReaderExplanationUiState(anchor, result = offline))
+        compose.onNodeWithText(anchor.originalText).assertIsDisplayed()
+        compose.onNodeWithText("• $reason").assertIsDisplayed()
+        compose.onNodeWithText(source.text).assertDoesNotExist()
+        clickString(R.string.reader_explain_evidence)
+        compose.onNodeWithText(source.text).assertExists()
+        compose.onNodeWithText("offsets:", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.reader_evidence_chapter, 3), substring = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.reader_evidence_paragraph, 4), substring = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.reader_explain_close)).performClick()
+        compose.onNodeWithText(anchor.originalText).assertIsDisplayed()
+        assertTrue(retries.isEmpty())
     }
 
     @Test

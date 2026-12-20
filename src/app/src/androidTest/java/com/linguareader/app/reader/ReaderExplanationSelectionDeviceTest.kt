@@ -119,9 +119,8 @@ class ReaderExplanationSelectionDeviceTest {
                         }
                     })
                     explanation.value?.let { state ->
-                        ReaderExplanationSheet(state, { explanation.value = null }, {}, {}, {}, {}, {},
-                            { error("Viewing local evidence must not generate a request") },
-                            { _, _ -> error("Viewing local evidence must not send a follow-up") }, {}, {})
+                        ReaderExplanationSheet(state, { explanation.value = null },
+                            onRetry = { error("Viewing local evidence must not generate a request") })
                     }
                 }
             }

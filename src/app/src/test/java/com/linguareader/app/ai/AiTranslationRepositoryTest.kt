@@ -3,15 +3,19 @@ package com.linguareader.app.ai
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.linguareader.app.AppUiState
 import com.linguareader.app.data.Book
 import com.linguareader.app.data.Chapter
+import com.linguareader.app.data.LibraryRepository
 import com.linguareader.app.data.WordLookup
 import com.linguareader.app.translation.TranslationMatchLevel
 import com.linguareader.app.translation.TranslationMemoryRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -357,6 +361,38 @@ class AiTranslationRepositoryTest {
             WordLookup("Hello", "Hello world.", "Hello world.", 0, 0f, 0f)
         )
         assertEquals("译0：Hello world.", neighbour?.chinese)
+    }
+
+    @Test
+    fun unwritableSentencePairDoesNotReportSuccess() = runBlocking {
+        val book = makeSourceBook().copy(translationBookId = Book.AI_TRANSLATION_ID_PREFIX + sourceBookId)
+        val chat = FakeChat().apply { retranslateReply = "1926年，他离开了那座小镇。" }
+        val repository = repository(chat)
+        val memory = TranslationMemoryRepository(ApplicationProvider.getApplicationContext())
+        memory.attachGenerated(book, repository.translateBook(book) { })
+        val lookup = WordLookup("left", "In 1926 he left the town.", "In 1926 he left the town.", 12, 0f, 0f)
+        val hit = requireNotNull(memory.lookup(book, 0, lookup))
+        val testScope = this
+        val host = object : TranslationHost {
+            override val scope = testScope
+            override fun snapshot() = AppUiState(aiSettings = AiSettings(enabled = true, apiKey = "fixture"))
+            override fun updateState(transform: (AppUiState) -> AppUiState) = error("Unexpected state change")
+            override fun refreshLibrary() = error("Unexpected refresh")
+        }
+        val coordinator = TranslationCoordinator(context, LibraryRepository(context),
+            BookContextRepository(context, AiSettingsStore(context)), BookGlossaryRepository(context),
+            repository, memory, host)
+        suspend fun replace(index: Int): Boolean {
+            val result = CompletableDeferred<Boolean>()
+            coordinator.retranslateTranslation(book, hit.copy(pairIndex = index), null) { result.complete(it) }
+            return withTimeout(5_000) { result.await() }
+        }
+        val calls = chat.calls
+        assertEquals(false, replace(Int.MAX_VALUE))
+        assertEquals(hit.chinese, memory.lookup(book, 0, lookup)?.chinese)
+        assertEquals(true, replace(hit.pairIndex))
+        assertEquals(chat.retranslateReply, memory.lookup(book, 0, lookup)?.chinese)
+        assertEquals(calls + 2, chat.calls)
     }
 
     @Test

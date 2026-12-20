@@ -113,21 +113,6 @@ internal fun ReaderExplanationSession(
     ReaderExplanationSheet(
         state = ui,
         onDismiss = onDismiss,
-        onPreferencesChange = { prefs ->
-            ui = ui.copy(preferences = prefs)
-            scope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        val current = store.bookSettings(book.id)
-                        store.saveBookSettings(book.id, current.copy(detailLevel = prefs.detail))
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // Detail-level persistence is best-effort; reading must not fail for it.
-                }
-            }
-        },
         onRetry = { scope.launch { generateInternal("", false) } }
     )
 }
