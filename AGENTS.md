@@ -1,150 +1,147 @@
-# AGENTS.md — LinguaReader / 语境阅读
+# LinguaReader 项目专属规则 · v1.0.0
 
-面向中文母语学习者的**英文阅读器**。核心闭环：导入图书 → 点击语境查词 → 收藏例句 → 间隔复习 → CSV 导出，外加多引擎「听书」。**离线优先**：默认不联网，所有联网能力都是可选增强且必须有离线降级路径。
+> 2026-12-19 · 正式版。仅适用于 LinguaReader，沿用全局权限和报告规则。项目旧文档中的执行约定与本版冲突时，以本版为准。路径相对 Reader 仓库根目录，LR 条号独立编号。
 
-开发与验收按 [FEATURE_SPEC.md](FEATURE_SPEC.md) 第 2–5 节执行。先确认提交、平台和工作树差异。第 6 节与旧方案用于查历史，测试结果按 [VALIDATION.md](VALIDATION.md) 的具体提交核对。按提交包含关系确认主线范围，发布和真机验收另行核实。
+**日常流程**　手机端开发 → 针对性验证 → 主 Agent 本地提交 → 涉及应用时按该提交构建、登记和交付 APK → 用户自行安装。推送另行授权。
 
-## ⚠️ 三个最容易踩的前提
+## 一、项目定位与开发总则
 
-1. **Gradle 根在 `src/`，不是仓库根。** 所有 gradle 命令都在 `src/` 下执行（仓库根没有 `gradlew`）；`toolchain/build.sh` / `build.ps1` 已自己 `cd` 过去。
-2. **开发机已迁到 Linux（CachyOS，2026-09-08），Windows 旧机仍在。** Linux 一律走 `./toolchain/build.sh <task>`（自带 JDK/SDK/GRADLE_USER_HOME，别裸调 `gradlew`）；Windows 旧机走 `.\toolchain\build.ps1 <task>` 或 `.\gradlew.bat`。`cd` 不跨命令保留，用工具的 `workdir` 参数。
-3. **`readest-src/`、`Readest/` 不是本项目代码。** 它们是另一个开源阅读器 Readest 的源码与安装目录，仅作参考（已在 `.gitignore`）。改动本项目时绝不要动它们，也不要把它们的结论当作本项目事实。
+### LR-1.1 手机端优先
 
-## 常用命令
+优先保障 Android 的导入、阅读、查词、收藏复习、导出和听书体验。共享层、同步、AI 和语音服务按手机端需求维护。保留桌面源码，暂停主动适配、功能追平、构建和验收。
 
-```bash
-# Linux（当前开发机；脚本自己切到 src/，无需 cd）
-./toolchain/build.sh assembleDebug             # 构建调试 APK
-./toolchain/build.sh installDebug              # 安装到已连接设备/模拟器
-./toolchain/build.sh testDebugUnitTest         # :app JVM 单元测试（Robolectric）
-./toolchain/build.sh :app:testDebugUnitTest :shared:test --continue  # Android 和共享层
-./toolchain/build.sh :desktopApp:test         # 桌面和共享逻辑变更时补跑
-./toolchain/build.sh connectedDebugAndroidTest # 仪器测试（需设备）
+### LR-1.2 小步开发
 
-# 真机上已装正式调试包时，装一个并存的验证包（applicationId 加 .verify 后缀）
-./toolchain/build.sh assembleDebug -PverifyBuild
+快速迭代，优先复用现有实现，选择可靠、易改、可体验的小步方案。不为未来平台预建抽象，不顺带重构或清理无关警告。
 
-source toolchain/env.sh                        # 人手调 adb / apksigner / aapt2 前先 source
-```
+### LR-1.3 判断依据
 
-```powershell
-# Windows 旧机（工作目录：C:\Users\nagisa\work\reader\src）
-.\gradlew.bat assembleDebug            # 构建调试 APK
-.\gradlew.bat installDebug             # 安装到已连接设备/模拟器
-.\gradlew.bat :app:testDebugUnitTest :shared:test --continue  # Android 和共享层
-.\gradlew.bat :desktopApp:test         # 桌面和共享逻辑变更时补跑
-.\gradlew.bat connectedDebugAndroidTest # 仪器测试（需设备）
+核对目标平台、当前提交和工作树。`FEATURE_SPEC.md` 第 2–4 节定义预期行为和数据约束，第 5 节提供验收场景。用源码核实实现，用本轮结果判断表现。历史记录仅适用于对应版本和环境。出现差异先区分缺陷、需求变化与文档过期。
 
-# 真机上已装正式调试包时，装一个并存的验证包（applicationId 加 .verify 后缀）
-.\gradlew.bat assembleDebug -PverifyBuild
-```
+## 二、自主决策与权限边界
 
-⚠️ **发 Release / 给用户装的 APK 必须走 `toolchain/build.sh`（Linux）或 `toolchain/build.ps1`（Windows）构建**（或等价地把 `HOME`/`-Duser.home` 重定向到 `toolchain/guser-linux` / `toolchain/guser`）。debug 包默认用 `user.home` 下的 debug.keystore 签名：走脚本签的是工作区内的密钥库，绕过它直接 `gradlew` 会签成真实用户密钥库——两个签名的包互相拒绝覆盖安装（2026-09-06 v1.6.2 首次发版就踩了：Release 资产传了错误签名的 APK，用户装不上）。
+### LR-2.1 普通事项自主处理
 
-**两台机器的 debug.keystore 必须是同一份**：2026-09-08 迁到 Linux 时 AGP 自动生成了新密钥（`4F:10:73…`），与手机上已装包（`FF:9D…83:6F`）不同，覆盖安装必被拒；已把 Windows 侧 `toolchain/guser/.android/debug.keystore` 拷到 `toolchain/guser-linux/.android/debug.keystore` 并复核指纹一致。**别删也别重新生成这两份密钥库。**
+在用户授权的开发范围内，自主决定实现、局部交互、性能优化、关联修复与测试。仅要求解释、设计或审查时保持只读，发现的问题只在回复中列出，不更新文件或 Git 引用。
 
-自建 TTS 服务端见 `.agents/memory/tts-server-stack.md`。
+### LR-2.2 重大改动先确认
 
-## 构建事实（`src/app/build.gradle.kts`、`src/build.gradle.kts`）
+改变产品方向或主要操作习惯、删减功能、大规模重构、更换技术栈、引入大型依赖或外部服务、不兼容迁移、破坏桌面兼容性、改变隐私或费用边界时，先给出影响、推荐方案与备选方案。只暂停依赖决定的工作，已授权范围不重复询问。
 
-| 项 | 值 |
+### LR-2.3 保护用户数据和费用
+
+测试用隔离数据、副本或模拟服务，不靠卸载、清库、重置或删除旧音频排障。新增联网功能默认关闭，用户能控制发送范围，未配置、离线、失败或超时均可降级。未经授权不得外发文本或调用付费接口。密钥、口令、令牌和私人书籍内容不得进入提交、日志、截图或文档。
+
+## 三、功能开发与缺陷修复
+
+### LR-3.1 保持平台和功能边界
+
+`src/shared/` 保持纯 Kotlin/JVM，Android 适配放在 `src/app/`，按当前最低 SDK 检查兼容性。新增文案同步中英文资源、占位符和复数形式。保存、导入和删除沿用全局 Snackbar 等反馈机制。
+
+### LR-3.2 按改动检查关联影响
+
+只检查受影响的调用方和场景。改断句、听书或高亮时按 LR-8.1 查相关专题。
+
+| 改动 | 重点保护 |
 | --- | --- |
-| applicationId / namespace | `com.linguareader.app` |
-| compileSdk / targetSdk / minSdk | 35 / 35 / **23** |
-| versionCode / versionName | 以被测提交的 [src/app/build.gradle.kts](src/app/build.gradle.kts) 为准，验收同时记提交号 |
-| JDK / jvmTarget | 17 |
-| AGP / Kotlin / Gradle | 8.9.1 / 2.1.10 / 8.11.1 |
-| Compose BOM | 2025.05.01 |
+| 断句、偏移、译本对齐 | 查词、选段解释、朗读、高亮与缓存对应同一原文 |
+| 阅读脚本、翻页、进度 | 重排后定位准确，页面跟随朗读，手动接管不抢页，位置回报不拉回播放点 |
+| 语音缓存、下载、资源包 | 区分已下载、离线可用与实际播放，防止旧音频错播和重复计费 |
+| 持久化、删除、同步 | 旧数据可读、失败可恢复，书籍、章节、共享资源和账号归属清楚 |
 
-关键依赖：`jsoup`（HTML 解析）、`pdfbox-android`（PDF 文字层）、`androidx.webkit`。
+### LR-3.3 关联问题与范围控制
 
-原生热修复从 2.3.0 接入 Tinker 1.9.15.2。操作约定见 `src/tools/native-hotfix/README.md`：
-必须保存最终发布的基础 APK 与对应 R8 mapping；补丁绑定精确 APK 哈希与原证书，不能重新构建基础包替代。
-R8 保留裁剪与混淆，热修复兼容配置关闭代码优化；不要自行移除 `-dontoptimize` 或加载器 keep 规则。
-Manifest/XML/内置 assets/原生库变化发新 APK，热补丁修订号单独递增。
+先复现定位，修复后重测原问题与直接回归点。无法复现时注明假设和证据缺口。自主处理阻碍任务、本次引入或直接影响同一目标流程的普通缺陷。仅在同一文件出现不算关联。无关问题按 LR-8.2 登记并在收尾汇报，严重崩溃、数据丢失、隐私或计费风险立即报告。
 
-- **仓库配置阿里云镜像优先**（`src/settings.gradle.kts`），因为上游仓库在部分网络下 403/reset。加依赖时别把镜像顺序改掉。
-- `src/gradle.properties` 开了 `android.overridePathCheck=true`（路径含中文时 AGP 会报错）。
-- **仓库搬过家（三次）**：`C:\工作文件夹\reader` → `C:\work\reader` →（2026-09-03）`D:\reader` →（当前）`C:\Users\nagisa\work\reader`。搬迁已核对：工作树与 HEAD 零差异、单测在新位置全绿；`src/local.properties` 与 `.agents/` 记忆里的路径已同步订正，历史快照里的旧路径只出现在 git 历史里。`tts-voice-studio/studio.py` 与 `scripts/cut_first_3s.py` **曾**硬编码**最旧**中文路径、直接跑会失败，**已于 2026-09-04 改为当前路径**（详见 `.agents/memory/local-tools-and-assets.md`）。上面那条 `overridePathCheck` 也是旧中文路径留下的。
-- **Linux 工具链**（2026-09-08 落地；全部在 `toolchain/` 内、已 gitignore）：`jdk-linux`（Temurin 17，系统没装 java）、`android-sdk-linux`（cmdline-tools + platform-tools + `platforms;android-35` + `build-tools;35.0.0`）、`gradle-home-linux`（含 `init.d/robolectric-offline.gradle`，把 Robolectric 的 android-all jar 与 tmpdir 指进工作区）、`guser-linux`（`HOME`/`ANDROID_USER_HOME`；adb key 与 debug.keystore 在此）。`src/local.properties` 的 `sdk.dir` 指向 `toolchain/android-sdk-linux`。**沙箱把真实 `$HOME` 挂成只读**，所以这些重定向不是可选优化。重建：`toolchain/setup-linux.sh`（JDK + cmdline-tools）→ `toolchain/setup-sdk.sh`（SDK 包）。
-- **换行符**：仓库里存的是 LF。2026-09-08 从 Windows 拷来时整树变 CRLF（273 个文件在 git 里全成「已修改」），已按 index 还原；`gradlew` 的 index 模式是 100644，**新克隆到 Linux 后要么 `chmod +x src/gradlew`，要么走 `build.sh`（它自己会补）**。
+## 四、轻量化测试与验收
 
-## 目录布局
+### LR-4.1 日常按风险选择验证
 
-| 路径 | 内容 |
+| 改动 | 优先验证 |
 | --- | --- |
-| `src/` | **Android 主工程的 Gradle 根**（`settings.gradle.kts` / `gradlew`） |
-| `src/app/src/main/java/com/linguareader/app/` | 应用代码，包名根 |
-| `.../app/` | 顶层 Compose 屏幕与外壳：`MainActivity`、`AppViewModel`、`ReaderScreen`、`BookshelfScreen`、`VocabularyScreen`、`ReviewUi`、`ListeningBar`、`ListeningSettingsSheet`、`MultiVoiceSettings`、`AiDrawerSheet`、`AppSnackbar`、`ThemeColors` |
-| `.../app/reader/` | WebView 阅读渲染：`ReaderScreen` 的引擎侧（`EpubPage`、`ReaderController` 等；注入 JS 的 `ReaderScripts` 本体在共享层 `src/shared/.../reader/ReaderScripts.kt`，app 侧 `ReaderScriptsCompat.kt` 仅保留旧包路径兼容引用） |
-| `.../app/data/` | 图书导入与 Android 平台适配、词典、语境分析、书库、生词本、复习与提醒。支持格式按 F-142 分平台核对 |
-| `.../app/tts/` | Android 播放服务、合成器、系统语音、自建兼容服务、MiMo 和角色音色。共用播放状态机在 `:shared` |
-| `.../app/ai/` | 可选联网 AI：语境档案、整句翻译、术语表、说话人 LLM 标注 |
-| `.../app/translation/` | 中文译本对照（F-128，纯离线）：三级 DP 对齐、句/段/词级查询、对齐档案读写 |
-| `.../app/packs/` | **资源包系统**（词典包 / 预生成音频包 / 音色包）：安装、登记表、占用统计。契约在 `src/shared/.../packs/`；功能与验收见 F-160，设计背景见 `方案-资源包系统.md` |
-| `src/shared/src/main/java/com/linguareader/shared/` | **纯 Kotlin/JVM 共享层**（禁 `android.*`）：查词逻辑、导入器、断句、对齐、`reader/`（`ReaderScripts` 注入 JS、布局与样式，Android/桌面共用）、`packs/`（manifest 解析/校验/路径解析/`SafeZip` 护栏）、`tts/TtsCacheKey`。桌面迁移与资源包契约都放这里 |
-| `src/desktopApp/` | 桌面 Compose、JCEF 阅读器与 PDF、章节音频、同步和译本。单测用 `:desktopApp:test`。 |
-| `src/app/src/test/` | Android JVM 单测，含 Robolectric、UI 渲染与业务逻辑。 |
-| `src/app/src/androidTest/` | Android 设备和模拟器仪器测试 |
-| `src/app/src/main/assets/` | `dictionary/ecdict.sqlite`（离线词典） |
-| （运行时）`filesDir/packs/` | 资源包安装目录：`<type>/<packId>/<version>/` + `registry.json`；**不进 git、不按书清理**，占用计入存储页 |
-| `src/app/src/main/res/values{,-en}/` | 中文（默认）+ 英文文案，共 6 对文件：`strings.xml`、`pack_center_strings.xml`、`pack_playback_strings.xml`、`pack_voice.xml`、`prosody.xml`、`release_history.xml`，维护 string 与 plurals。每对文件的 key 集合、类型、重复项、占位符与 plurals 必须一致，由 `StringResourceParityTest` 做全量对拍 |
-| `tts-server/` | 自建 OpenAI 兼容 TTS 服务端（Python）+ IndexTTS 克隆音色 + frp 内网穿透配置 |
-| `tts-voice-studio/` | 独立 MiMo 试听台（Python 标准库 + 单页 HTML，端口 8002）；本地模型后端已于 2026-09-08 移除 |
-| `tools/dsh-voice-console/` | **DSH Web GUI 持久化插件**（MiMo 音色控制台）：源码在此，链接进 `~/.dsh/profiles/web`；见其 README |
-| `bug收集/` | 缺陷文档库（BUG-001~039 分析/分级/验证方案；001~026 于 2026-08 自 legacy 线收录，027~039 为 2026-09-01 第五轮审查）；修 bug 前先来这里查有没有前人分析，**并留意 README 顶部那条「状态列怎么读」的警告**（001~026 的「已修复」记的是 legacy 线状态，未必等于 main） |
-| `.github/workflows/` | 单测、Lint、平台构建和专项验收。各工作流的触发条件与检查项以目标提交为准 |
-| `scripts/`、`src/scripts/` | 克隆音色制作、音频对比、词典构建、示例 EPUB 生成 |
-| `artifacts/`、`验证截图/` | 本地验证产物（APK / logcat / 截图）。两者大部分被 gitignore，但仓库仍跟踪 7 个 `artifacts/` 历史文件（约 0.4 MB）和 10 张 `验证截图/` 历史图（约 2.4 MB）；历史入库文件继续跟踪，不要再新增大文件、截图或 APK |
+| 文案、布局、图标 | 资源一致性和受影响界面，按需预览 |
+| 普通功能、局部修复 | 主流程、原故障和最可能受影响的相邻行为 |
+| 算法、解析、状态机 | 相关 JVM 用例，新增算法优先补正常和关键边界样例 |
+| WebView、手势、播放、媒体控制 | 优先用隔离模拟器检查相关交互，真机特有表现单列 |
+| 数据迁移、同步、清理、付费请求 | 按风险检查旧数据、失败恢复、范围隔离或请求次数 |
 
-## 项目约定
+日常不默认跑全量测试、完整 Lint 或真机验收。纯文档、测试和独立服务端改动只验对应内容。轻量验证不免除 LR-7.1 的打包要求。
 
-- **提交信息**：`feat:` / `fix:` / `refactor:` / `test:` / `chore:` + 中文描述（照现有 git log 的风格）。
-- **文案资源化进行中**：新增用户可见文案走 `strings.xml`（zh 默认 + `values-en`，两边同时加，key 用 `模块_用途` 形式如 `notice_book_imported`）。老代码里仍有硬编码字符串，改到哪块顺手迁哪块。
-- **用户反馈走全局 Snackbar**（`AppSnackbar.kt`）。任何「保存/导入/删除成功或失败」都要给反馈——历史上就吃过「AI 保存无反馈」的亏。
-- **纯逻辑要能单测**：状态机/算法抽成不依赖 Android 的类（先例：`tts/TtsPlaybackEngine.kt` 被专门抽出来做纯 Kotlin 状态机）。新增算法先写 JVM 单测。
-- **隐私边界是产品承诺**：新增任何出网调用，必须（a）默认关闭、（b）由用户显式开关控制、（c）失败/未配置时有离线降级。注意实际实现是「AI 总开关 `powerEnabled` 默认 true，但各子开关默认 false 且无 Key」，所以出厂状态零出网 —— 别误以为总开关本身是那道闸。详见 `.agents/memory/ai-context-translation.md`。
-- **明文 HTTP 全局放行**（`res/xml/network_security_config.xml`），因为自建 TTS 服务器常在局域网跑 HTTP。这是有意决定，注释写在文件里。
-- **不要提交大文件**：APK、logcat、`.onnx` 模型、参考音频、ffmpeg 都在 `.gitignore` 里，保持这样。
-- **密钥不入库、不入文档**：API Key 由用户在应用内填写。任何文档/记忆文件只写字段名。
+### LR-4.2 何时扩大验证
 
-## Git / GitHub 工作流
+跨模块回归、数据风险或大范围重构按影响扩大验证。阶段检查、完整验收和正式发布按指定平台及功能编号核对规约第 5 节。发布另查签名、版本、升级兼容与恢复路径。验收本身不授权发布或操作用户手机。
 
-远端 `origin` = `github.com/xyu20071224-design/reader`，`main` 是唯一权威线。分布式格局一句话：**本地随便折腾（试验分支、worktree、reset 都行），但任何不想丢的工作必须落在 `main` 或已 push 的分支上**——`git status` 干净且 `git log origin/main..main` 为空，才可安心关机。
+### LR-4.3 证据与故障处理
 
-- **合并即推送**：feature 分支合并回 `main` 后立刻 `git push origin main`。曾发生过本地 main 领先远端二十多个提交一周没推的情况，等于没有备份。
-- **feature 分支也要推**：`git push -u origin feat/<主题>`。单人项目推分支不是为了评审，是异地备份 + 在网页上翻 diff。
-- **动手前先 `git fetch`；push 被拒说明远端分叉，停下来查清再动**。曾发生过两条线平行开发同一批功能（译本对照、TTS 修复、tts-server），main 真正分叉、四十多个文件两边都改的事故——多机/多会话并行开发时尤其危险。**绝不 force-push main**，确需覆盖时必须先把远端现状备份成分支；`main` 已开 GitHub 分支保护（禁 force-push、禁删除），应急覆盖前需先用仓库所有者令牌经 API 临时解除。
-- **CI（GitHub Actions）**：先核对目标提交触发了哪些工作流。Android 与共享层单测、Lint、桌面构建及专项阅读器验收分开判断。失败先修再合并，远端状态以对应提交的 Actions 页和原始报告为准。
-- **同一时间尽量只开一个会话操作本仓库**。2026-08-21 与 08-23 两次并行会话撞车：strings.xml 被 concurrent 改动丢 14 个 key、CI 搭建被另一会话抢先完成。确需并行：每个会话开工前 `git fetch`，分工不重叠文件。
-- **legacy 备份分支**：`legacy/remote-main-20260820`（本地+远端长期保留）封存另一账号 2026-08-19/20 的平行开发——`:core` 模块化、ui/ 包重组、facade 层、TermLexiconLearner/TranslationMemorySearch 双实现。其缺陷修复已于 2026-08-23 审阅移植完毕（见 `bug收集/` 与 VALIDATION.md 当日条目）；剩余是架构方向决策，未表决前不要从该分支合并代码。
-- **分支命名统一 `feat/<主题>`**（与提交前缀一致，不混用 `feature/`）；合并后即删：`git branch -d <name>`，推过远端的加 `git push origin --delete <name>`。
-- **提交身份保持统一**：`git config user.name / user.email` 全仓库一致。历史上出现过两个身份各推一条线，加剧了分叉排查难度。
-- **同机并行用 `git worktree add`**，试验目录删掉后记得 `git worktree prune` 清残留。
-- **版本发布**：tag 用 `v<x.y.z>`（与 `versionName` 一致）并 `git push origin v<x.y.z>`；正式版可在 GitHub 建 Release 附 APK——Release 资产不进 git 历史，不受大文件规则约束。
-- **大文件红线对远端同样生效**：截图、logcat、APK、模型、测试电子书不入库；远端历史上混入过整目录工件，清理时分批 commit，别再犯。
+Windows 单测从 Gradle 根 `src/` 用 `gradlew.bat` 运行，避免打包脚本假挂。长命令超过一分钟检查输出、锁和输入等待。依据本轮原始输出、测试 XML、产物和设备证据区分通过、失败、跳过、未验证，必要证据放 `artifacts/`。失败先排查，未解决则说明影响。不得靠退出码、旧报告、隐藏入口、吞异常、削弱断言或跳过用例宣称通过。
 
-## 验证纪律
+## 五、多 Agent 并行协作
 
-- **跑测试先看 `.agents/memory/build-test-verify.md` 顶部「跑测试前必读」铁律**：Linux 走 `./toolchain/build.sh`（内部 `exec`，安全）；Windows 别用 `build.ps1` 跑测试（Gradle 守护进程持有重定向句柄会假挂，构建其实已完成）。判据以 `src/*/build/test-results/**/*.xml` 的 `tests/failures/errors` 为准，别依赖 job/作业状态；`:shared` 用 `:shared:test`；模型名默认 `deepseek-v4-flash`（`deepseek-chat` 已废弃）。
-- 改纯逻辑至少跑 `:app:testDebugUnitTest :shared:test`。改桌面或双端共享逻辑另跑 `:desktopApp:test`。桌面书架冒烟、纯文本降级和真实 JCEF 阅读器验收分别记录。按 [功能规约第 5 节](FEATURE_SPEC.md) 补齐 Lint、构建与适用的端到端验证。
-- 改 WebView 渲染、手势、TTS 播放、通知栏媒体控制 → **必须真机或模拟器实测**，这些行为单测覆盖不到。历史真机验证设备：PKB110 / Android 16。
-- **分页跟随已于 2026-09-01 解禁**（M2 第 2 刀），但解禁的前提别丢：当年章末死循环（2026-08-23 真机事故）的成因是「翻页 → 阅读器位置回报 → 引擎被拽回该页首块」这条回路，现在**回报路径整条删除**（契约反转成「页面跟朗读」），回路不可能闭合。护栏有三道：`followRangeIntoView` 只在句子不在当前页时翻、300ms 合并、用户接管窗口内不翻；跟随翻页带 `origin='tts'`，Kotlin 侧据此不清高亮。**谁要把「阅读位置回报给 TTS」加回来，必须先重新设计抑制机制**，否则死循环会原样复活。
-- **PKB110（ColorOS）已知怪癖**：通知权限 `pm grant` 命令成功但检查仍 false、应用通知被 importance=NONE 压制——通知相关仪器测试 assumeTrue 跳过属预期，不是回归。
-- 验证结论写进 `VALIDATION.md`；需要本地留证的截图放 `artifacts/`（gitignore），不要新增入库截图或大文件（`验证截图/` 是历史入库目录）。
-- sideload 同一 `versionCode` 覆盖安装有坑，需要并存包时用 `-PverifyBuild`。
-- **单条命令超过 1 分钟，立刻自查是否卡住**：先看进程/连接还在不在、输出是否还在增长、有没有报错、是否卡在等输入/等网络/等锁；确认是卡住就终止并说明，别让它干等到超时。
-- **判据看原始输出，不看退出码**：构建/测试任务可能返回 0 但结果红、或非 0 但实际已完成——一律以测试结果 XML 与命令原始 stdout 为准；不许为了让命令「看起来成功」而吞异常、加空判断或跳过断言。
-- **结果只认实际执行层**：真机现象以设备侧输出为准（进程 pid、logcat、`uiautomator dump`、`run-as` 读盘），不许用模拟器、桌面端或单测结果顶替；设备没连上就如实记「未验证」，不许凭空补结论。
-- **失败项先复现留证，再最小定位**：一次只改一处，改完重跑该测试点及其直接相关回归点；无法定位的写明已排查范围与下一步，不许反复盲改或顺手改无关代码。
-- **断言改动的唯一依据是现行实现或既定设计**（代码位置、方案编号、项目记忆/`VALIDATION.md`）；找不到依据时先停下问，不许直接改期望值，也不许改实现去迁就旧断言。
-- **注意：`connectedDebugAndroidTest` 收尾会自动卸载 verify 包**（2026-09-12 实测）——任务结束即移除 `com.linguareader.app.verify` 与 `.verify.test`。因此事后手动 `adb uninstall com.linguareader.app.verify` 必然返回非 0（`Failure [DELETE_FAILED_INTERNAL_ERROR]`），**那不是故障、也不是没卸干净**，别据此误判；要确认是否还在，用 `pm list packages`/`pm path`/`run-as`，别用卸载命令的退出码。需要留设备现场时，趁测试任务未收尾自行取证据。
+### LR-5.1 按需分工
 
-## Agent 工作区
+简单任务独立完成。复杂任务有并行收益且环境支持时，主 Agent 可自主分派分析、开发、测试或复核，明确目标、文件、接口和交付要求。
 
-项目记忆与规则在 `.agents/`：
+### LR-5.2 隔离写入
 
-- `.agents/memory/MEMORY.md` — **索引，先看这里**，再按主题深入当前 20 个主题记忆文件（含跨模块的 `architecture-map.md`）。
-- `.agents/rules/` — 工作规则：`memory-maintenance.md`（何时、怎么把新知识写回记忆库）、`code-and-verification.md`（实现范围、平台约束、文案、测试与验证矩阵、联网硬约束、提交规范）。
+按模块分工，共用文件指定单一写入者。隔离工作树、构建输出和测试报告，不能隔离则串行。子 Agent 遇交叉修改及时报告，不自行操作 Git 写入或轮换交付目录。
 
-动手前先读 `MEMORY.md`；发现记忆与代码不符，以代码为准并顺手修正记忆文件。
+### LR-5.3 主 Agent 负责交付
+
+子 Agent 交回差异、验证结果和遗留问题。主 Agent 复核实际修改、接口和集成结果，处理阻塞，统一验证、提交和交付。
+
+## 六、Git 与版本管理
+
+### LR-6.1 每个独立任务自动本地提交
+
+开工核对本地分支、提交及相关文件的暂存、未暂存和未跟踪改动。每完成一个可独立说明和回退的开发任务，经必要检查后自动本地提交，用类型前缀加中文说明。复核提交编号和实际差异，无变更不建空提交。
+
+### LR-6.2 只提交自己的改动
+
+按路径或片段选择并检查最终提交集合。禁止全仓暂存，不夹带他人改动、APK、构建记录、密钥、本机配置、日志、模型或测试书。混合修改须隔离到片段，无法确认归属时保护现场，只暂停相关提交及依赖它的交付。
+
+### LR-6.3 按需获取远端，推送单独授权
+
+日常使用本地状态，不例行 `git fetch`。仅在比较远端、集成远端改动或获准推送时，按需获取目标远端并核对分叉。获取失败或只读限制下未获取时标明远端未核实，暂停依赖最新远端状态的操作，继续本地工作。
+
+推送须明确授权目标和范围。遇拒绝先查分叉，不强推主线。保留历史备份分支。获取或本地提交不授权合并、删分支、丢弃修改、改写历史、打标签或发布。仅按用户决定调整 `versionName` 和 `versionCode`。
+
+## 七、APK 构建、交付与归档
+
+### LR-7.1 触发条件与提交对应
+
+每个影响 Android 的功能、修复、资源、性能、重构或共享层任务，集成后按最终代码提交自动打包，排除其他未提交改动。仅改文档、规则、测试或无需更新客户端的服务端免打包。构建失败保留旧包，修复代码后追加提交并重建。
+
+### LR-7.2 包名、签名与安装边界
+
+先确认原签名环境，禁止删除、替换或重建密钥。Windows 从仓库根用 `.\toolchain\build.ps1 :app:assembleDebug`，其他环境用已核实的等效入口。核对本轮 APK 可读性、包名、版本、签名及可信证书基准。`.verify` 仅供隔离验证。检查未通过不得替换最新包或承诺覆盖安装。禁止自动向用户手机安装、卸载或清数据。
+
+### LR-7.3 命名和本地构建记录
+
+文件名 `LinguaReader-{versionName}-{YYYYMMDD}-{Git短提交编号}.apk`，取实际版本和本地构建日，短编号从 8 位起，歧义时延长。
+
+主 Agent 在 `deliveries/apk/builds.json` 自动维护本地记录。每个成功归档的包记录带时区的构建时间、完整 Git 提交、版本名与版本码、相对路径含文件名、SHA-256、开发或正式类型、保留标记。记录仅存本地。归档与清理由主 Agent 串行执行，移动或清理后同步更新记录并回读。
+
+### LR-7.4 安全轮换与交付
+
+以下目录相对 `deliveries/apk/`。自动归档和超额清理仅限受管开发包，范围内无需逐次确认。
+
+1. **先核归属。** 新包通过 LR-7.2 后，核对旧包实际路径、来源、记录、摘要与保留标记，拒绝链接越界。首次无旧包可建目录和记录。缺失或损坏的旧记录、归属不明、同名不同内容均暂停轮换，保留文件并报告。记录与内容均相同可复用，不重复计数。
+2. **保护例外。** `release/` 正式包永久保留。手动放入、指定保留、来源不明、热修复基础包及其同次 R8 mapping、签名材料均排除在轮换外。不得重建替代实际发布的基础包。
+3. **先归档再清理。** 确保可恢复后，将原受管最新包移入 `history/`，新包放入 `latest/`，原子更新记录并回读。替换失败则恢复并核实旧包与记录。成功后按构建时间保留最近 **10 个开发版本**（最新 1 个，历史最多 9 个），只计未受保护的受管开发包。仅清理上述两目录内复核无误的超额开发包。清理中断或记录写入失败时停止删除，核对现场并报告。
+4. 交付可点击的绝对路径、版本、大小、构建提交、主要变化、验证结果与缺口、推送状态和无关问题。无新包说明原因，不用旧包冒充、不自动上传。
+
+## 八、项目知识库与开发记录
+
+### LR-8.1 维护当前状态
+
+任务明确后按需读取 `.agents/STATUS.md`、`.agents/ISSUES.md` 和 `.agents/memory/MEMORY.md` 指向的专题。缺失时依据源码与规约继续。重要变化时在 `.agents/STATUS.md` 简记阶段、重点、决定、未完成事项、阻塞、最近有效构建及日期，区分开发版与正式版。用构建提交和相对路径标识产物，如需在打包后补记，单独提交已审查的文档，不触发重打包。
+
+### LR-8.2 统一问题清单
+
+在 `.agents/ISSUES.md` 查重，关联旧编号，记稳定编号、模块、现象、位置、优先级和状态。P0 严重风险、P1 核心故障、P2 一般缺陷、P3 体验问题。区分待确认、已确认、处理中、待验证、已解决和暂缓处理。未验证不标已解决，登记不授权修复。只读任务遵循 LR-2.1。
+
+### LR-8.3 精简维护，审查后选择性入库
+
+行为变化按需更新功能规约，重要验收写入 `VALIDATION.md`。架构、存储、服务契约或可复用经验变化时更新相关专题及索引，注明依据。小改无需单独建文档。
+
+仅将逐文件审查、脱敏后的状态、问题清单、架构知识、通用经验和项目专题纳入 Git，复核暂存差异。逐次检查新增与修改内容，忽略规则只放行获选路径，禁止整目录放开或强制添加。设备与个人配置、本机绝对路径、敏感信息和构建记录留在本机。未完成审查或忽略规则仍阻挡时明确说明本地状态，不宣称已共享。推送遵循 LR-6.3。
