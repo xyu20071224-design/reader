@@ -566,6 +566,35 @@ class ReaderAcceptanceTest {
     }
 
     @Test
+    fun returningFromLookupMarksOnlyTheTappedOccurrenceUntilTimeout() {
+        seedBook(firstParagraph = SHORT_LINE.replace(">lantern<", ">lantern <em id=\"second\">lantern</em>.<"))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            openBook()
+            waitForPageIndicator()
+            scenario.tapReaderAt(pointAtLine("(line.left + line.right) / 2").replace("short-line", "second"))
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithTag(UiTags.READER_LOOKUP_SHEET).fetchSemanticsNodes().isNotEmpty()
+            }
+            val visible = "!!document.querySelector('#lr-lookup-overlay > div')"
+            assertEquals("false", scenario.readerJs(visible))
+            // Rebuild the saved-word marks just as adding the word would.
+            scenario.readerJs("window.lrRefreshSavedWords(['lantern'], [])")
+            androidx.test.espresso.Espresso.pressBack()
+            composeRule.waitUntil(5_000) { scenario.readerJs(visible) == "true" }
+            assertEquals("true", scenario.readerJs("""
+                (() => {
+                  const boxes = document.querySelectorAll('#lr-lookup-overlay > div');
+                  const box = boxes[0].getBoundingClientRect();
+                  const target = document.getElementById('second').getBoundingClientRect();
+                  return boxes.length === 1 && Math.abs(box.left - target.left) < 2 &&
+                    Math.abs(box.top - target.top) < 2 && Math.abs(box.width - target.width) < 2;
+                })()
+            """.trimIndent()))
+            composeRule.waitUntil(5_000) { scenario.readerJs(visible) == "false" }
+        }
+    }
+
+    @Test
     fun dictionaryHitShowsChineseMeaningAfterWordTap() = assertDictionaryMeaningAfterTap("lantern", "灯笼")
 
     @Test

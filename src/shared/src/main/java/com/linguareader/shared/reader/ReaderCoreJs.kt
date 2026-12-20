@@ -187,7 +187,7 @@ internal object ReaderCoreJs {
             }
           };
 
-          function textAtPoint(clientX, clientY, allowAnyText) {
+          function textAtPoint(clientX, clientY, allowAnyText, rememberTap) {
             let range = null;
             if (document.caretRangeFromPoint) {
               range = document.caretRangeFromPoint(clientX, clientY);
@@ -316,6 +316,10 @@ internal object ReaderCoreJs {
             selected.setStart(range.startContainer, start);
             selected.setEnd(range.startContainer, end);
             const rect = selected.getBoundingClientRect();
+            if (rememberTap && word) {
+              const leading = text.slice(start, end).indexOf(word);
+              rememberTap(block || element, inBlock + leading, word);
+            }
             return {
               word, sentence, paragraph, sentenceOffset,
               block: paragraph, blockOffset: inBlock,
@@ -331,7 +335,7 @@ internal object ReaderCoreJs {
           // sentence (line/sentence punctuation-delimited), so repeated taps
           // inside one sentence produce the same anchor and reuse the book's
           // saved explanation history.
-          function hanPassageAtPoint(clientX, clientY) {
+          function hanPassageAtPoint(clientX, clientY, rememberTap) {
             let range = null;
             if (document.caretRangeFromPoint) {
               range = document.caretRangeFromPoint(clientX, clientY);
@@ -355,6 +359,14 @@ internal object ReaderCoreJs {
             })) return null;
             const hanChar = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
             let offset = clamp(range.startOffset, 0, Math.max(0, text.length - 1));
+            // A caret in the right half of a glyph points to the next character.
+            if (range.startOffset > 0 && range.startOffset < text.length &&
+                hanChar.test(text.charAt(offset - 1))) {
+              hit.setEnd(node, range.startOffset);
+              const previous = hit.getBoundingClientRect();
+              if (clientX >= previous.left && clientX <= previous.right &&
+                  clientY >= previous.top && clientY <= previous.bottom) offset -= 1;
+            }
             if (!hanChar.test(text.charAt(offset)) && offset > 0 && hanChar.test(text.charAt(offset - 1))) offset -= 1;
             if (!hanChar.test(text.charAt(offset))) return null;
             const element = node.parentElement;
@@ -390,6 +402,7 @@ internal object ReaderCoreJs {
             while (start < end && /\s/.test(paragraph.charAt(start))) start += 1;
             while (end > start && /\s/.test(paragraph.charAt(end - 1))) end -= 1;
             if (end <= start) return null;
+            if (rememberTap) rememberTap(block, pos, paragraph.charAt(pos));
             return { text: paragraph.slice(start, end), block: blockIndex, start: start, end: end };
           }
 
@@ -521,7 +534,8 @@ internal object ReaderCoreJs {
               ? event.target.closest('a, #lr-scroll-hint')
               : null;
             if (target) return;
-            const result = textAtPoint(event.clientX, event.clientY, !!window.__lrChoosingStart);
+            const result = textAtPoint(event.clientX, event.clientY, !!window.__lrChoosingStart,
+              window.__lrChoosingStart ? null : rememberLookupTap);
             // Only while "choose start point" is enabled does a text tap start
             // playback from the tapped sentence. The flag is consumed by the
             // first tap, so normal playback taps keep doing word lookup.
@@ -541,7 +555,7 @@ internal object ReaderCoreJs {
               );
               return;
             }
-            const han = hanPassageAtPoint(event.clientX, event.clientY);
+            const han = hanPassageAtPoint(event.clientX, event.clientY, rememberLookupTap);
             if (han && typeof ReaderBridge.onExplainPassage === 'function') {
               event.preventDefault();
               ReaderBridge.onExplainPassage(
@@ -562,6 +576,27 @@ internal object ReaderCoreJs {
             down = null;
             dragScrollActive = false;
           }, true);
+
+          // Saved-word marking can replace text nodes while the sheet is open.
+          // Keep the occurrence in this document only, never search for a matching word.
+          let lookupTap = null;
+          function rememberLookupTap(block, offset, word) {
+            const old = document.getElementById('lr-lookup-overlay');
+            if (old) old.remove();
+            lookupTap = { block, offset, word };
+          }
+
+          window.lrHighlightLookup = function() {
+            const tap = lookupTap;
+            lookupTap = null;
+            if (!tap || !tap.block || !tap.block.isConnected) return;
+            const range = rangeFromNormalizedOffset(tap.block, tap.offset, tap.word.length);
+            if (!range || range.toString() !== tap.word) return;
+            const overlay = drawRangeOverlay(range, 'lr-lookup-overlay');
+            overlay.style.transition = 'opacity 400ms ease-out';
+            setTimeout(function() { overlay.style.opacity = '0'; }, 2600);
+            setTimeout(function() { overlay.remove(); }, 3000);
+          };
 
           let savedWords = [];
           // 已到复习时间的形态表（单独注入，避免被 600 上限挤掉）。
@@ -973,11 +1008,15 @@ internal object ReaderCoreJs {
           function showTtsHighlight(range) {
             if (!range || range.collapsed) return;
             followRangeIntoView(range);
+            drawRangeOverlay(range, 'lr-tts-overlay');
+          }
+
+          function drawRangeOverlay(range, id) {
             // 覆盖层挂在滚动容器内，随内容一起滚动（早期版本用 position:fixed +
             // 视口坐标，文字滚走了高亮还钉在屏幕上）。
             const scroller = document.getElementById('lr-scroller');
             const overlay = document.createElement('div');
-            overlay.id = 'lr-tts-overlay';
+            overlay.id = id;
             overlay.style.cssText =
               'position:absolute;left:0;top:0;width:0;height:0;' +
               'margin:0;padding:0;border:0;' +
@@ -1010,6 +1049,7 @@ internal object ReaderCoreJs {
                 'pointer-events:none;';
               overlay.appendChild(box);
             }
+            return overlay;
           }
 
           window.lrHighlightSentence = function(text) {

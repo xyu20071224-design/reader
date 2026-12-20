@@ -125,6 +125,10 @@ class ReaderController {
         )
     }
 
+    fun highlightLookup() {
+        webView.get()?.evaluateJavascript("window.lrHighlightLookup && window.lrHighlightLookup()", null)
+    }
+
     /** Fallback: highlights the first text occurrence in the current chapter. */
     fun highlightSentence(text: String) {
         val encoded = JSONObject.quote(text)

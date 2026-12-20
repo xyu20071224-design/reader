@@ -370,6 +370,11 @@ internal fun ReaderScreen(
     val reviewDeck = remember(savedWords, reviewDeckIds) {
         reviewDeckIds?.let { ids -> savedWords.filter { it.id in ids } }?.takeIf { it.isNotEmpty() }
     }
+    // A lookup can lead straight into sentence explanation or review. Wait for the reader.
+    val readingCovered = lookup != null || explanation != null || reviewDeck != null
+    LaunchedEffect(readingCovered) {
+        if (!readingCovered) controller.highlightLookup()
+    }
     var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val dueWords = remember(savedWords, nowTick) {
         savedWords.filter { it.nextReviewAt <= nowTick }.sortedBy { it.nextReviewAt }

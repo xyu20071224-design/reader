@@ -74,13 +74,18 @@ internal object ReaderCss {
               }
               #lr-scroller::-webkit-scrollbar { display: none; }
               /* EPUB stylesheets often style bare div elements (e.g.
-                 margin-top: 2em). The TTS overlay and its boxes are divs too,
+                 margin-top: 2em). Both overlays and their boxes are divs too,
                  and absolute positioning insets place the margin box, so any
                  leaked vertical margin shifts every highlight bar down. Reset
                  all box model properties on the highlight elements. */
+              #lr-lookup-overlay,
+              #lr-lookup-overlay > div,
               #lr-tts-overlay,
               #lr-tts-overlay > div {
                 margin: 0 !important; padding: 0 !important; border: 0 !important;
+              }
+              #lr-lookup-overlay > div {
+                box-shadow: 0 0 0 1px var(--lr-mark) !important;
               }
               #lingua-reader-content,
               #lingua-reader-content * {
