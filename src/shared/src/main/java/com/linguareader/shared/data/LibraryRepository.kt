@@ -157,8 +157,11 @@ class LibraryRepository(
                 }
                 val registered = if (previous == null) book
                 else if (book.sourceFormat == "docx" && previous.sourceFormat == "docx" &&
-                    previous.extractedDir == book.extractedDir && previous.chapters != book.chapters) {
-                    moveDocxPositions(previous, book).copy(addedAt = maxOf(book.addedAt, previous.addedAt + 1))
+                    previous.chapters != book.chapters &&
+                    File(previous.extractedDir).canonicalFile == File(book.extractedDir).canonicalFile) {
+                    // Legacy metadata may spell the same directory differently from the canonical profile root.
+                    moveDocxPositions(previous.copy(extractedDir = book.extractedDir), book)
+                        .copy(addedAt = maxOf(book.addedAt, previous.addedAt + 1))
                 } else previous.copy(
                     sourceFormat = book.sourceFormat,
                     extractedDir = book.extractedDir, chapters = book.chapters,

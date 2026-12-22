@@ -3,6 +3,7 @@ package com.linguareader.shared.data
 import com.linguareader.shared.ai.ChapterTextExtractor
 import com.linguareader.shared.app.AppContext
 import com.linguareader.shared.app.PreferencesStore
+import com.linguareader.shared.importer.BookImporter
 import com.linguareader.shared.importer.ImportSupport
 import com.linguareader.shared.importer.DocxImporter
 import kotlinx.coroutines.runBlocking
@@ -84,6 +85,41 @@ class DocxUpgradeTest {
         assertEquals(2, current.locusBlockIndex)
         assertEquals(3, current.ttsSentenceIndex)
         assertTrue(current.addedAt > old.addedAt)
+    }
+
+    @Test fun manualReimportRelocatesAcrossEquivalentDirectoryPaths() = runBlocking {
+        val old = legacy()
+        val alias = File(old.extractedDir, ".")
+        val stored = old.copy(extractedDir = alias.absolutePath)
+        File(alias, "metadata.json").writeText(stored.toJson().toString())
+        val source = File(tmp.root, "external.docx")
+        assertTrue(File(alias, "source.docx").renameTo(source))
+        val library = LibraryRepository(context)
+        val fresh = BookImporter(library.booksDir).import(source, source.name)
+        assertNotEquals(stored.extractedDir, fresh.extractedDir)
+        assertEquals(alias.canonicalFile, File(fresh.extractedDir).canonicalFile)
+
+        val current = library.registerImportedBook(fresh)
+        assertEquals(2, current.locusBlockIndex)
+        assertEquals(7, current.locusCharOffset)
+        assertEquals(3, current.ttsSentenceIndex)
+        assertEquals(fresh.extractedDir, current.extractedDir)
+        assertEquals(current, LibraryRepository(context).loadBooks().single())
+    }
+
+    @Test fun manualReimportDoesNotRelocateFromAnotherDirectory() = runBlocking {
+        val old = legacy()
+        val other = tmp.newFolder("other")
+        File(old.extractedDir, "old.xhtml").copyTo(File(other, "old.xhtml"))
+        val stored = old.copy(extractedDir = other.absolutePath)
+        File(old.extractedDir, "metadata.json").writeText(stored.toJson().toString())
+        val library = LibraryRepository(context)
+        val fresh = DocxImporter(library.booksDir).import(File(old.extractedDir, "source.docx"), "Imported")
+        val current = library.registerImportedBook(fresh)
+        assertEquals(old.locusBlockIndex, current.locusBlockIndex)
+        assertEquals(old.locusCharOffset, current.locusCharOffset)
+        assertEquals(old.ttsSentenceIndex, current.ttsSentenceIndex)
+        assertEquals(fresh.extractedDir, current.extractedDir)
     }
 
     @Test fun contextDistinguishesRepeatedBlocksAndUnicodeIndices() {
